@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ScreenBridge Host</string>
+    <string name="notif_channel">屏幕共享服务</string>
+    <string name="notif_title">ScreenBridge 正在共享屏幕</string>
+    <string name="notif_text">手机可以连接并截图</string>
+</resources>

@@ -1,0 +1,8 @@
+name: screenbridge_protocol
+description: ScreenBridge Protocol v1 的 Dart 侧数据模型与错误码。单一真源见同目录 protocol.json。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dev_dependencies:
+  test: ^1.25.0

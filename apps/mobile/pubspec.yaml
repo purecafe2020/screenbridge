@@ -1,0 +1,26 @@
+name: screenbridge_mobile
+description: ScreenBridge 移动端 —— 局域网内对 Android TV / 智能投影大屏截图与录屏。
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # 协议模型复用 packages/protocol，保证单一真源
+  screenbridge_protocol:
+    path: ../../packages/protocol
+
+  gal: ^2.3.0
+  path_provider: ^2.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

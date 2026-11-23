@@ -1,0 +1,137 @@
+{
+  "$comment": "ScreenBridge Protocol v1 — 单一真源。Kotlin / Dart 实现必须与此文件一致，CI 用 conformance 用例校验漂移。",
+  "protocol": "screenbridge",
+  "version": 1,
+
+  "ports": {
+    "discoveryUdp": 41234,
+    "httpDefault": 8710
+  },
+
+  "discovery": {
+    "transport": "udp-broadcast",
+    "broadcastAddr": "255.255.255.255",
+    "announceIntervalMs": 2000,
+    "probeMessage": { "sb": 1, "q": "discover" },
+    "announceMessage": {
+      "sb": 1,
+      "v": 1,
+      "id": "string 设备唯一 ID",
+      "name": "string 可读名（用户在电视上设的）",
+      "host": "string 局域网 IPv4",
+      "port": "int HTTP 端口",
+      "caps": ["shot", "mjpeg"],
+      "pairRequired": "bool",
+      "tls": "bool"
+    },
+    "$note": "M0 采用 UDP 广播而非 mDNS：实现 40 行、可测、不依赖路由器 mDNS 转发；mDNS 作为 M1 增强。接收方 Android 需持 MulticastLock。"
+  },
+
+  "http": {
+    "common": {
+      "authHeader": "Authorization: Bearer <token>",
+      "errorBody": { "error": { "code": "string", "message": "string" } },
+      "frameHeaders": {
+        "X-SB-Width": "int 像素宽",
+        "X-SB-Height": "int 像素高",
+        "X-SB-Ts": "int 采集时刻的 Unix 毫秒时间戳（用于端到端延迟测量）",
+        "X-SB-Seq": "int 帧序号（流式时递增）"
+      }
+    },
+    "endpoints": [
+      {
+        "method": "GET",
+        "path": "/v1/info",
+        "auth": false,
+        "resp": {
+          "id": "string",
+          "name": "string",
+          "protocol": 1,
+          "appVersion": "string",
+          "caps": ["shot", "mjpeg"],
+          "pairRequired": "bool",
+          "tls": "bool",
+          "monitors": [
+            { "id": 0, "label": "主屏", "width": 1920, "height": 1080, "scale": 1.0 }
+          ]
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/pair",
+        "auth": false,
+        "req": {
+          "pin": "string 6 位数字，Host 屏幕显示",
+          "client": { "name": "string 设备名", "pub": "string base64 客户端长期公钥（M1 启用，M0 允许空串）" }
+        },
+        "resp": {
+          "token": "string 会话令牌",
+          "expiresIn": "int 秒",
+          "hostPub": "string base64（M1）",
+          "fingerprint": "string Host 公钥指纹（M1）"
+        },
+        "errors": ["PIN_MISMATCH", "PIN_LOCKED"]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/frame",
+        "auth": true,
+        "query": {
+          "monitor": "int 默认 0",
+          "format": "png|jpeg 默认 png",
+          "quality": "int 1-100，仅 jpeg，默认 85",
+          "scale": "float 0.1-1.0，默认 1.0"
+        },
+        "resp": "binary/image",
+        "errors": ["TOKEN_INVALID", "NO_CAPTURE", "MONITOR_NOT_FOUND", "BAD_REQUEST"]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/stream.mjpg",
+        "auth": true,
+        "query": {
+          "monitor": "int 默认 0",
+          "fps": "int 1-60 默认 30（实际受 Host 能力限制）",
+          "quality": "int 1-100 默认 80",
+          "scale": "float 默认 1.0"
+        },
+        "resp": "multipart/x-mixed-replace; boundary=sbframe",
+        "errors": ["TOKEN_INVALID", "NO_CAPTURE", "UNSUPPORTED"]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/record/start",
+        "auth": true,
+        "status": "M2 预留，M0 返回 501 UNSUPPORTED",
+        "req": { "monitor": "int", "container": "mp4", "bitrate": "int kbps", "audio": "bool" },
+        "resp": { "recordId": "string" }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/record/stop",
+        "auth": true,
+        "status": "M2 预留",
+        "req": { "recordId": "string" },
+        "resp": { "recordId": "string", "durationMs": "int", "bytes": "int", "fileUrl": "string" }
+      }
+    ]
+  },
+
+  "errorCodes": {
+    "PIN_REQUIRED": "未提供 PIN",
+    "PIN_MISMATCH": "PIN 不正确",
+    "PIN_LOCKED": "连续错误，暂时锁定",
+    "TOKEN_INVALID": "令牌无效或已过期",
+    "NO_CAPTURE": "Host 尚未获得屏幕捕获授权",
+    "MONITOR_NOT_FOUND": "显示器 id 不存在",
+    "BAD_REQUEST": "参数非法",
+    "UNSUPPORTED": "该 Host 或该版本不支持此能力",
+    "INTERNAL": "Host 内部错误"
+  },
+
+  "tls": {
+    "m0": "关闭。M0 仅用于局域网内自测，明文 HTTP。",
+    "m1": "必须开启：自签证书 + 首次配对指纹固定（TOFU），否则禁止对外发布。",
+    "reason": "局域网内任意设备都能发现该服务，明文意味着同网段可嗅探画面。"
+  }
+}

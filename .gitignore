@@ -1,0 +1,41 @@
+# ---- Dart / Flutter ----
+.dart_tool/
+.packages
+build/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+
+# ---- Android ----
+.gradle/
+local.properties
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ---- iOS ----
+Pods/
+*.xcuserstate
+ios/Flutter/ephemeral/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+
+# ---- IDE ----
+.idea/
+.vscode/
+*.swp
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- mock-host runtime artifacts ----
+tools/mock-host/*.log
+tools/mock-host/*.png
+tools/mock-host/*.bin
+tools/mock-host/*.txt
+tools/mock-host/_selftest_*.json
+tools/mock-host/pair_*.json

@@ -1,0 +1,6 @@
+name: screenbridge_mock_host
+description: ScreenBridge 的假 Host，用于客户端开发、CI 契约测试与带宽/延迟基线测量。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.5.0
