@@ -44,6 +44,18 @@ kotlin {
     }
 }
 
+dependencies {
+    // 纯 Kotlin 实现的 ADB 客户端，不依赖 adb 二进制或 adb server
+    // Apache-2.0；本项目为其二次分发，需在 README/NOTICE 中保留致谢
+    //
+    // 注意：README 里提到的 com.flyfishxu:kadb-mdns 并未发布到 Maven Central（404），
+    // 因此 mDNS 发现改用系统的 NsdManager 自行实现，见 NsdDiscovery.kt。
+    // 版本锁定说明：
+    // 2.1.2 及以后版本的 AAR 要求 compileSdk >= 37，而本工程受 AGP 9.1.0 限制只能到 36。
+    // 2.1.1 是最后一个 minCompileSdk=36 的版本，API 面与后续版本一致。
+    implementation("com.flyfishxu:kadb:2.1.1")
+}
+
 flutter {
     source = "../.."
 }

@@ -1,0 +1,198 @@
+import 'package:flutter/services.dart';
+
+/// 通过 mDNS 发现的一个 ADB 端点。
+///
+/// ADB 的无线调试有两个独立端口：
+/// - `pair`  端用于首次配对（终端显示 6 位码）
+/// - `connect` 端用于后续连接
+/// 两者端口不同，不能混用。
+class AdbDevice {
+  const AdbDevice({
+    required this.name,
+    required this.host,
+    required this.port,
+    required this.kind,
+    required this.service,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+
+  /// "pair" | "connect"
+  final String kind;
+  final String service;
+
+  bool get isPairing => kind == 'pair';
+
+  factory AdbDevice.fromMap(Map<Object?, Object?> m) => AdbDevice(
+        name: (m['name'] as String?) ?? '',
+        host: (m['host'] as String?) ?? '',
+        port: (m['port'] as num?)?.toInt() ?? 0,
+        kind: (m['kind'] as String?) ?? 'connect',
+        service: (m['service'] as String?) ?? '',
+      );
+
+  String get endpoint => '$host:$port';
+
+  /// 服务名里通常带设备型号，如 "adb-XXXX-YYYY" / "客厅电视"。
+  String get displayName =>
+      name.isEmpty ? endpoint : (service.contains('pairing') ? '$name（配对）' : name);
+}
+
+class AdbDiscovery {
+  const AdbDiscovery({required this.status, required this.loading, required this.devices});
+
+  final String status;
+  final bool loading;
+  final List<AdbDevice> devices;
+
+  factory AdbDiscovery.fromMap(Map<Object?, Object?> m) => AdbDiscovery(
+        status: (m['status'] as String?) ?? 'STOPPED',
+        loading: (m['loading'] as bool?) ?? false,
+        devices: ((m['devices'] as List?) ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map(AdbDevice.fromMap)
+            .toList(growable: false),
+      );
+}
+
+class AdbDeviceInfo {
+  const AdbDeviceInfo({
+    required this.host,
+    required this.port,
+    required this.model,
+    required this.brand,
+    required this.androidVersion,
+    required this.sdk,
+    required this.abi,
+    required this.resolution,
+  });
+
+  final String host;
+  final int port;
+  final String model;
+  final String brand;
+  final String androidVersion;
+  final String sdk;
+  final String abi;
+  final String resolution;
+
+  factory AdbDeviceInfo.fromMap(Map<Object?, Object?> m) => AdbDeviceInfo(
+        host: m['host'] as String? ?? '',
+        port: (m['port'] as num?)?.toInt() ?? 0,
+        model: m['model'] as String? ?? '',
+        brand: m['brand'] as String? ?? '',
+        androidVersion: m['androidVersion'] as String? ?? '',
+        sdk: m['sdk'] as String? ?? '',
+        abi: m['abi'] as String? ?? '',
+        resolution: m['resolution'] as String? ?? '',
+      );
+}
+
+class AdbCapture {
+  const AdbCapture({required this.path, required this.bytes, required this.elapsedMs});
+
+  final String path;
+  final int bytes;
+  final int elapsedMs;
+}
+
+class AdbException implements Exception {
+  const AdbException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Flutter 侧对原生 ADB 桥的封装。
+class AdbBridge {
+  static const MethodChannel _channel = MethodChannel('io.screenbridge/adb');
+
+  Future<void> startDiscovery() async {
+    await _call(() => _channel.invokeMethod('startDiscovery'));
+  }
+
+  Future<void> stopDiscovery() async {
+    await _call(() => _channel.invokeMethod('stopDiscovery'));
+  }
+
+  Future<AdbDiscovery> devices() async {
+    final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('devices'));
+    return AdbDiscovery.fromMap(raw);
+  }
+
+  Future<void> pair(String host, int port, String code) async {
+    await _call(() => _channel.invokeMethod('pair', {
+          'host': host,
+          'port': port,
+          'code': code,
+        }));
+  }
+
+  /// 连接成功后返回设备型号（用于即时确认）。
+  Future<String> connect(String host, int port) async {
+    final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('connect', {
+          'host': host,
+          'port': port,
+        }));
+    return (raw['model'] as String?) ?? '';
+  }
+
+  Future<void> disconnect() async {
+    await _call(() => _channel.invokeMethod('disconnect'));
+  }
+
+  Future<AdbDeviceInfo> deviceInfo() async {
+    final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('deviceInfo'));
+    return AdbDeviceInfo.fromMap(raw);
+  }
+
+  Future<Map<String, Object?>> shell(String command) async {
+    final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('shell', {
+          'command': command,
+        }));
+    return {
+      'exitCode': (raw['exitCode'] as num?)?.toInt() ?? -1,
+      'output': raw['output'] as String? ?? '',
+    };
+  }
+
+  Future<AdbCapture> capture() async {
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('captureToLocalFile'),
+    );
+    return AdbCapture(
+      path: raw['path'] as String? ?? '',
+      bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
+      elapsedMs: (raw['elapsedMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<T> _call<T>(Future<T?> Function() action) async {
+    try {
+      final value = await action();
+      if (value == null) {
+        throw const AdbException('原生侧没有返回结果');
+      }
+      return value;
+    } on PlatformException catch (e) {
+      throw AdbException(_humanize(e.message));
+    } on MissingPluginException {
+      throw const AdbException('ADB 桥未加载（请确认在 Android 设备上运行）');
+    }
+  }
+
+  String _humanize(String? raw) {
+    final m = raw ?? '未知错误';
+    if (m.contains('Connection refused')) return '连接被拒绝：电视的无线调试是否已开启？';
+    if (m.contains('timeout') || m.contains('Timeout')) return '连接超时：请确认手机与电视在同一 Wi-Fi';
+    if (m.contains('unauthorized') || m.contains('未在电视上点')) {
+      return '设备未授权：请在电视上点「允许调试」';
+    }
+    if (m.contains('Failed to authenticate')) return '认证失败：配对码不正确或已过期';
+    return m;
+  }
+}

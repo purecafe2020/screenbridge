@@ -1,141 +1,148 @@
 # ScreenBridge
 
-> 在同一局域网内，用手机截取电视 / 投影 / 电脑屏幕的工具。零云、无账号、不上传。
+> 用手机截取电视 / 投影屏幕。**电视端零安装**，只需打开系统自带的无线调试。
 
-**Status: M0 (protocol validation) — 可编译、协议已端到端验证，尚未在真实电视设备上运行验证。**
+**Status: N1/N2 已完成** —— 发现、配对、连接、截图链路已实现并通过编译；**尚未在真实电视上验证**（本地无可用设备）。
 
-English summary: ScreenBridge lets a phone capture screenshots from a big screen
-(Android TV / smart projector) over your local network. No cloud, no account.
-Currently at M0: protocol implemented and validated end-to-end against a mock host;
-real-device verification is still pending.
+English summary: ScreenBridge captures screenshots from an Android TV or smart projector using a
+phone, over the ADB wireless-debugging protocol. Nothing needs to be installed on the TV.
+Currently at N1/N2: discovery, pairing, connect and screenshot are implemented; real-device
+verification is still pending.
 
 ---
 
-## 先说清楚：它能做什么，不能做什么
+## 它怎么工作
 
-这一节比后面的技术细节重要。不看清楚会产生大量误解。
+手机 App 直接实现 ADB 客户端协议（基于 [Kadb](https://github.com/flyfishxu/Kadb)），
+对电视系统自带的 `adbd` 下发 `screencap`，把画面拉回手机。
+
+因此：
+
+- 电视端**不需要安装任何 APK**
+- 电视上**不会常驻任何服务**、不占用屏幕、不弹通知
+- 截的是**系统合成的真实画面**，包括正在播放的视频（DRM 内容除外）
+
+## 能做 / 不能做
 
 ### ✅ 能做
 
-| 场景 | 说明 |
+| 场景 | 前提 |
 |---|---|
-| Android TV / 谷歌 TV / 安卓盒子 | 安装 Host APK，手机在同一 Wi-Fi 下截图 |
+| Android TV / 谷歌 TV / 安卓盒子 | 能打开「开发者选项 → 无线调试」 |
 | 智能投影（跑 Android 的） | 同上 |
-| 手机 ↔ 平板互抓 | 同上（任何 Android 设备都能当 Host） |
+| 手机对手机 / 平板 | 同上 |
 
 ### ❌ 不能做
 
 | 场景 | 原因 |
 |---|---|
-| **Netflix / 爱奇艺 / 迪士尼+ 等受保护内容** | HDCP/DRM 保护。系统抓屏直接返回黑帧，这是操作系统行为，**无法用软件绕过** |
-| **Apple TV / iOS 设备** | 无公开屏幕捕获 API |
-| **三星 Tizen / LG webOS / 华为鸿蒙电视** | 私有系统，不提供屏幕捕获能力 |
-| **非智能投影**（只有 HDMI 口的） | 它只是显示器，没有可读的帧缓冲；需要 HDMI 采集卡 |
-| 跨公网 / 异地 | 本项目**只服务同一局域网**，不做端口穿透与云中转 |
+| **Netflix / 爱奇艺 / 迪士尼+ 等受保护内容** | HDCP/DRM。系统合成层直接给出黑帧，**软件无法绕过** |
+| **Apple TV / iOS 设备** | 无公开 ADB 能力 |
+| **三星 Tizen / LG webOS / 华为鸿蒙电视** | 私有系统，没有 adbd |
+| **非智能投影**（只有 HDMI 口） | 它只是显示器，需要 HDMI 采集卡 |
+| **厂商阉割了无线调试的电视** | 部分机型移除了该功能，无法连接 |
+| 跨公网 / 异地 | 只服务同一局域网 |
 
-> 如果你要抓的是「电脑接到投影上」的画面，正确做法是抓电脑 —— 后续会提供桌面 Host（M3）。
+> ⚠️ **前置条件**：电视必须能开启「无线调试」。这是本项目唯一的硬性门槛，也是它相比
+> 「电视端装 App」方案唯一的代价。
 
 ---
 
 ## 架构
 
 ```
-┌──────────────────────────────────┐
-│  移动端 App (Flutter, iOS+Android) │
-│  发现 / 配对 / 预览 / 截图 / 存相册  │
-└──────────────┬───────────────────┘
-               │  Protocol v1  (UDP 发现 + HTTP/MJPEG, 局域网)
-┌──────────────┴───────────────────┐
-│  Host (Android TV / 智能投影)       │
-│  MediaProjection → ImageReader    │
-│  → PNG/JPEG → NanoHTTPD           │
-└──────────────────────────────────┘
+┌────────────────────────────────────┐
+│  手机 App（Flutter UI）               │
+│  发现 / 配对 / 连接 / 截图 / 存相册    │
+│        │ Platform Channel           │
+│  Kotlin：AdbBridge + NsdDiscovery   │
+│        │ Kadb（纯 Kotlin ADB 客户端） │
+└────────┼───────────────────────────┘
+         │ ADB over TCP（局域网）
+┌────────┴───────────────────────────┐
+│  电视（零安装）                        │
+│  系统 adbd，仅需开启无线调试            │
+└────────────────────────────────────┘
 ```
-
-「取像素」被抽象成统一接口，未来可以接入更多后端（桌面端、采集卡节点）而不动客户端。
-
----
 
 ## 仓库结构
 
 ```
 ScreenBridge/
-├─ packages/protocol/      协议单一真源（protocol.json）+ Dart 模型
-├─ apps/mobile/            Flutter 客户端（iOS + Android）
-├─ hosts/android-tv/       Android TV Host（Kotlin）
-├─ tools/mock-host/        假 Host：客户端开发与 CI 用
-└─ docs/                   协议、威胁模型、FAQ、M0 验证记录
+├─ apps/mobile/              Flutter 手机端（主程序）
+│  └─ android/.../adb/       Kotlin ADB 桥接层
+├─ hosts/legacy-android-tv/  【已弃用】v1 的 MediaProjection Host，仅作无 ADB 时的备选
+├─ packages/protocol/        【已弃用】v1 的自研 HTTP 协议
+├─ tools/mock-host/          v1 遗留的假 Host，保留用于网络层调试
+└─ docs/
+   ├─ plan-v2-adb.md         当前方案说明（为什么改用 ADB）
+   ├─ m0-validation.md       v1 阶段的实测记录
+   ├─ threat-model.md
+   └─ faq.md
 ```
+
+> v1 曾采用「电视装 Host APK + MediaProjection」方案。因无法满足「截取播放中的画面」
+> 且必须常驻前台服务，已改用 ADB 路线，详见 `docs/plan-v2-adb.md`。
 
 ---
 
 ## 快速开始
 
-### 1. 用 mock-host 跑通链路（不需要任何真机）
+### 电视侧（一次性设置）
 
-```bash
-cd tools/mock-host
-dart run bin/mock_host.dart --pin 123456
-```
+1. 设置 → 关于 → 连点「版本号」7 次，开启开发者选项
+2. 开发者选项 → 打开「USB 调试」和「无线调试」
+3. 进入「无线调试」，记下屏幕上的 **IP 地址和端口**
 
-它会打印本机 IP 与 PIN，并在局域网广播自己。
+### 手机侧
 
-Windows 下一键自测（14 项检查）：
+1. 安装 APK，确保手机与电视在同一个 Wi-Fi
+2. 点「开始搜索」，或点「手动连接」输入电视的 `IP:端口`
+3. 首次连接：在电视上点「使用配对码配对设备」，把 6 位配对码输入手机
+4. 配对成功后选择可连接端点，进入设备页
+5. 点「截图」
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/mock-host/selftest.ps1
-```
-
-### 2. 跑移动端
-
-```bash
-cd apps/mobile
-flutter pub get
-flutter run
-```
-
-- 点「开始扫描」发现设备，或「手动连接」直接填 Host 的 IP
-- 输入 Host 屏幕上的 6 位 PIN 完成配对
-- 「截图保存」写入相册，「实时预览」拉 MJPEG 流并显示延迟/码率
-
-### 3. 跑 Android TV Host
-
-```bash
-cd hosts/android-tv
-# 首次需要 local.properties 指定 sdk.dir
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-装到电视/盒子上打开，点「开启服务」，系统会弹录屏授权，允许后屏幕上会显示 PIN。
+> 注意：ADB 的**配对端口**和**连接端口不是同一个**。配对完需要重新选一次可连接端点。
 
 ---
 
-## 协议
+## 实现细节：为什么不直接读 shell 输出
 
-见 [`docs/protocol.md`](docs/protocol.md)，机器可读真源是
-[`packages/protocol/protocol.json`](packages/protocol/protocol.json)。
+`adb shell screencap -p` 看起来最直接，但 ADB 的 `shell:` 通道会分配 PTY，
+二进制里的 `0x0A` 会被改写成 `0x0D 0x0A` —— **PNG 会损坏，表现为截图花屏或无法解码**。
 
-核心端点：
+正确做法：
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/v1/info` | 设备元信息与显示器列表 |
-| POST | `/v1/pair` | PIN 换 token |
-| GET | `/v1/frame` | 单帧 PNG/JPEG |
-| GET | `/v1/stream.mjpg` | MJPEG 实时流 |
-| POST | `/v1/record/start` | 无损录制（M2 预留，当前返回 501） |
+```
+screencap -p /data/local/tmp/x.png   →   pull  →   rm
+```
+
+走文件传输（`sync`）通道，二进制安全。代价是两次往返，1080p 约 1–2 秒。
 
 ---
 
-## M0 验证结果
+## 已知限制
 
-见 [`docs/m0-validation.md`](docs/m0-validation.md)。摘要：
+| 限制 | 说明 |
+|---|---|
+| 录屏未实现 | `screenrecord` 单次上限 180 秒，需要分段 + 拼接，排在 N3 |
+| 4K 设备较慢 | 截图耗时随分辨率上升，未做压缩选项 |
+| 电视重启需重连 | 多数电视重启后无线调试会关闭 |
+| mDNS 可能被屏蔽 | 部分路由器不转发 mDNS，需手动输入 IP |
+| iOS 未支持 | Kadb 为 Kotlin/JVM 实现，iOS 需另写 ADB 协议实现 |
 
-- 协议自测 **14/14 通过**（发现、鉴权、配对、截图、流、错误码）
-- 单帧 1280×720 PNG ≈ **153 KB**，本机端到端 **45–54 ms**
-- MJPEG 1280×720@30fps ≈ **25.4 Mbps** ← 这个数字决定了 M1 必须上 WebRTC
-- Android Host APK **829 KB**
+---
+
+## 依赖与致谢
+
+本项目依赖 [Kadb](https://github.com/flyfishxu/Kadb)（Apache-2.0，Flyfish Studio），
+它又是 [Dadb](https://github.com/mobile-dev-inc/dadb)（Apache-2.0，Mobile Dev Inc）的二次开发。
+配对流程还依赖 [spake2-java](https://github.com/Flyfish233/spake2-java)。
+
+完整声明见 [NOTICE](NOTICE)。
+
+> 版本说明：锁定 `kadb:2.1.1`。2.1.2 及以后要求 `compileSdk >= 37`，
+> 当前工程受 AGP 9.1.0 限制只能到 36。
 
 ---
 
@@ -143,36 +150,21 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| M0 | 协议 + 三端骨架 + mock-host 自测 | ✅ 完成（待真机验证） |
-| M1 | TLS + 指纹固定、真机联调、配对管理、WebRTC | 待开始 |
-| M2 | 无损录制（Host 端编码后下载）、预览优化 | 待开始 |
-| M3 | 桌面 Host（Win/mac/Linux）、ADB 旁路 | 待开始 |
-| M4 | HDMI 采集卡节点、OCR 文字提取 | 待开始 |
+| N1 | Kadb 集成、发现、配对、连接 | ✅ 完成 |
+| N2 | 截图（二进制安全、存相册） | ✅ 完成 |
+| N3 | 录屏（180 秒分段 + 拼接） | 待开始 |
+| N4 | 多设备管理、重连、性能 | 待开始 |
+| — | iOS 支持 | 待评估 |
+| — | 真机验证 | **待补** |
 
 ---
 
-## 安全
+## 安全提示
 
-本项目会在局域网内开一个能取屏幕内容的服务。**请务必先读
-[`docs/threat-model.md`](docs/threat-model.md)**。
+开启「无线调试」后，同网段的设备在配对码有效期内可以申请连接，而 ADB 的权限相当高
+（可执行 shell、安装应用）。**用完请关闭电视的无线调试。**
 
-- 服务默认关闭，必须在大屏上主动开启
-- 首次连接需 PIN，连续错 5 次锁 5 分钟
-- 不做云中转、不上报遥测、不落盘任何画面
-- ⚠️ M0 阶段传输是明文 HTTP，仅用于自测；**M1 补 TLS 之前不要对外发布**
-
----
-
-## 贡献
-
-欢迎 issue 与 PR。开发环境要求：
-
-- Flutter 3.x（Dart 3.x）
-- JDK 17 + Android SDK 34
-- 不需要真机也能开发客户端：用 `tools/mock-host`
-
-改协议时请同步修改 `protocol.json`、`docs/protocol.md`、Dart 模型与 Kotlin 常量，
-并跑一遍 `selftest.ps1` 与 `flutter test`。
+本项目不做云中转、不上报遥测、不落盘任何画面数据（截图仅存于相册）。
 
 ---
 

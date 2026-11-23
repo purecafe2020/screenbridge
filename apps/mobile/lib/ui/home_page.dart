@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:screenbridge_protocol/screenbridge_protocol.dart';
+import 'dart:async';
 
-import '../core/discovery.dart';
+import 'package:flutter/material.dart';
+
+import '../core/adb_bridge.dart';
 import 'device_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -12,58 +13,176 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final DiscoveryService _discovery = DiscoveryService();
-  final List<DeviceAnnounce> _devices = [];
+  final AdbBridge _api = AdbBridge();
+
+  List<AdbDevice> _devices = const [];
   bool _scanning = false;
-  String? _hint;
+  String? _status;
+  Timer? _poll;
 
   @override
   void dispose() {
-    _discovery.stop();
+    _poll?.cancel();
+    _api.stopDiscovery();
     super.dispose();
   }
+
+  // -------------------------------------------------------------------------
+  // 发现
+  // -------------------------------------------------------------------------
 
   Future<void> _scan() async {
     setState(() {
       _scanning = true;
-      _devices.clear();
-      _hint = '正在扫描局域网…';
+      _devices = const [];
+      _status = '正在搜索无线调试设备…';
     });
 
-    final found = await _discovery.scan(onFound: (d) {
-      if (!mounted) return;
+    try {
+      await _api.startDiscovery();
+    } on AdbException catch (e) {
       setState(() {
-        final exists = _devices.any((e) => e.id == d.id);
-        if (!exists) _devices.add(d);
+        _scanning = false;
+        _status = e.message;
       });
-    });
+      return;
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _scanning = false;
-      if (found.isEmpty) {
-        _hint = '没有发现设备。\n\n'
-            '请确认：\n'
-            '1. 电视上的 ScreenBridge 服务已开启\n'
-            '2. 手机与电视连在同一个 Wi-Fi\n'
-            '3. 路由器未开启「AP 隔离」\n\n'
-            '若仍搜不到，可点右下角手动输入电视 IP。';
-      } else {
-        _hint = null;
+    // 轮询 30 秒：mDNS 是一条条冒出来的，不能只取一次快照
+    var ticks = 0;
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 1200), (t) async {
+      ticks++;
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      try {
+        final result = await _api.devices();
+        if (!mounted) return;
+        setState(() {
+          _devices = result.devices;
+          if (result.devices.isEmpty) {
+            _status = '搜索中…（${result.status}）';
+          } else {
+            _status = null;
+          }
+        });
+      } catch (_) {
+        // 单次轮询失败忽略
+      }
+
+      if (ticks >= 25) {
+        t.cancel();
+        if (!mounted) return;
+        setState(() {
+          _scanning = false;
+          if (_devices.isEmpty) {
+            _status = '没有发现设备。\n\n'
+                '请确认：\n'
+                '1. 电视已开启「无线调试」\n'
+                '2. 手机与电视连在同一个 Wi-Fi\n'
+                '3. 路由器未开启 AP 隔离\n\n'
+                '仍搜不到可点右下角手动连接。';
+          }
+        });
       }
     });
   }
 
+  // -------------------------------------------------------------------------
+  // 配对
+  // -------------------------------------------------------------------------
+
+  Future<String?> _askPairingCode(AdbDevice device) {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('输入电视上的配对码'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('电视屏幕「无线调试」页面显示的 6 位数字。\n地址：${device.endpoint}'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: '配对码',
+                counterText: '',
+                hintText: '000000',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('配对'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pairAndConnect(AdbDevice device) async {
+    final code = await _askPairingCode(device);
+    if (code == null || code.length != 6) return;
+
+    setState(() => _scanning = true);
+    try {
+      await _api.pair(device.host, device.port, code);
+      _toast('配对成功，正在查找可连接端口…');
+
+      final target = await _awaitConnectEndpoint(device.host);
+      if (target == null) {
+        _toast('配对成功，但未自动发现可连接端口，请手动输入 IP');
+        return;
+      }
+      _openDevice(target);
+    } on AdbException catch (e) {
+      _toast(e.message);
+    } catch (e) {
+      _toast('配对失败：$e');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  /// 配对成功后，Android 11+ 会新暴露一个 `_adb-tls-connect._tcp` 端点。
+  /// 它和配对端口不是同一个端口，必须重新发现。
+  Future<AdbDevice?> _awaitConnectEndpoint(String host) async {
+    for (var i = 0; i < 15; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      try {
+        final result = await _api.devices();
+        for (final d in result.devices) {
+          if (!d.isPairing && d.host == host) return d;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  // -------------------------------------------------------------------------
+  // 手动连接
+  // -------------------------------------------------------------------------
+
   Future<void> _manualConnect() async {
     final controller = TextEditingController();
-    final result = await showDialog<String>(
+    final raw = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('手动连接'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('输入电视上显示的 IP 地址，端口留空则用默认 8710。'),
+            const Text('输入电视 IP，端口留空默认 5555。'),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
@@ -85,29 +204,33 @@ class _HomePageState extends State<HomePage> {
       ),
     );
 
-    if (result == null || result.isEmpty) return;
-    final parts = result.split(':');
+    if (raw == null || raw.isEmpty) return;
+    final parts = raw.split(':');
     final host = parts.first;
-    final port = parts.length > 1 ? int.tryParse(parts[1]) ?? kHttpDefaultPort : kHttpDefaultPort;
-
-    final device = DeviceAnnounce(
-      id: 'manual:$host:$port',
-      name: host,
-      host: host,
-      port: port,
-    );
-    if (!mounted) return;
-    _open(device);
+    final port = parts.length > 1 ? (int.tryParse(parts[1]) ?? 5555) : 5555;
+    _openDevice(AdbDevice(name: host, host: host, port: port, kind: 'connect', service: 'manual'));
   }
 
-  void _open(DeviceAnnounce device) {
+  void _openDevice(AdbDevice device) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => DevicePage(device: device),
+      builder: (_) => DevicePage(host: device.host, port: device.port),
     ));
   }
 
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  // -------------------------------------------------------------------------
+  // UI
+  // -------------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
+    final pairing = _devices.where((d) => d.isPairing).toList();
+    final connectable = _devices.where((d) => !d.isPairing).toList();
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('ScreenBridge'),
@@ -141,7 +264,7 @@ class _HomePageState extends State<HomePage> {
                               size: 64, color: Theme.of(context).disabledColor),
                           const SizedBox(height: 16),
                           Text(
-                            _hint ?? '点击下方按钮扫描局域网内的大屏设备',
+                            _status ?? '在电视上打开「无线调试」，然后点下方按钮扫描',
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
@@ -149,34 +272,55 @@ class _HomePageState extends State<HomePage> {
                           FilledButton.icon(
                             onPressed: _scanning ? null : _scan,
                             icon: const Icon(Icons.wifi_find),
-                            label: Text(_scanning ? '扫描中…' : '开始扫描'),
+                            label: Text(_scanning ? '搜索中…' : '开始搜索'),
                           ),
                         ],
                       ),
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: _devices.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final d = _devices[i];
-                      return ListTile(
-                        leading: const Icon(Icons.tv),
-                        title: Text(d.name),
-                        subtitle: Text(
-                          '${d.host}:${d.port} · ${d.caps.join(', ')}'
-                          '${d.isCompatible ? '' : ' · 协议版本不匹配(v${d.v})'}',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        enabled: d.isCompatible,
-                        onTap: () => _open(d),
-                      );
-                    },
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 88),
+                    children: [
+                      if (pairing.isNotEmpty) _sectionHeader('待配对', '首次使用需要输入电视上的配对码'),
+                      ...pairing.map(_deviceTile),
+                      if (connectable.isNotEmpty) _sectionHeader('可直接连接', '已配对过的设备'),
+                      ...connectable.map(_deviceTile),
+                    ],
                   ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _sectionHeader(String title, String subtitle) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleSmall),
+          Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
+  Widget _deviceTile(AdbDevice d) {
+    return ListTile(
+      leading: Icon(d.isPairing ? Icons.link : Icons.tv),
+      title: Text(d.displayName),
+      subtitle: Text('${d.endpoint} · ${d.service}'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: _scanning
+          ? null
+          : () async {
+              if (d.isPairing) {
+                await _pairAndConnect(d);
+              } else {
+                _openDevice(d);
+              }
+            },
     );
   }
 }

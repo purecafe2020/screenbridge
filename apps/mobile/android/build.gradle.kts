@@ -2,6 +2,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // Kadb 的配对依赖 (com.github.Flyfish233:spake2-java) 只发布在 JitPack
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
