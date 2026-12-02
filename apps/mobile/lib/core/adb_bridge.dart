@@ -98,6 +98,18 @@ class AdbCapture {
   final int elapsedMs;
 }
 
+class AdbConnectResult {
+  const AdbConnectResult({required this.model, required this.diagnostics});
+
+  final String model;
+  final String diagnostics;
+
+  factory AdbConnectResult.fromMap(Map<Object?, Object?> m) => AdbConnectResult(
+        model: (m['model'] as String?) ?? '',
+        diagnostics: (m['diagnostics'] as String?) ?? '',
+      );
+}
+
 class AdbException implements Exception {
   const AdbException(this.message);
 
@@ -132,13 +144,13 @@ class AdbBridge {
         }));
   }
 
-  /// 连接成功后返回设备型号（用于即时确认）。
-  Future<String> connect(String host, int port) async {
+  /// 连接成功后返回设备型号与本次尝试记录（便于排查端口填错等问题）。
+  Future<AdbConnectResult> connect(String host, int port) async {
     final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('connect', {
           'host': host,
           'port': port,
         }));
-    return (raw['model'] as String?) ?? '';
+    return AdbConnectResult.fromMap(raw);
   }
 
   Future<void> disconnect() async {

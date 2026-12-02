@@ -182,7 +182,10 @@ class _HomePageState extends State<HomePage> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('输入电视 IP，端口留空默认 5555。'),
+            const Text(
+              '输入电视 IP，端口留空默认 5555。\n\n'
+              '注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。',
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,

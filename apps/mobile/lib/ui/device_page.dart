@@ -20,6 +20,7 @@ class _DevicePageState extends State<DevicePage> {
 
   AdbDeviceInfo? _info;
   String? _error;
+  String? _diagnostics;
   bool _connecting = true;
   bool _capturing = false;
   AdbCapture? _last;
@@ -43,11 +44,12 @@ class _DevicePageState extends State<DevicePage> {
       _error = null;
     });
     try {
-      await _api.connect(widget.host, widget.port);
+      final result = await _api.connect(widget.host, widget.port);
       final info = await _api.deviceInfo();
       if (!mounted) return;
       setState(() {
         _info = info;
+        _diagnostics = result.diagnostics;
         _connecting = false;
       });
     } on AdbException catch (e) {
@@ -187,6 +189,25 @@ class _DevicePageState extends State<DevicePage> {
             Icon(Icons.wifi_off, size: 56, color: Theme.of(context).disabledColor),
             const SizedBox(height: 16),
             Text(_error!, textAlign: TextAlign.center),
+            if (_diagnostics != null && _diagnostics!.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: SelectableText(
+                  _diagnostics!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                      ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '上面是连接尝试记录，可以长按复制发给我',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ],
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _connect,

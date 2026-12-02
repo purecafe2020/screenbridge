@@ -80,7 +80,8 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 val value = block()
                 mainHandler.post { result.success(value) }
             } catch (t: Throwable) {
-                val message = t.message ?: t.javaClass.simpleName
+                // 带上异常类名：TLS 握手失败 / 连接被拒 / 超时 的排查方向完全不同
+                val message = "${t.javaClass.simpleName}: ${t.message ?: "无错误信息"}"
                 mainHandler.post { result.error("ADB_ERROR", message, null) }
             }
         }
@@ -144,28 +145,95 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     private fun doConnect(call: MethodCall): Map<String, Any?> {
         val host = call.argument<String>("host") ?: error("缺少 host")
-        val port = call.argument<Int>("port") ?: error("缺少 port")
+        val requestedPort = call.argument<Int>("port") ?: error("缺少 port")
 
         doDisconnect()
 
-        val client = Kadb.create(host, port)
-        kadb = client
-        connectedHost = host
-        connectedPort = port
+        val attempts = ArrayList<String>()
+        val triedPorts = LinkedHashSet<Int>()
+        var connectedPort = 0
+        var model = ""
 
-        // 用一条最轻的 shell 命令验证连接真的可用（未授权设备会在这一步失败）
-        val response = client.shell("getprop ro.product.model")
-        if (response.exitCode != 0) {
-            doDisconnect()
-            throw IllegalStateException(
-                "设备拒绝连接（可能未在电视上点「允许调试」）: ${response.output.trim()}"
-            )
+        /**
+         * 一次连接尝试。超时是必须的：TLS 端点收到明文 ADB 包时不会回任何数据，
+         * 没有超时就表现为「界面一直转圈、没有任何报错」。
+         */
+        fun tryPort(port: Int): Boolean {
+            if (!triedPorts.add(port)) return false
+            val started = System.currentTimeMillis()
+
+            val client = try {
+                Kadb.create(host, port, 5000, 7000)
+            } catch (t: Throwable) {
+                attempts.add("$host:$port 创建客户端失败 ${t.javaClass.simpleName}: ${t.message}")
+                return false
+            }
+
+            try {
+                // 用 echo 做握手：shell 能通才算真的连上了
+                val ping = client.shell("echo __sb_ok__")
+                val ok = ping.exitCode == 0 && ping.output.contains("__sb_ok__")
+                if (!ok) {
+                    attempts.add(
+                        "$host:$port ADB 无有效响应 exit=${ping.exitCode} " +
+                            "output='${ping.output.take(60)}' (${System.currentTimeMillis() - started}ms)"
+                    )
+                    return false
+                }
+
+                val prop = client.shell("getprop ro.product.model")
+                model = if (prop.exitCode == 0) prop.output.trim() else ""
+
+                kadb = client
+                connectedHost = host
+                connectedPort = port
+                attempts.add("$host:$port 成功 (${System.currentTimeMillis() - started}ms)")
+                return true
+            } catch (t: Throwable) {
+                attempts.add(
+                    "$host:$port ${t.javaClass.simpleName}: ${t.message} " +
+                        "(${System.currentTimeMillis() - started}ms)"
+                )
+                return false
+            } finally {
+                if (connectedPort != port) {
+                    try {
+                        client.close()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
+        // 1) 用户填的端口优先
+        tryPort(requestedPort)
+
+        // 2) 若失败，自动尝试同一台设备上 mDNS 发现的「可连接」端点。
+        //    最常见的错误就是把电视显示的「配对端口」当连接端口填了进来。
+        if (connectedPort == 0) {
+            discovery?.snapshot()
+                ?.filter { it.kind != "pair" && it.host == host }
+                ?.forEach { endpoint ->
+                    if (connectedPort == 0) tryPort(endpoint.port)
+                }
+        }
+
+        // 3) 老式「网络调试」电视的 5555
+        if (connectedPort == 0 && requestedPort != 5555) {
+            tryPort(5555)
+        }
+
+        val diagnostic = attempts.joinToString("\n")
+
+        if (connectedPort == 0) {
+            throw IllegalStateException("连接失败，已尝试以下端点：\n$diagnostic")
         }
 
         return mapOf(
             "host" to host,
-            "port" to port,
-            "model" to response.output.trim(),
+            "port" to connectedPort,
+            "model" to model,
+            "diagnostics" to diagnostic,
         )
     }
 

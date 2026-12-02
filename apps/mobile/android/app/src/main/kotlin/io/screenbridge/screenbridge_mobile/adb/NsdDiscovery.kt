@@ -139,10 +139,15 @@ class NsdDiscovery(private val context: Context) {
 
     private fun extractHost(info: NsdServiceInfo): String? {
         return if (Build.VERSION.SDK_INT >= 34) {
-            info.hostAddresses?.firstOrNull()?.hostAddress
+            val addresses = info.hostAddresses.orEmpty()
+            // mDNS 记录常常同时带 IPv4 和 IPv6。取到 fe80:: 这种链路本地地址
+            // 会直接连不上（还可能需要 zone index），所以一律优先 IPv4。
+            val ipv4 = addresses.firstOrNull { it.hostAddress?.contains('.') == true }
+            val picked = ipv4 ?: addresses.firstOrNull()
+            picked?.hostAddress?.substringBefore('%')
         } else {
             @Suppress("DEPRECATION")
-            info.host?.hostAddress
+            info.host?.hostAddress?.substringBefore('%')
         }
     }
 
