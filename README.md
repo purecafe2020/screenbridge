@@ -182,6 +182,7 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 - [`docs/stream-guide.md`](docs/stream-guide.md) — 怎么拿到你自己的 M3U 地址，以及源流录制怎么用
 - [`docs/multi-platform-assessment.md`](docs/multi-platform-assessment.md) — Windows / macOS / Android / 鸿蒙 多端可行性与推荐顺序
 - [`docs/windows-desktop.md`](docs/windows-desktop.md) — Windows 端架构、环境要求与当前边界
+- [`docs/code-signing.md`](docs/code-signing.md) — 处理 SmartScreen「不安全」提示与代码签名
 - [`docs/promotion-plan.md`](docs/promotion-plan.md) — 推广准备：一条路线、按顺序做
 - [`docs/release.md`](docs/release.md) — 发布新版本（自动更新依赖这一步）
 
