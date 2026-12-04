@@ -1,0 +1,112 @@
+name: release-windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+
+      - name: Build Java ADB bridge
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop/bridge/build-bridge.ps1
+
+      - name: Flutter pub get
+        working-directory: apps/mobile
+        run: flutter pub get
+
+      - name: Build Windows app
+        working-directory: apps/mobile
+        run: flutter build windows --release
+
+      - name: Bundle bridge next to the exe
+        shell: pwsh
+        run: |
+          $release = "apps/mobile/build/windows/x64/runner/Release"
+          if (-not (Test-Path "$release/bridge")) {
+            New-Item -ItemType Directory -Path "$release/bridge" | Out-Null
+          }
+          Copy-Item "desktop/bridge/out/*" "$release/bridge/" -Recurse -Force
+          Write-Host "Bridge bundled:"
+          Get-ChildItem "$release/bridge" | Select-Object Name, Length
+
+      - name: Zip release
+        shell: pwsh
+        run: |
+          $release = "apps/mobile/build/windows/x64/runner/Release"
+          Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
+          Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
+
+      - name: Upload unsigned artifact
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-unsigned
+          path: screenbridge-windows-unsigned.zip
+          retention-days: 1
+
+      # SignPath is configured via repository variables/secrets:
+      #   vars.SIGNPATH_ORGANIZATION_ID
+      #   vars.SIGNPATH_PROJECT_SLUG
+      #   vars.SIGNPATH_POLICY_SLUG
+      #   secrets.SIGNPATH_API_TOKEN
+      # If these are not set yet, the workflow still builds an unsigned zip.
+      - name: Submit signing request
+        id: signpath
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+          wait-for-completion: 'true'
+          wait-for-completion-timeout-in-seconds: '1800'
+
+      - name: Upload signed artifact
+        if: ${{ steps.signpath.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-signed
+          path: signed/**
+          retention-days: 7
+
+      - name: Attach signed zip to GitHub Release
+        if: ${{ steps.signpath.outcome == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = Get-ChildItem -Path "signed" -Recurse -File -Filter "*.zip"
+          if ($files.Count -eq 0) {
+            Write-Host "No signed zip found; skipping attachment"
+            exit 0
+          }
+          gh release upload "${{ github.ref_name }}" $files.FullName --clobber

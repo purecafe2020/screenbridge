@@ -201,9 +201,17 @@ class DesktopBridge {
     return 'java'; // 交给 PATH
   }
 
-  /// 从当前目录和 exe 目录分别向上找 desktop/bridge/out，
-  /// 兼顾 flutter run 和直接双击 exe 两种启动方式。
   String? _findBridgeOut() {
+    // 发布包里桥接层放在 exe 同级的 bridge/ 目录
+    for (final root in _searchRoots()) {
+      final bundled = '${root.path}${Platform.pathSeparator}bridge';
+      if (File('$bundled${Platform.pathSeparator}kadb-jvm-1.3.0.jar')
+          .existsSync()) {
+        return bundled;
+      }
+    }
+
+    // 开发环境：从当前目录和 exe 目录分别向上找 desktop/bridge/out
     for (final root in _searchRoots()) {
       var dir = root;
       for (var i = 0; i < 12; i++) {
