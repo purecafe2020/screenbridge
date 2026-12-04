@@ -179,6 +179,7 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 - [`docs/push-guide.md`](docs/push-guide.md) — 以后如何自己把改动推上 GitHub（含一键脚本 `push.ps1`）
 - [`docs/drm-own-content.md`](docs/drm-own-content.md) — 自有版权内容为何仍截不到，以及唯一可行的「从源头取画面」路线
 - [`docs/stream-guide.md`](docs/stream-guide.md) — 怎么拿到你自己的 M3U 地址，以及源流录制怎么用
+- [`docs/multi-platform-assessment.md`](docs/multi-platform-assessment.md) — Windows / macOS / Android / 鸿蒙 多端可行性与推荐顺序
 - [`docs/promotion-plan.md`](docs/promotion-plan.md) — 推广准备：一条路线、按顺序做
 - [`docs/release.md`](docs/release.md) — 发布新版本（自动更新依赖这一步）
 
