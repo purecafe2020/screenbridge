@@ -22,6 +22,8 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     companion object {
         const val CHANNEL = "io.screenbridge/adb"
+        private const val RECORD_REMOTE = "/data/local/tmp/sb_record.mp4"
+        private const val RECORD_MAX_SECONDS = 180
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +39,12 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     @Volatile
     private var connectedPort: Int = 0
+
+    @Volatile
+    private var recording = false
+
+    @Volatile
+    private var recordStartedAt = 0L
 
     // -------------------------------------------------------------------------
     // 已连接设备持久化
@@ -147,6 +155,17 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             "deviceInfo" -> async(result) { doDeviceInfo() }
 
             "captureToLocalFile" -> async(result) { doCapture(call) }
+
+            "recordStart" -> async(result) { doRecordStart() }
+
+            "recordStop" -> async(result) { doRecordStop() }
+
+            "recordStatus" -> result.success(
+                mapOf(
+                    "recording" to recording,
+                    "elapsedMs" to if (recording) System.currentTimeMillis() - recordStartedAt else 0L,
+                )
+            )
 
             else -> result.notImplemented()
         }
@@ -415,6 +434,85 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             "bytes" to local.length(),
             "elapsedMs" to (System.currentTimeMillis() - started),
             "warning" to warning,
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 录屏
+    // -------------------------------------------------------------------------
+
+    /**
+     * 启动录制。用 nohup + 重定向让 screenrecord 在设备端脱离 shell 会话，
+     * 否则 Kadb 的 shell() 会一直等它结束（最长 180 秒）而卡住调用线程。
+     */
+    private fun doRecordStart(): Map<String, Any?> {
+        if (recording) throw IllegalStateException("已经在录制中")
+        val client = kadb ?: error("尚未连接设备")
+
+        val probe = client.shell("which screenrecord")
+        if (probe.exitCode != 0 || probe.output.isBlank()) {
+            throw IllegalStateException("这台电视没有 screenrecord 命令，无法录屏")
+        }
+
+        client.shell("rm -f $RECORD_REMOTE")
+        client.shell("nohup screenrecord --time-limit $RECORD_MAX_SECONDS $RECORD_REMOTE >/dev/null 2>&1 &")
+        Thread.sleep(700)
+
+        val pid = client.shell("pidof screenrecord")
+        if (pid.exitCode != 0 || pid.output.isBlank()) {
+            throw IllegalStateException("录屏进程未能启动，可能被系统策略拦截")
+        }
+
+        recording = true
+        recordStartedAt = System.currentTimeMillis()
+        return mapOf("ok" to true, "maxSeconds" to RECORD_MAX_SECONDS)
+    }
+
+    /** 停止录制并取回 MP4。SIGINT 让 screenrecord 正常收尾、写好文件头。 */
+    private fun doRecordStop(): Map<String, Any?> {
+        if (!recording) throw IllegalStateException("当前没有在录制")
+        val client = kadb ?: error("尚未连接设备")
+
+        client.shell("kill -INT \$(pidof screenrecord)")
+
+        // 等文件停止增长（screenrecord 写完 MP4 头需要一点时间）
+        var lastSize = 0L
+        var stableCount = 0
+        repeat(40) {
+            Thread.sleep(250)
+            val size = client.shell("stat -c %s $RECORD_REMOTE")
+                .output.trim().toLongOrNull() ?: 0L
+            if (size > 0 && size == lastSize) {
+                stableCount++
+            } else {
+                stableCount = 0
+            }
+            lastSize = size
+            if (stableCount >= 3) return@repeat
+        }
+
+        val durationMs = System.currentTimeMillis() - recordStartedAt
+        recording = false
+
+        val dir = java.io.File(context.cacheDir, "records").apply { mkdirs() }
+        val local = java.io.File(dir, "record_${System.currentTimeMillis()}.mp4")
+        try {
+            client.pull(local, RECORD_REMOTE)
+        } finally {
+            try {
+                client.shell("rm -f $RECORD_REMOTE")
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (!local.exists() || local.length() < 1024L) {
+            throw IllegalStateException("录屏文件为空，可能是受保护内容或录制失败")
+        }
+
+        return mapOf(
+            "path" to local.absolutePath,
+            "bytes" to local.length(),
+            "durationMs" to durationMs,
         )
     }
 }

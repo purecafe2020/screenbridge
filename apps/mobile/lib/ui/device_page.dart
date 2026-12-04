@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,10 @@ class _DevicePageState extends State<DevicePage> {
   AdbCapture? _last;
   String? _lastPath;
   String? _toastText;
+  bool _recording = false;
+  int _recordSeconds = 0;
+  int _maxRecordSeconds = 180;
+  Timer? _recordTimer;
 
   @override
   void initState() {
@@ -36,6 +41,7 @@ class _DevicePageState extends State<DevicePage> {
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
     _api.disconnect();
     super.dispose();
   }
@@ -158,6 +164,72 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   // -------------------------------------------------------------------------
+  // 录屏
+  // -------------------------------------------------------------------------
+
+  Future<void> _toggleRecording() async {
+    if (_recording) {
+      await _stopRecording();
+      return;
+    }
+
+    try {
+      _maxRecordSeconds = await _api.startRecording();
+      setState(() {
+        _recording = true;
+        _recordSeconds = 0;
+        _toastText = '正在录制，最长 $_maxRecordSeconds 秒；期间请不要断开连接';
+      });
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= _maxRecordSeconds) {
+          t.cancel();
+          await _stopRecording();
+        }
+      });
+    } on AdbException catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = '启动录制失败：$e');
+    }
+  }
+
+  Future<void> _stopRecording() async {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    if (mounted) setState(() => _recording = false);
+
+    try {
+      final r = await _api.stopRecording();
+      var where = '应用目录';
+      try {
+        if (!await Gal.hasAccess()) await Gal.requestAccess();
+        await Gal.putVideo(r.path, album: 'ScreenBridge');
+        where = '相册 ScreenBridge';
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() {
+        _toastText = '录像已保存到$where · '
+            '${(r.durationMs / 1000).toStringAsFixed(1)} 秒 · '
+            '${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+      });
+    } on AdbException catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = '保存录像失败：$e');
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // UI
   // -------------------------------------------------------------------------
 
@@ -181,6 +253,24 @@ class _DevicePageState extends State<DevicePage> {
           : _error != null
               ? _buildError()
               : _buildBody(),
+    );
+  }
+
+  Widget _buildRecordButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: OutlinedButton.icon(
+        onPressed: _toggleRecording,
+        icon: Icon(
+          _recording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
+          color: _recording ? Colors.red : null,
+        ),
+        label: Text(
+          _recording
+              ? '停止并保存 · ${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')} / $_maxRecordSeconds 秒'
+              : '开始录屏（最长 180 秒）',
+        ),
+      ),
     );
   }
 
@@ -257,6 +347,7 @@ class _DevicePageState extends State<DevicePage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+        _buildRecordButton(),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: Wrap(

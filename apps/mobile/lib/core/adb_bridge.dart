@@ -142,6 +142,20 @@ class AdbConnectResult {
       );
 }
 
+class AdbRecording {
+  const AdbRecording({required this.path, required this.bytes, required this.durationMs});
+
+  final String path;
+  final int bytes;
+  final int durationMs;
+
+  factory AdbRecording.fromMap(Map<Object?, Object?> m) => AdbRecording(
+        path: m['path'] as String? ?? '',
+        bytes: (m['bytes'] as num?)?.toInt() ?? 0,
+        durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class AdbException implements Exception {
   const AdbException(this.message);
 
@@ -235,6 +249,28 @@ class AdbBridge {
         .whereType<Map<Object?, Object?>>()
         .map(SavedDevice.fromMap)
         .toList(growable: false);
+  }
+
+  /// 开始录制，返回本次最长可录秒数（screenrecord 上限 180 秒）。
+  Future<int> startRecording() async {
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('recordStart'),
+    );
+    return (raw['maxSeconds'] as num?)?.toInt() ?? 180;
+  }
+
+  Future<AdbRecording> stopRecording() async {
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('recordStop'),
+    );
+    return AdbRecording.fromMap(raw);
+  }
+
+  Future<bool> isRecording() async {
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('recordStatus'),
+    );
+    return (raw['recording'] as bool?) ?? false;
   }
 
   Future<void> forgetDevice(String key) async {
