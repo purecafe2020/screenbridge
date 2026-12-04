@@ -277,6 +277,14 @@ class AdbBridge {
     await _call(() => _channel.invokeMethod('forgetDevice', {'key': key}));
   }
 
+  /// 解码本地视频分段（TS）的一帧，返回 JPEG 路径。
+  Future<String> decodeVideoFrame(String path) async {
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('decodeVideoFrame', {'path': path}),
+    );
+    return (raw['path'] as String?) ?? '';
+  }
+
   Future<void> installApk(String path) async {
     await _call(() => _channel.invokeMethod('installApk', {'path': path}));
   }

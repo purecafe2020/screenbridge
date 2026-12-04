@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/hls_recorder.dart';
+import '../core/stream_frame.dart';
+import 'edit_page.dart';
 
 /// 源流录制：用用户自己的 M3U 地址直接录 TS 流，不经过屏幕。
 class StreamPage extends StatefulWidget {
@@ -56,7 +58,7 @@ class _StreamPageState extends State<StreamPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
+            children: [
               Text('1. 如果你用 TiviMate / Televizo', style: TextStyle(fontWeight: FontWeight.bold)),
               SizedBox(height: 4),
               Text('电视上：设置 → 播放列表 → 你的播放列表，里面那个 http:// 开头的链接就是。\n'),
@@ -159,6 +161,30 @@ class _StreamPageState extends State<StreamPage> {
     await _recorder?.stop();
     if (!mounted) return;
     setState(() => _status = '正在收尾…');
+  }
+
+  /// 从源流取一帧。取的是播放列表里最近一个分段的画面，可能有几秒延迟。
+  Future<void> _captureFrame(StreamChannel channel) async {
+    if (_recording) {
+      _toast('录制中请先停止再截图');
+      return;
+    }
+    setState(() => _status = '正在截取一帧…');
+    try {
+      final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
+      final path = await StreamFrameGrabber.capture(url);
+      if (!mounted) return;
+      setState(() => _status = '截图完成，可加水印后保存');
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => EditPage(imagePath: path),
+      ));
+    } on StreamSourceException catch (e) {
+      if (!mounted) return;
+      setState(() => _status = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _status = '截图失败：$e');
+    }
   }
 
   Future<void> _saveToGallery(File file) async {
@@ -279,7 +305,14 @@ class _StreamPageState extends State<StreamPage> {
                           color: _selected == c && _recording ? Colors.red : null,
                         ),
                         title: Text(c.name),
-                        subtitle: c.group.isEmpty ? null : Text(c.group),
+                        subtitle: c.group.isEmpty
+                            ? const Text('点名称录屏 · 点相机截图')
+                            : Text(c.group),
+                        trailing: IconButton(
+                          tooltip: '截图',
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          onPressed: _recording ? null : () => _captureFrame(c),
+                        ),
                         onTap: _recording ? null : () => _startRecording(c),
                       );
                     },

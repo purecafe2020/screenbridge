@@ -167,6 +167,23 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 )
             )
 
+            "decodeVideoFrame" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "视频路径为空", null)
+                } else {
+                    try {
+                        result.success(decodeVideoFrame(path))
+                    } catch (t: Throwable) {
+                        result.error(
+                            "ADB_ERROR",
+                            "${t.javaClass.simpleName}: ${t.message}",
+                            null,
+                        )
+                    }
+                }
+            }
+
             "installApk" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrEmpty()) {
@@ -528,6 +545,45 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             "bytes" to local.length(),
             "durationMs" to durationMs,
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // 源流截图
+    // -------------------------------------------------------------------------
+
+    /**
+     * 从一个本地视频文件（TS 分段）里取一帧。
+     * 用系统 MediaMetadataRetriever，不引入 ffmpeg 一类的重依赖。
+     */
+    private fun decodeVideoFrame(path: String): String {
+        val file = java.io.File(path)
+        if (!file.exists() || file.length() == 0L) {
+            throw IllegalStateException("分段文件不存在或为空")
+        }
+
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val bitmap = retriever.getFrameAtTime(
+                -1L,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            ) ?: throw IllegalStateException("这个分段解不出画面（可能是加密或不支持的编码）")
+
+            val out = java.io.File(
+                java.io.File(context.cacheDir, "captures").apply { mkdirs() },
+                "stream_frame_${System.currentTimeMillis()}.jpg",
+            )
+            java.io.FileOutputStream(out).use { stream ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, stream)
+            }
+            bitmap.recycle()
+            return out.absolutePath
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
