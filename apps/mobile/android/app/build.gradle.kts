@@ -54,6 +54,8 @@ dependencies {
     // 2.1.2 及以后版本的 AAR 要求 compileSdk >= 37，而本工程受 AGP 9.1.0 限制只能到 36。
     // 2.1.1 是最后一个 minCompileSdk=36 的版本，API 面与后续版本一致。
     implementation("com.flyfishxu:kadb:2.1.1")
+    // FileProvider：Android 7+ 不允许用 file:// 安装 APK，必须用 content://
+    implementation("androidx.core:core-ktx:1.13.1")
 }
 
 flutter {

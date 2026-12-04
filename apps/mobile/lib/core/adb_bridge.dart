@@ -277,6 +277,10 @@ class AdbBridge {
     await _call(() => _channel.invokeMethod('forgetDevice', {'key': key}));
   }
 
+  Future<void> installApk(String path) async {
+    await _call(() => _channel.invokeMethod('installApk', {'path': path}));
+  }
+
   Future<T> _call<T>(Future<T?> Function() action) async {
     try {
       final value = await action();

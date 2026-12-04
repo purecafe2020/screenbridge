@@ -155,9 +155,12 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 | N2.1 | 设备自动保存、启动即发现、快速重连、连接超时与自动重试 | ✅ 完成 |
 | N2.2 | 图片水印（文字、位置、字号、透明度、时间戳） | ✅ 完成 |
 | N2.3 | DRM 黑屏检测与提示 | ✅ 完成 |
-| N3 | 录屏（180 秒分段 + 拼接） | 待开始 |
-| N4 | GitHub Releases 自动更新 | 待开始 |
+| N3 | 录屏（单段最长 180 秒，可随时停止） | ✅ 完成 |
+| N4 | GitHub Releases 自动更新 | ✅ 完成（需在 GitHub 发布 Release 才会触发） |
 | — | iOS 支持 | 待评估 |
+
+> 发版流程见 [`docs/release.md`](docs/release.md)：自动更新读取最新 Release 的 `.apk` 附件，
+> 没有 Release 或未附 APK 时 App 不会提示。
 
 ---
 

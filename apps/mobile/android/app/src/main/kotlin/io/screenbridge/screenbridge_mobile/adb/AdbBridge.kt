@@ -167,6 +167,20 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 )
             )
 
+            "installApk" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "安装包路径为空", null)
+                } else {
+                    try {
+                        installApk(path)
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error("ADB_ERROR", "${t.javaClass.simpleName}: ${t.message}", null)
+                    }
+                }
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -514,5 +528,29 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             "bytes" to local.length(),
             "durationMs" to durationMs,
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // 自动更新
+    // -------------------------------------------------------------------------
+
+    private fun installApk(path: String) {
+        val file = java.io.File(path)
+        if (!file.exists() || file.length() == 0L) {
+            throw IllegalStateException("安装包不存在或为空")
+        }
+
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 }

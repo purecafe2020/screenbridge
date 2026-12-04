@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/updater.dart';
 import 'device_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -27,6 +28,11 @@ class _HomePageState extends State<HomePage> {
     // 启动即加载上次设备并自动发现，省掉用户等待 30 秒手动扫描
     _loadLastDevice();
     _scan();
+    // 延迟检查更新，避免和发现/连接抢资源；失败时会静默跳过
+    Future<void>.delayed(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      Updater.checkAndPrompt(context);
+    });
   }
 
   Future<void> _loadLastDevice() async {
