@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+
+import 'desktop_bridge.dart';
 
 /// 通过 mDNS 发现的一个 ADB 端点。
 ///
@@ -168,21 +172,31 @@ class AdbException implements Exception {
 /// Flutter 侧对原生 ADB 桥的封装。
 class AdbBridge {
   static const MethodChannel _channel = MethodChannel('io.screenbridge/adb');
+  static final DesktopBridge _desktop = DesktopBridge.instance;
+  static bool get _onDesktop => Platform.isWindows;
 
   Future<void> startDiscovery() async {
+    if (_onDesktop) return; // 桌面首版用手动 IP
     await _call(() => _channel.invokeMethod('startDiscovery'));
   }
 
   Future<void> stopDiscovery() async {
+    if (_onDesktop) return;
     await _call(() => _channel.invokeMethod('stopDiscovery'));
   }
 
   Future<AdbDiscovery> devices() async {
+    if (_onDesktop) {
+      return const AdbDiscovery(status: 'DESKTOP', loading: false, devices: []);
+    }
     final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('devices'));
     return AdbDiscovery.fromMap(raw);
   }
 
   Future<void> pair(String host, int port, String code) async {
+    if (_onDesktop) {
+      throw const AdbException('桌面版暂不支持配对；请先在手机上完成配对，或直接连接已有设备');
+    }
     await _call(() => _channel.invokeMethod('pair', {
           'host': host,
           'port': port,
@@ -192,6 +206,17 @@ class AdbBridge {
 
   /// 连接成功后返回设备型号与本次尝试记录（便于排查端口填错等问题）。
   Future<AdbConnectResult> connect(String host, int port) async {
+    if (_onDesktop) {
+      try {
+        final model = await _desktop.connect(host, port);
+        return AdbConnectResult(
+          model: model,
+          diagnostics: '桌面端直连 $host:$port 成功',
+        );
+      } on DesktopBridgeException catch (e) {
+        throw AdbException(e.message);
+      }
+    }
     final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('connect', {
           'host': host,
           'port': port,
@@ -200,15 +225,44 @@ class AdbBridge {
   }
 
   Future<void> disconnect() async {
+    if (_onDesktop) {
+      await _desktop.disconnect();
+      return;
+    }
     await _call(() => _channel.invokeMethod('disconnect'));
   }
 
   Future<AdbDeviceInfo> deviceInfo() async {
+    if (_onDesktop) {
+      try {
+        final info = await _desktop.info();
+        return AdbDeviceInfo(
+          host: (info['host'] as String?) ?? '',
+          port: 0,
+          model: (info['model'] as String?) ?? '',
+          brand: '',
+          androidVersion: '',
+          sdk: '',
+          abi: '',
+          resolution: '',
+        );
+      } on DesktopBridgeException catch (e) {
+        throw AdbException(e.message);
+      }
+    }
     final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('deviceInfo'));
     return AdbDeviceInfo.fromMap(raw);
   }
 
   Future<Map<String, Object?>> shell(String command) async {
+    if (_onDesktop) {
+      try {
+        final output = await _desktop.shell(command);
+        return {'exitCode': 0, 'output': output};
+      } on DesktopBridgeException catch (e) {
+        throw AdbException(e.message);
+      }
+    }
     final raw = await _call<Map<Object?, Object?>>(() => _channel.invokeMethod('shell', {
           'command': command,
         }));
@@ -219,6 +273,19 @@ class AdbBridge {
   }
 
   Future<AdbCapture> capture() async {
+    if (_onDesktop) {
+      try {
+        final raw = await _desktop.capture();
+        return AdbCapture(
+          path: (raw['path'] as String?) ?? '',
+          bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
+          elapsedMs: (raw['elapsedMs'] as num?)?.toInt() ?? 0,
+          warning: (raw['warning'] as String?) ?? '',
+        );
+      } on DesktopBridgeException catch (e) {
+        throw AdbException(e.message);
+      }
+    }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('captureToLocalFile'),
     );
@@ -231,6 +298,7 @@ class AdbBridge {
   }
 
   Future<SavedDevice?> lastDevice() async {
+    if (_onDesktop) return null; // 桌面端设备记忆留到下一版
     // 原生侧可能返回 null（从未连接过设备），不能走 _call 的空值检查
     try {
       final raw = await _channel.invokeMethod<Map<Object?, Object?>>('lastDevice');
@@ -242,6 +310,7 @@ class AdbBridge {
   }
 
   Future<List<SavedDevice>> savedDevices() async {
+    if (_onDesktop) return const [];
     final raw = await _call<List<Object?>>(
       () => _channel.invokeMethod('savedDevices'),
     );
@@ -253,6 +322,9 @@ class AdbBridge {
 
   /// 开始录制，返回本次最长可录秒数（screenrecord 上限 180 秒）。
   Future<int> startRecording() async {
+    if (_onDesktop) {
+      throw const AdbException('桌面版暂不支持录屏，请用手机端');
+    }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordStart'),
     );
@@ -260,6 +332,9 @@ class AdbBridge {
   }
 
   Future<AdbRecording> stopRecording() async {
+    if (_onDesktop) {
+      throw const AdbException('桌面版暂不支持录屏');
+    }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordStop'),
     );
@@ -267,6 +342,7 @@ class AdbBridge {
   }
 
   Future<bool> isRecording() async {
+    if (_onDesktop) return false;
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordStatus'),
     );
@@ -274,11 +350,15 @@ class AdbBridge {
   }
 
   Future<void> forgetDevice(String key) async {
+    if (_onDesktop) return;
     await _call(() => _channel.invokeMethod('forgetDevice', {'key': key}));
   }
 
   /// 解码本地视频分段（TS）的一帧，返回 JPEG 路径。
   Future<String> decodeVideoFrame(String path) async {
+    if (_onDesktop) {
+      throw const AdbException('桌面版暂不支持源流截图，请用手机端');
+    }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('decodeVideoFrame', {'path': path}),
     );
@@ -286,6 +366,9 @@ class AdbBridge {
   }
 
   Future<void> installApk(String path) async {
+    if (_onDesktop) {
+      throw const AdbException('桌面版更新请手动下载安装包');
+    }
     await _call(() => _channel.invokeMethod('installApk', {'path': path}));
   }
 

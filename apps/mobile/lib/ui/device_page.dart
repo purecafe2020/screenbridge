@@ -347,7 +347,7 @@ class _DevicePageState extends State<DevicePage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
-        _buildRecordButton(),
+        if (!Platform.isWindows) _buildRecordButton(),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: Wrap(

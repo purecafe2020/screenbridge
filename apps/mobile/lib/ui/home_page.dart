@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -56,6 +57,14 @@ class _HomePageState extends State<HomePage> {
   // -------------------------------------------------------------------------
 
   Future<void> _scan() async {
+    if (Platform.isWindows) {
+      setState(() {
+        _scanning = false;
+        _status = '桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP';
+      });
+      return;
+    }
+
     setState(() {
       _scanning = true;
       _devices = const [];
