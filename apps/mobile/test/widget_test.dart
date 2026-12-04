@@ -1,7 +1,49 @@
+import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/adb_bridge.dart';
 
 void main() {
+  group('M3U 解析', () {
+    test('解析 EXTINF 频道列表并补全相对地址', () {
+      const body = '''#EXTM3U
+#EXTINF:-1 tvg-name="CCTV1" group-title="央视频道",CCTV-1 综合
+http://example.com/1.m3u8
+#EXTINF:-1,CCTV-2
+/relative/2.m3u8
+''';
+      final channels = parseM3u(body, 'http://example.com/list.m3u8');
+      expect(channels.length, 2);
+      expect(channels[0].name, 'CCTV-1 综合');
+      expect(channels[0].group, '央视频道');
+      expect(channels[0].url, 'http://example.com/1.m3u8');
+      expect(channels[1].url, 'http://example.com/relative/2.m3u8');
+    });
+
+    test('master playlist 选带宽最高的变体', () {
+      const body = '''#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360
+low.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000,RESOLUTION=1920x1080
+high.m3u8
+''';
+      expect(
+        pickBestVariant(body, 'https://cdn.example.com/master.m3u8'),
+        'https://cdn.example.com/high.m3u8',
+      );
+    });
+
+    test('master playlist 在频道列表中占位一条', () {
+      const body = '''#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1000
+low.m3u8
+''';
+      final channels = parseM3u(body, 'https://x/m.m3u8');
+      expect(channels.length, 1);
+      expect(channels[0].name, '主视频');
+      expect(channels[0].url, '');
+    });
+  });
+
   group('AdbDevice 解析', () {
     test('配对端点', () {
       final d = AdbDevice.fromMap({

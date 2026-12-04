@@ -157,6 +157,7 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 | N2.3 | DRM 黑屏检测与提示 | ✅ 完成 |
 | N3 | 录屏（单段最长 180 秒，可随时停止） | ✅ 完成 |
 | N4 | GitHub Releases 自动更新 | ✅ 完成（需在 GitHub 发布 Release 才会触发） |
+| N5 | 源流录制：粘贴自己的 M3U 地址直接录 HLS（绕开屏幕 DRM） | ✅ 完成（TS 分段；fMP4/AES 不支持） |
 | — | iOS 支持 | 待评估 |
 
 > 发版流程见 [`docs/release.md`](docs/release.md)：自动更新读取最新 Release 的 `.apk` 附件，
@@ -177,6 +178,7 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 
 - [`docs/push-guide.md`](docs/push-guide.md) — 以后如何自己把改动推上 GitHub（含一键脚本 `push.ps1`）
 - [`docs/drm-own-content.md`](docs/drm-own-content.md) — 自有版权内容为何仍截不到，以及唯一可行的「从源头取画面」路线
+- [`docs/stream-guide.md`](docs/stream-guide.md) — 怎么拿到你自己的 M3U 地址，以及源流录制怎么用
 - [`docs/promotion-plan.md`](docs/promotion-plan.md) — 推广准备：一条路线、按顺序做
 - [`docs/release.md`](docs/release.md) — 发布新版本（自动更新依赖这一步）
 

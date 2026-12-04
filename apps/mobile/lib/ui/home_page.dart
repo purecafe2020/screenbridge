@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/adb_bridge.dart';
 import '../core/updater.dart';
 import 'device_page.dart';
+import 'stream_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -261,6 +262,15 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('ScreenBridge'),
         actions: [
+          IconButton(
+            tooltip: '源流录制（抓不到的内容走这里）',
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const StreamPage(),
+              ));
+            },
+            icon: const Icon(Icons.live_tv),
+          ),
           IconButton(
             tooltip: '重新扫描',
             onPressed: _scanning ? null : _scan,
