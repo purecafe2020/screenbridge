@@ -16,9 +16,26 @@ class _HomePageState extends State<HomePage> {
   final AdbBridge _api = AdbBridge();
 
   List<AdbDevice> _devices = const [];
+  SavedDevice? _lastDevice;
   bool _scanning = false;
   String? _status;
   Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // 启动即加载上次设备并自动发现，省掉用户等待 30 秒手动扫描
+    _loadLastDevice();
+    _scan();
+  }
+
+  Future<void> _loadLastDevice() async {
+    try {
+      final d = await _api.lastDevice();
+      if (!mounted) return;
+      setState(() => _lastDevice = d);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -284,6 +301,7 @@ class _HomePageState extends State<HomePage> {
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
+                      if (_lastDevice != null) _lastDeviceCard(),
                       if (pairing.isNotEmpty) _sectionHeader('待配对', '首次使用需要输入电视上的配对码'),
                       ...pairing.map(_deviceTile),
                       if (connectable.isNotEmpty) _sectionHeader('可直接连接', '已配对过的设备'),
@@ -292,6 +310,34 @@ class _HomePageState extends State<HomePage> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _lastDeviceCard() {
+    final d = _lastDevice!;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: ListTile(
+        leading: const Icon(Icons.history, color: Colors.green),
+        title: Text('快速连接 · ${d.name.isEmpty ? d.endpoint : d.name}'),
+        subtitle: Text(d.endpoint),
+        onTap: () => _openDevice(AdbDevice(
+          name: d.name,
+          host: d.host,
+          port: d.port,
+          kind: 'connect',
+          service: 'saved',
+        )),
+        trailing: IconButton(
+          tooltip: '忘记此设备',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () async {
+            await _api.forgetDevice(d.key);
+            if (!mounted) return;
+            setState(() => _lastDevice = null);
+          },
+        ),
       ),
     );
   }

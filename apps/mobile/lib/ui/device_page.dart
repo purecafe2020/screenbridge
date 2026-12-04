@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 
 import '../core/adb_bridge.dart';
+import 'edit_page.dart';
 
 class DevicePage extends StatefulWidget {
   const DevicePage({super.key, required this.host, required this.port});
@@ -24,6 +25,7 @@ class _DevicePageState extends State<DevicePage> {
   bool _connecting = true;
   bool _capturing = false;
   AdbCapture? _last;
+  String? _lastPath;
   String? _toastText;
 
   @override
@@ -90,7 +92,10 @@ class _DevicePageState extends State<DevicePage> {
       if (!mounted) return;
       setState(() {
         _last = shot;
-        _toastText = '已保存到$savedTo · ${(shot.bytes / 1024).round()} KB · 耗时 ${shot.elapsedMs} ms';
+        _lastPath = shot.path;
+        _toastText = shot.warning.isNotEmpty
+            ? shot.warning
+            : '已保存到$savedTo · ${(shot.bytes / 1024).round()} KB · 耗时 ${shot.elapsedMs} ms';
       });
     } on AdbException catch (e) {
       if (!mounted) return;
@@ -270,19 +275,34 @@ class _DevicePageState extends State<DevicePage> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _capturing ? null : _capture,
-                icon: _capturing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.photo_camera_outlined),
-                label: Text(_capturing ? '截图中…' : '截图'),
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _capturing ? null : _capture,
+                    icon: _capturing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.photo_camera_outlined),
+                    label: Text(_capturing ? '截图中…' : '截图'),
+                  ),
+                ),
+                if (_lastPath != null) ...[
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => EditPage(imagePath: _lastPath!),
+                      ));
+                    },
+                    icon: const Icon(Icons.text_fields),
+                    label: const Text('加水印'),
+                  ),
+                ],
+              ],
             ),
           ),
         ),

@@ -90,12 +90,44 @@ class AdbDeviceInfo {
       );
 }
 
+class SavedDevice {
+  const SavedDevice({
+    required this.host,
+    required this.port,
+    required this.name,
+    required this.lastUsed,
+    required this.key,
+  });
+
+  final String host;
+  final int port;
+  final String name;
+  final int lastUsed;
+  final String key;
+
+  String get endpoint => '$host:$port';
+
+  factory SavedDevice.fromMap(Map<Object?, Object?> m) => SavedDevice(
+        host: m['host'] as String? ?? '',
+        port: (m['port'] as num?)?.toInt() ?? 0,
+        name: m['name'] as String? ?? '',
+        lastUsed: (m['lastUsed'] as num?)?.toInt() ?? 0,
+        key: m['key'] as String? ?? '',
+      );
+}
+
 class AdbCapture {
-  const AdbCapture({required this.path, required this.bytes, required this.elapsedMs});
+  const AdbCapture({
+    required this.path,
+    required this.bytes,
+    required this.elapsedMs,
+    this.warning = '',
+  });
 
   final String path;
   final int bytes;
   final int elapsedMs;
+  final String warning;
 }
 
 class AdbConnectResult {
@@ -180,7 +212,33 @@ class AdbBridge {
       path: raw['path'] as String? ?? '',
       bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
       elapsedMs: (raw['elapsedMs'] as num?)?.toInt() ?? 0,
+      warning: raw['warning'] as String? ?? '',
     );
+  }
+
+  Future<SavedDevice?> lastDevice() async {
+    // 原生侧可能返回 null（从未连接过设备），不能走 _call 的空值检查
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>('lastDevice');
+      if (raw == null || raw.isEmpty) return null;
+      return SavedDevice.fromMap(raw);
+    } on PlatformException catch (e) {
+      throw AdbException(_humanize(e.message));
+    }
+  }
+
+  Future<List<SavedDevice>> savedDevices() async {
+    final raw = await _call<List<Object?>>(
+      () => _channel.invokeMethod('savedDevices'),
+    );
+    return raw
+        .whereType<Map<Object?, Object?>>()
+        .map(SavedDevice.fromMap)
+        .toList(growable: false);
+  }
+
+  Future<void> forgetDevice(String key) async {
+    await _call(() => _channel.invokeMethod('forgetDevice', {'key': key}));
   }
 
   Future<T> _call<T>(Future<T?> Function() action) async {

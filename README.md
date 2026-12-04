@@ -2,7 +2,7 @@
 
 > 用手机截取电视 / 投影屏幕。**电视端零安装**，只需打开系统自带的无线调试。
 
-**Status: N1/N2 已完成** —— 发现、配对、连接、截图链路已实现并通过编译；**尚未在真实电视上验证**（本地无可用设备）。
+**Status: 已真机验证可用** —— 发现、配对、连接、截图、水印已跑通；仍在迭代连接速度与录制能力。
 
 English summary: ScreenBridge captures screenshots from an Android TV or smart projector using a
 phone, over the ADB wireless-debugging protocol. Nothing needs to be installed on the TV.
@@ -152,10 +152,12 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 |---|---|---|
 | N1 | Kadb 集成、发现、配对、连接 | ✅ 完成 |
 | N2 | 截图（二进制安全、存相册） | ✅ 完成 |
+| N2.1 | 设备自动保存、启动即发现、快速重连、连接超时与自动重试 | ✅ 完成 |
+| N2.2 | 图片水印（文字、位置、字号、透明度、时间戳） | ✅ 完成 |
+| N2.3 | DRM 黑屏检测与提示 | ✅ 完成 |
 | N3 | 录屏（180 秒分段 + 拼接） | 待开始 |
-| N4 | 多设备管理、重连、性能 | 待开始 |
+| N4 | GitHub Releases 自动更新 | 待开始 |
 | — | iOS 支持 | 待评估 |
-| — | 真机验证 | **待补** |
 
 ---
 

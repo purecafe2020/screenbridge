@@ -1,6 +1,7 @@
 package io.screenbridge.screenbridge_mobile.adb
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import com.flyfishxu.kadb.Kadb
@@ -38,6 +39,61 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
     private var connectedPort: Int = 0
 
     // -------------------------------------------------------------------------
+    // 已连接设备持久化
+    // -------------------------------------------------------------------------
+
+    private fun prefs(): SharedPreferences =
+        context.applicationContext.getSharedPreferences("screenbridge_devices", Context.MODE_PRIVATE)
+
+    private fun deviceKey(host: String, port: Int) = "$host:$port"
+
+    /** 从 "host:port" 反解，用 lastIndexOf 以支持 IPv6 地址中的冒号。 */
+    private fun splitKey(key: String): Pair<String, Int>? {
+        val i = key.lastIndexOf(':')
+        if (i <= 0) return null
+        val port = key.substring(i + 1).toIntOrNull() ?: return null
+        return key.substring(0, i) to port
+    }
+
+    private fun saveDevice(host: String, port: Int, model: String) {
+        val key = deviceKey(host, port)
+        val p = prefs()
+        val keys = (p.getStringSet("keys", emptySet()) ?: emptySet()).toMutableSet()
+        keys.add(key)
+        p.edit()
+            .putStringSet("keys", keys)
+            .putString("name_$key", model.ifEmpty { host })
+            .putLong("last_$key", System.currentTimeMillis())
+            .putString("lastKey", key)
+            .apply()
+    }
+
+    private fun deviceMap(key: String): Map<String, Any?>? {
+        val (host, port) = splitKey(key) ?: return null
+        val p = prefs()
+        return mapOf(
+            "host" to host,
+            "port" to port,
+            "name" to (p.getString("name_$key", "") ?: ""),
+            "lastUsed" to (p.getLong("last_$key", 0L)),
+            "key" to key,
+        )
+    }
+
+    private fun lastDevice(): Map<String, Any?>? {
+        val key = prefs().getString("lastKey", "") ?: return null
+        if (key.isEmpty()) return null
+        return deviceMap(key)
+    }
+
+    private fun savedDevices(): List<Map<String, Any?>> {
+        val p = prefs()
+        return (p.getStringSet("keys", emptySet()) ?: emptySet())
+            .mapNotNull { deviceMap(it) }
+            .sortedByDescending { it["lastUsed"] as Long }
+    }
+
+    // -------------------------------------------------------------------------
     // 分发
     // -------------------------------------------------------------------------
 
@@ -54,6 +110,28 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             }
 
             "devices" -> result.success(snapshotDevices())
+
+            "lastDevice" -> result.success(lastDevice())
+
+            "savedDevices" -> result.success(savedDevices())
+
+            "forgetDevice" -> {
+                val key = call.argument<String>("key")
+                if (key != null) {
+                    val p = prefs()
+                    val keys = (p.getStringSet("keys", emptySet()) ?: emptySet()).toMutableSet()
+                    keys.remove(key)
+                    p.edit()
+                        .putStringSet("keys", keys)
+                        .remove("name_$key")
+                        .remove("last_$key")
+                        .also { editor ->
+                            if (p.getString("lastKey", "") == key) editor.remove("lastKey")
+                        }
+                        .apply()
+                }
+                result.success(true)
+            }
 
             "pair" -> async(result) { doPair(call) }
 
@@ -163,7 +241,7 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             val started = System.currentTimeMillis()
 
             val client = try {
-                Kadb.create(host, port, 5000, 7000)
+                Kadb.create(host, port, 3000, 5000)
             } catch (t: Throwable) {
                 attempts.add("$host:$port 创建客户端失败 ${t.javaClass.simpleName}: ${t.message}")
                 return false
@@ -228,6 +306,9 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
         if (connectedPort == 0) {
             throw IllegalStateException("连接失败，已尝试以下端点：\n$diagnostic")
         }
+
+        // 连接成功即记住，下次可一键重连
+        saveDevice(host, connectedPort, model)
 
         return mapOf(
             "host" to host,
@@ -323,10 +404,17 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             throw IllegalStateException("截图文件为空，可能是受保护内容（DRM）或权限不足")
         }
 
+        val warning = if (local.length() < 20_000L) {
+            "画面几乎是纯色（很可能被 DRM 保护或是黑屏）。系统无法截取受保护内容。"
+        } else {
+            ""
+        }
+
         return mapOf(
             "path" to local.absolutePath,
             "bytes" to local.length(),
             "elapsedMs" to (System.currentTimeMillis() - started),
+            "warning" to warning,
         )
     }
 }
