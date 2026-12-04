@@ -32,10 +32,7 @@ CA/Browser Forum《代码签名基线要求》规定：
 
 ### 前提：仓库必须公开
 
-SignPath 要验证"二进制确实由公开仓库构建"。你的仓库目前是 Private，
-**需要先改成 Public**（仓库 Settings → General → Danger Zone → Change visibility）。
-
-这一步你定：如果暂时不想公开，就只能用下面的商业方案。
+SignPath 要验证"二进制确实由公开仓库构建"。仓库已于 2026-12-04 转为 Public，条件已满足。
 
 ### 申请步骤
 
@@ -93,9 +90,7 @@ SignPath Foundation 的证书签在 Foundation 名下，它本身已有大量开
 
 ## 六、我的建议
 
-1. 把仓库转 Public
+1. 仓库已转 Public ✅
 2. 申请 SignPath Foundation（免费、无需身份、无需令牌）
 3. 等审核期间继续用「更多信息 → 仍要运行」验证功能
-4. 审核通过后我把 GitHub Actions 签名 workflow 接上，以后打 tag 自动出签名包
-
-只有当你**坚持不公开仓库**时，才考虑花钱买 OV 证书。
+4. 审核通过后把 4 个配置值接进 GitHub Actions 签名 workflow，以后打 tag 自动出签名包

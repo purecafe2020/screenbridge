@@ -1,7 +1,7 @@
 # SignPath Foundation 申请与配置（按顺序做）
 
-> 前置：**仓库必须公开**。当前仍是 Private，需先在
-> GitHub → Settings → Danger Zone → Change visibility → Make public。
+> 前置：**仓库必须公开**（已于 2026-12-04 确认 Public）。若以后改回私有，
+> SignPath 将不再符合条件。
 
 ## 1. 申请（在 signpath.org 网页做）
 
