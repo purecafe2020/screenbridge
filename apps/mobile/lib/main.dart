@@ -1,8 +1,34 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import 'core/desktop_bridge.dart';
 import 'ui/home_page.dart';
 
-void main() {
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Headless bridge check: screenbridge_mobile.exe --bridge-selftest
+  // Used to verify the Windows build without a GUI.
+  if (args.contains('--bridge-selftest')) {
+    var code = 0;
+    try {
+      await DesktopBridge.instance.ensureStarted();
+      // A closed port must produce a structured error, not a crash.
+      await DesktopBridge.instance.connect('127.0.0.1', 65534);
+      stdout.writeln('FAIL: closed port unexpectedly connected');
+      code = 2;
+    } on DesktopBridgeException catch (e) {
+      stdout.writeln('BRIDGE OK: $e');
+    } catch (e) {
+      stdout.writeln('FAIL: $e');
+      code = 3;
+    } finally {
+      await DesktopBridge.instance.shutdown();
+    }
+    exit(code);
+  }
+
   runApp(const ScreenBridgeApp());
 }
 

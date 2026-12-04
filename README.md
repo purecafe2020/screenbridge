@@ -158,7 +158,7 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 | N3 | 录屏（单段最长 180 秒，可随时停止） | ✅ 完成 |
 | N4 | GitHub Releases 自动更新 | ✅ 完成（需在 GitHub 发布 Release 才会触发） |
 | N5 | 源流截图 + 录屏：粘贴自己的 M3U 地址直接取画面（绕开屏幕 DRM） | ✅ 完成（TS 分段；fMP4/AES 不支持） |
-| N6 | Windows 桌面端（Java 桥复用 Kadb JVM） | 🟡 桥接层完成；exe 待 VS 工具链构建 |
+| N6 | Windows 桌面端（Java 桥复用 Kadb JVM） | ✅ exe 已构建，桥接层自测通过 |
 | — | iOS 支持 | 待评估 |
 
 > 发版流程见 [`docs/release.md`](docs/release.md)：自动更新读取最新 Release 的 `.apk` 附件，

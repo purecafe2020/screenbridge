@@ -1,7 +1,6 @@
 # Windows 桌面端
 
-> 状态：Dart 层已接入并通过 analyze/测试；**本机缺 Visual Studio 工具链，未能打出 exe**。
-> 需要在装有 VS Build Tools 的机器上执行一次 `flutter build windows` 才能验证。
+> 状态：**Windows exe 已构建成功，Java 桥端到端自测通过**（`--bridge-selftest`）。
 
 ## 架构
 
@@ -67,9 +66,26 @@ flutter build windows
 
 ## 验证到哪一步
 
-- ✅ Java 桥编译通过
-- ✅ `/ping` 返回 `OK|pong`
-- ✅ `/connect` 对不可达端口按预期超时报错（说明 Kadb 已能正常初始化）
+- ✅ VS Build Tools 2022（17.14.45）+ C++ 工作负载已安装，`flutter doctor` 显示 Visual Studio ✓
+- ✅ `flutter build windows` 成功，产物：
+  `apps/mobile/build/windows/x64/runner/Release/screenbridge_mobile.exe`
+- ✅ Java 桥编译通过，`/ping` 返回 `OK|pong`
+- ✅ **exe 无界面自测通过**：`screenbridge_mobile.exe --bridge-selftest` 输出
+  `BRIDGE OK: ...`（对关闭端口返回结构化错误，说明桥正常启动并处理请求）
 - ✅ Dart analyze 无问题、单测 9/9 通过
 - ❌ 未连真实电视测截图（无设备）
-- ❌ 未打出 Windows exe（缺 VS 工具链）
+
+### 自测命令
+
+```powershell
+cd apps\mobile
+build\windows\x64\runner\Release\screenbridge_mobile.exe --bridge-selftest
+```
+
+### 两个运行时坑（已修）
+
+1. **JAVA_HOME 优先会选中 JDK 17**，Kadb 需要 21 → 现在优先用工作区便携 JDK 21
+2. **Java 在中文 Windows 按 GBK 输出**，Dart 严格 UTF-8 解码会崩 → 改成容错解码
+
+日志里若出现 `NoSuchProviderException: AndroidOpenSSL`，那是 Kadb 在 JVM 上找 Android
+提供者的告警，不影响连接与截图。

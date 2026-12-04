@@ -20,6 +20,18 @@ class DesktopBridge {
   bool get isAvailable => Platform.isWindows;
 
   /// 确保 Java 桥已启动。幂等，多个调用共用同一次启动。
+  Future<void> shutdown() async {
+    final p = _process;
+    _process = null;
+    _base = null;
+    _starting = null;
+    if (p != null) {
+      try {
+        p.kill();
+      } catch (_) {}
+    }
+  }
+
   Future<void> ensureStarted() {
     final existing = _starting;
     if (existing != null) return existing;
@@ -61,15 +73,18 @@ class DesktopBridge {
       }
     });
 
+    // Java 在中文 Windows 上按系统编码输出，UTF-8 严格解码会崩；容错即可
     _process!.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
       if (line.startsWith('READY') && !completer.isCompleted) {
         completer.complete();
       }
     });
-    _process!.stderr.transform(utf8.decoder).listen((line) {
+    _process!.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen((line) {
       stderr.writeln('[sb-bridge] $line');
     });
     _process!.exitCode.then((code) {
@@ -164,14 +179,9 @@ class DesktopBridge {
     return payload;
   }
 
-  /// JAVA_HOME → 工作区便携 JDK → PATH 里的 java
+  /// 工作区便携 JDK 21 优先 → JAVA_HOME → PATH 里的 java。
+  /// 不能先看 JAVA_HOME：很多机器上它指向 JDK 17，而 Kadb 需要 21。
   String? _findJava() {
-    final fromEnv = Platform.environment['JAVA_HOME'];
-    if (fromEnv != null) {
-      final p = '$fromEnv${Platform.pathSeparator}bin${Platform.pathSeparator}java.exe';
-      if (File(p).existsSync()) return p;
-    }
-
     final workspace = _workspaceRoot();
     if (workspace != null) {
       final jdkDir = Directory('$workspace${Platform.pathSeparator}.jdk21');
@@ -182,51 +192,47 @@ class DesktopBridge {
         }
       }
     }
+
+    final fromEnv = Platform.environment['JAVA_HOME'];
+    if (fromEnv != null) {
+      final p = '$fromEnv${Platform.pathSeparator}bin${Platform.pathSeparator}java.exe';
+      if (File(p).existsSync()) return p;
+    }
     return 'java'; // 交给 PATH
   }
 
-  /// 找 desktop/bridge/out：开发时从 apps/mobile 往上两级；打包后从 exe 目录往上找。
+  /// 从当前目录和 exe 目录分别向上找 desktop/bridge/out，
+  /// 兼顾 flutter run 和直接双击 exe 两种启动方式。
   String? _findBridgeOut() {
-    final candidates = <String>[
-      '${Directory.current.path}${Platform.pathSeparator}..'
-          '${Platform.pathSeparator}..${Platform.pathSeparator}desktop'
-          '${Platform.pathSeparator}bridge${Platform.pathSeparator}out',
-    ];
-
-    var dir = Directory(Platform.resolvedExecutable).parent;
-    for (var i = 0; i < 5; i++) {
-      candidates.add(
-        '${dir.path}${Platform.pathSeparator}desktop${Platform.pathSeparator}bridge'
-        '${Platform.pathSeparator}out',
-      );
-      dir = dir.parent;
-    }
-
-    final workspace = _workspaceRoot();
-    if (workspace != null) {
-      candidates.add(
-        '$workspace${Platform.pathSeparator}ScreenBridge${Platform.pathSeparator}desktop'
-        '${Platform.pathSeparator}bridge${Platform.pathSeparator}out',
-      );
-    }
-
-    for (final c in candidates) {
-      final d = Directory(c);
-      if (d.existsSync() &&
-          File('$c${Platform.pathSeparator}kadb-jvm-1.3.0.jar').existsSync()) {
-        return d.path;
+    for (final root in _searchRoots()) {
+      var dir = root;
+      for (var i = 0; i < 12; i++) {
+        final candidate = '${dir.path}${Platform.pathSeparator}desktop'
+            '${Platform.pathSeparator}bridge${Platform.pathSeparator}out';
+        if (File('$candidate${Platform.pathSeparator}kadb-jvm-1.3.0.jar')
+            .existsSync()) {
+          return candidate;
+        }
+        if (dir.parent.path == dir.path) break;
+        dir = dir.parent;
       }
     }
     return null;
   }
 
+  List<Directory> _searchRoots() => [
+        Directory.current,
+        Directory(Platform.resolvedExecutable).parent,
+      ];
+
   String? _workspaceRoot() {
-    // C:\Users\...\Documents\Loomy Workspace
-    var dir = Directory.current;
-    for (var i = 0; i < 6; i++) {
-      if (dir.path.endsWith('Loomy Workspace')) return dir.path;
-      if (dir.parent.path == dir.path) break;
-      dir = dir.parent;
+    for (final root in _searchRoots()) {
+      var dir = root;
+      for (var i = 0; i < 12; i++) {
+        if (dir.path.endsWith('Loomy Workspace')) return dir.path;
+        if (dir.parent.path == dir.path) break;
+        dir = dir.parent;
+      }
     }
     return null;
   }
