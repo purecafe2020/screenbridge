@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  SignPath artifact configuration skeleton for ScreenBridge Windows releases.
+
+  IMPORTANT: GitHub Actions uploads artifacts as ZIP archives, so the root MUST be
+  <zip-file>. Official docs recommend uploading a real sample build to SignPath
+  first and letting it generate the full config, then comparing with this file.
+
+  Reference: https://about.signpath.io/documentation/artifact-configuration/examples
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <!-- Flutter Windows release folder contains the main exe plus many DLLs.
+         SignPath can sign multiple PE files in one archive; after uploading a
+         sample, add the generated <pe-file path="..."> entries here. -->
+    <pe-file path="screenbridge_mobile.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

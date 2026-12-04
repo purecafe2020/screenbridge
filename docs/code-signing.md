@@ -1,66 +1,101 @@
-# Windows 的"不安全"提示怎么处理
+# Windows 代码签名：怎么拿到证书
 
-## 为什么会弹
+> 先纠正一个旧说法：我之前的 `sign.ps1` 假设证书是 `.pfx` 文件。
+> **这条路已经过时了**——见下面的规则变化。
 
-Flutter 打出来的 exe **没有代码签名**（本机检查：`Get-AuthenticodeSignature` → `NotSigned`）。
-Windows SmartScreen 对没有签名、没有下载信誉的新程序一律拦截，提示"已保护你的电脑"。
+## 一、2023 年后的规则变化（很重要）
 
-这不是病毒，也不是文件损坏。任何个人开发者第一次发布 exe 都会遇到。
+CA/Browser Forum《代码签名基线要求》规定：
 
-## 只是自己用 / 验证功能
+- **2023-06-01 起**：所有公开信任的代码签名证书（OV **和** EV），私钥必须在合规硬件密码模块
+  （FIPS 140-2 Level 2+，USB Token 或云 HSM）中生成、存储和使用。
+  → **CA 不再以 `.pfx` 文件形式交付私钥**。
+- **2026-03-01 起**：证书最长有效期压到 **460 天**，不能再一次买 2–3 年。
 
-弹窗里点 **「更多信息」→「仍要运行」**。
+所以：
 
-或者直接用终端启动（不经过资源管理器的 SmartScreen 提示）：
+- 自己 `New-SelfSignedCertificate` 导出的 `.pfx` 是**自签名**，SmartScreen 不认，只证明"文件没被改"，不消除警告。
+- 买 commercial 证书也**不会收到 pfx**，会收到硬件令牌或云签名服务。
 
-```powershell
-& "C:\Users\jlcgg\Documents\Loomy Workspace\ScreenBridge\apps\mobile\build\windows\x64\runner\Release\screenbridge_mobile.exe"
-```
+## 二、推荐路线（唯一）：SignPath Foundation 免费签名
 
-如果文件是**从网上下载的**（不是本机编译的），还可能带 `Zone.Identifier` 标记，
-可以解除：右键 → 属性 → 勾选"解除锁定"，或：
+适合你的原因：
 
-```powershell
-Unblock-File -Path "你的exe路径"
-```
+- 项目是 **Apache-2.0**（OSI 批准的开源许可证）、公开仓库、持续维护 → 符合资格
+- **免费**
+- **不需要个人身份认证**，也不需要公司营业执照
+- 证书由 SignPath Foundation 签发，私钥在他们的 HSM 上，**你不用碰硬件令牌**
+- 证书链接到你的仓库，用户能验证"这个 exe 确实由该仓库构建"
+- GitHub Actions 原生集成
 
-**不要关闭整个 SmartScreen /  Defender** —— 那会把真正的防护也关掉。
+官方说明：https://signpath.org/ （Free Code Signing for Open Source software）
 
-## 要对外发布
+### 前提：仓库必须公开
 
-按性价比排序：
+SignPath 要验证"二进制确实由公开仓库构建"。你的仓库目前是 Private，
+**需要先改成 Public**（仓库 Settings → General → Danger Zone → Change visibility）。
 
-### 1. 代码签名证书（推荐）
+这一步你定：如果暂时不想公开，就只能用下面的商业方案。
 
-| 类型 | 效果 | 大致成本 |
+### 申请步骤
+
+1. 打开 https://signpath.org/ → **Apply**
+2. 填写：
+   - 仓库地址：`https://github.com/purecafe2020/screenbridge`
+   - 许可证：Apache-2.0
+   - Releases 地址：`https://github.com/purecafe2020/screenbridge/releases`
+3. 等待审核（社区反馈通常 1–2 周）
+4. 通过后，在 SignPath 面板创建 Project，上传制品配置：
+   `.signpath/artifact-configuration.xml`（仓库里已备好骨架）
+5. 在 SignPath 里把 GitHub 仓库关联为 **Trusted Build System**（需安装 SignPath GitHub App）
+6. 创建 signing policy（例如 `release-signing`），指定审批人
+7. 在 GitHub → Settings → Secrets and variables → Actions 里加：
+   - Variables：`SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG`、`SIGNPATH_POLICY_SLUG`
+   - Secret：`SIGNPATH_API_TOKEN`
+8. 打 `v*` tag 触发 release workflow；若策略要求，在 SignPath 面板批准签名请求
+
+### 制品配置
+
+仓库里的 `.signpath/artifact-configuration.xml` 用了 `zip-file` 根节点——
+GitHub Actions 上传的 artifact 默认就是 ZIP，SignPath 文档要求这种形态。
+
+建议：**先上传一个真实构建产物样本**让 SignPath 自动分析并生成配置，
+再和仓库里的骨架对照调整。官方建议这么做，比手写更可靠：
+https://docs.signpath.io/artifact-configuration
+
+## 三、如果不想公开仓库：商业证书
+
+| 类型 | 价格（第三方渠道汇总，以 CA 实际报价为准） | 说明 |
 |---|---|---|
-| OV 证书 | 消除"未知发布者"；SmartScreen 警告需累积信誉后消失 | 几百元/年 |
-| EV 证书 | 签名后立刻建立 SmartScreen 信誉，基本不弹警告 | 一两千元/年，通常带硬件令牌 |
+| OV | 约 ¥1,800–3,500/年 | 消除"未知发布者"；SmartScreen 信誉仍需累积 |
+| EV | 约 ¥3,500–6,500/年 + 令牌 ¥300–800 | 口碑最好，能更快去掉警告；通常要求企业主体 |
+| IV（个人） | 比 OV 便宜 | 个人可办，但和 OV 一样要累积信誉 |
 
-拿到证书后，仓库里已备好签名脚本：
+渠道：DigiCert、Sectigo、GlobalSign 官方或授权代理商。
+核验要营业执照、组织法定名称、电话回拨、D-U-N-S；EV 还可能要律师函/视频见证。
+拿到的是硬件令牌或云签名服务，不是 pfx。
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File desktop/windows/sign.ps1 `
-  -PfxPath "C:\certs\my.pfx" -PfxPassword "你的密码"
-```
+## 四、不推荐的路线
 
-它会给 Release 目录下**所有 exe 和 dll** 签名并加时间戳，最后逐个验证签名状态。
-注意：**签名要在每次 `flutter build windows` 之后重做**，重新打包会丢签名。
+| 路线 | 为什么不推荐 |
+|---|---|
+| 自签名证书 | SmartScreen 不认，警告不会消失 |
+| Azure Artifact Signing（原 Trusted Signing） | 约 $9.99/月很划算，但**个人申请目前限美国/加拿大**，国内用不了 |
+| 关闭 SmartScreen/Defender | 把真正的防护也关了，绝对不要 |
 
-EV 证书在硬件令牌里，signtool 通常用 `/csp <CSP名> /k <私钥名> /n <证书主题>` 替代 `/f /p`，
-拿到证书按服务商给的说明改一下脚本参数即可。
+## 五、关于"签名后还弹不弹警告"
 
-### 2. 免费：向 Microsoft 提交 SmartScreen 检查
+SmartScreen 看两件事：**有没有签名**，以及**签名者/文件有没有信誉**。
+签名只是让信誉"有地方挂"，新证书仍可能弹几天到几周。
 
-把安装包/EXE 提交给 Microsoft Defender SmartScreen 审核，通过后该文件不再报警。
-免费，但要等审核，且换版本后要重新提交。
+SignPath Foundation 的证书签在 Foundation 名下，它本身已有大量开源软件信誉，
+通常比新买的公司证书更快消除警告——但这属于微软的信誉机制，我们无法保证时长。
 
-### 3. Microsoft Store
+## 六、我的建议
 
-打包成 MSIX 上架商店，用户从商店下载不弹此提示。
-需要开发者账号和商店审核，适合想长期正规分发的场景。
+1. 把仓库转 Public
+2. 申请 SignPath Foundation（免费、无需身份、无需令牌）
+3. 等审核期间继续用「更多信息 → 仍要运行」验证功能
+4. 审核通过后我把 GitHub Actions 签名 workflow 接上，以后打 tag 自动出签名包
 
-## 我的建议
-
-现在先用「更多信息 → 仍要运行」把功能验证完；等真要推广时上 **OV 证书 + SmartScreen 提交**，
-对个人开源工具这个组合够用，不必一上来就买 EV。
+只有当你**坚持不公开仓库**时，才考虑花钱买 OV 证书。

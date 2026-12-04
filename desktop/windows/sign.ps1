@@ -1,6 +1,13 @@
 # Sign every executable in the Windows Release folder.
 #
-# Usage (PFX / OV certificate):
+# LOCAL / LEGACY USE ONLY - see docs/code-signing.md first.
+# Since 2023-06-01 CA/B Forum requires all publicly trusted code signing keys
+# to live in hardware (FIPS 140-2 L2+) or an HSM, so CAs no longer deliver .pfx.
+# A self-signed .pfx does NOT clear SmartScreen warnings.
+# For public releases prefer SignPath Foundation (free for OSS) in CI.
+# This script is kept for local/legacy/self-signed signing scenarios.
+#
+# Usage (legacy PFX / OV certificate):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File sign.ps1 -PfxPath "C:\certs\my.pfx" -PfxPassword "..."
 #
 # For an EV certificate on a hardware token, signtool needs /csp /k /n
