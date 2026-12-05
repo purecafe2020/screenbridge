@@ -264,7 +264,7 @@ class _DevicePageState extends State<DevicePage> {
                           child: Image.memory(_previewBytes!, fit: BoxFit.contain),
                         ),
                 ),
-                if (_previewBytes != null)
+                if (_lastPath != null)
                   Positioned(
                     right: 8,
                     bottom: 8,
@@ -273,7 +273,13 @@ class _DevicePageState extends State<DevicePage> {
                         _overlayButton(
                           icon: Icons.fullscreen,
                           label: '全屏',
-                          onTap: () => FullscreenViewer.show(context, _previewBytes!),
+                          onTap: () {
+                            if (_previewBytes != null) {
+                              FullscreenViewer.show(context, _previewBytes!);
+                            } else {
+                              _api.openExternal(_lastPath!);
+                            }
+                          },
                         ),
                         const SizedBox(width: 8),
                         _overlayButton(

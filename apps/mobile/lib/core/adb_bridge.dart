@@ -369,6 +369,15 @@ class AdbBridge {
     await _call(() => _channel.invokeMethod('forgetDevice', {'key': key}));
   }
 
+  /// 用系统播放器全屏打开视频（Android）或在资源管理器中定位（桌面）
+  Future<void> openExternal(String path) async {
+    if (_onDesktop) {
+      await Process.start('explorer', ['/select,', path]);
+      return;
+    }
+    await _call(() => _channel.invokeMethod('openFile', {'path': path}));
+  }
+
   /// 解码本地视频分段（TS）的一帧，返回 JPEG 路径。
   Future<String> decodeVideoFrame(String path) async {
     if (_onDesktop) {

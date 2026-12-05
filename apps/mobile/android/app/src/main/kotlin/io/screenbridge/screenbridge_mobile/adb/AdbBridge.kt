@@ -184,6 +184,24 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 }
             }
 
+            "openFile" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "文件路径为空", null)
+                } else {
+                    try {
+                        openFile(path)
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error(
+                            "ADB_ERROR",
+                            "${t.javaClass.simpleName}: ${t.message}",
+                            null,
+                        )
+                    }
+                }
+            }
+
             "shareFile" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrEmpty()) {
@@ -607,6 +625,29 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
     // -------------------------------------------------------------------------
     // 分享
     // -------------------------------------------------------------------------
+
+    // 交给系统播放器全屏播放（不引入播放器库）
+    private fun openFile(path: String) {
+        val file = java.io.File(path)
+        if (!file.exists()) throw IllegalStateException("文件不存在")
+
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        val mime = when {
+            path.endsWith(".mp4", true) -> "video/mp4"
+            path.endsWith(".ts", true) -> "video/mp2t"
+            else -> "image/*"
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
 
     private fun shareFile(path: String) {
         val file = java.io.File(path)
