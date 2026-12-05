@@ -32,6 +32,10 @@ ios/Flutter/flutter_export_environment.sh
 desktop/bridge/libs/*.jar
 desktop/bridge/out/
 
+# ---- Local release staging (assets are uploaded to GitHub Releases) ----
+dist/*.zip
+dist/*.apk
+
 # ---- OS ----
 .DS_Store
 Thumbs.db
