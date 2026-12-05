@@ -2,7 +2,7 @@
 
 > 用手机截取电视 / 投影屏幕。**电视端零安装**，只需打开系统自带的无线调试。
 
-**Status: 已真机验证可用** —— 发现、配对、连接、截图、水印已跑通；仍在迭代连接速度与录制能力。
+**Status: 已真机验证可用** —— 发现、配对、连接、截图、自动水印、录屏已跑通；仍在迭代连接速度与录制能力。
 
 English summary: ScreenBridge captures screenshots from an Android TV or smart projector using a
 phone, over the ADB wireless-debugging protocol. Nothing needs to be installed on the TV.
@@ -153,12 +153,13 @@ screencap -p /data/local/tmp/x.png   →   pull  →   rm
 | N1 | Kadb 集成、发现、配对、连接 | ✅ 完成 |
 | N2 | 截图（二进制安全、存相册） | ✅ 完成 |
 | N2.1 | 设备自动保存、启动即发现、快速重连、连接超时与自动重试 | ✅ 完成 |
-| N2.2 | 图片水印（文字、位置、字号、透明度、时间戳） | ✅ 完成 |
+| N2.2 | ~~手动加水印页面~~ → 默认浅水印 + 全屏查看 + 系统分享 | ✅ 已替换 |
 | N2.3 | DRM 黑屏检测与提示 | ✅ 完成 |
 | N3 | 录屏（单段最长 180 秒，可随时停止） | ✅ 完成 |
 | N4 | GitHub Releases 自动更新 | ✅ 完成（需在 GitHub 发布 Release 才会触发） |
 | N5 | 源流截图 + 录屏：粘贴自己的 M3U 地址直接取画面（绕开屏幕 DRM） | ✅ 完成（TS 分段；fMP4/AES 不支持） |
 | N6 | Windows 桌面端（Java 桥复用 Kadb JVM） | ✅ exe 已构建，桥接层自测通过 |
+| N7 | 首次免责声明、分设备 ADB 引导、UI 重做、修复 Android 误报桌面更新 | ✅ 完成 |
 | — | iOS 支持 | 待评估 |
 
 > 发版流程见 [`docs/release.md`](docs/release.md)：自动更新读取最新 Release 的 `.apk` 附件，

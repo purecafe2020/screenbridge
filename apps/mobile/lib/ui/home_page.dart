@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/disclaimer.dart';
 import '../core/updater.dart';
 import 'device_page.dart';
+import 'guide_page.dart';
 import 'stream_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -30,6 +32,9 @@ class _HomePageState extends State<HomePage> {
     // 启动即加载上次设备并自动发现，省掉用户等待 30 秒手动扫描
     _loadLastDevice();
     _scan();
+    Disclaimer.shouldShow().then((show) {
+      if (show && mounted) Disclaimer.show(context, onAccepted: () {});
+    });
     // 延迟检查更新，避免和发现/连接抢资源；失败时会静默跳过
     Future<void>.delayed(const Duration(seconds: 4), () {
       if (!mounted) return;
@@ -271,6 +276,15 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('ScreenBridge'),
         actions: [
+          IconButton(
+            tooltip: '设备连接指南',
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const GuidePage(),
+              ));
+            },
+            icon: const Icon(Icons.help_outline),
+          ),
           IconButton(
             tooltip: '源流录制（抓不到的内容走这里）',
             onPressed: () {

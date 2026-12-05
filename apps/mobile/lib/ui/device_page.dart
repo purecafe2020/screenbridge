@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 
 import '../core/adb_bridge.dart';
-import 'edit_page.dart';
+import '../core/disclaimer.dart';
+import 'fullscreen_viewer.dart';
+import 'guide_page.dart';
 
 class DevicePage extends StatefulWidget {
   const DevicePage({super.key, required this.host, required this.port});
@@ -21,13 +24,13 @@ class _DevicePageState extends State<DevicePage> {
   final AdbBridge _api = AdbBridge();
 
   AdbDeviceInfo? _info;
-  String? _error;
-  String? _diagnostics;
-  bool _connecting = true;
-  bool _capturing = false;
-  AdbCapture? _last;
+  Uint8List? _previewBytes;
   String? _lastPath;
   String? _toastText;
+  String? _error;
+  bool _connecting = true;
+  bool _capturing = false;
+
   bool _recording = false;
   int _recordSeconds = 0;
   int _maxRecordSeconds = 180;
@@ -36,7 +39,16 @@ class _DevicePageState extends State<DevicePage> {
   @override
   void initState() {
     super.initState();
+    _maybeShowDisclaimer();
     _connect();
+  }
+
+  void _maybeShowDisclaimer() {
+    Disclaimer.shouldShow().then((show) {
+      if (show && mounted) {
+        Disclaimer.show(context, onAccepted: () {});
+      }
+    });
   }
 
   @override
@@ -57,8 +69,10 @@ class _DevicePageState extends State<DevicePage> {
       if (!mounted) return;
       setState(() {
         _info = info;
-        _diagnostics = result.diagnostics;
         _connecting = false;
+        _toastText = result.diagnostics.isEmpty
+            ? '已连接 ${result.model}'
+            : '已连接 ${result.model}';
       });
     } on AdbException catch (e) {
       if (!mounted) return;
@@ -76,7 +90,7 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   // -------------------------------------------------------------------------
-  // 截图
+  // 截图 / 录屏
   // -------------------------------------------------------------------------
 
   Future<void> _capture() async {
@@ -86,23 +100,16 @@ class _DevicePageState extends State<DevicePage> {
     });
     try {
       final shot = await _api.capture();
-      // 保存到相册；失败则退回到应用私有目录（文件已存在）
-      var savedTo = '应用目录';
-      try {
-        if (!await Gal.hasAccess()) await Gal.requestAccess();
-        await Gal.putImage(shot.path, album: 'ScreenBridge');
-        savedTo = '相册 ScreenBridge';
-      } catch (_) {
-        // 相册不可用时保留缓存文件
-      }
+      final bytes = await File(shot.path).readAsBytes();
       if (!mounted) return;
       setState(() {
-        _last = shot;
+        _previewBytes = bytes;
         _lastPath = shot.path;
         _toastText = shot.warning.isNotEmpty
             ? shot.warning
-            : '已保存到$savedTo · ${(shot.bytes / 1024).round()} KB · 耗时 ${shot.elapsedMs} ms';
+            : '已保存 · ${(shot.bytes / 1024).round()} KB（已加默认水印）';
       });
+      await _saveToGallery(shot.path);
     } on AdbException catch (e) {
       if (!mounted) return;
       setState(() => _toastText = e.message);
@@ -114,71 +121,26 @@ class _DevicePageState extends State<DevicePage> {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 诊断
-  // -------------------------------------------------------------------------
-
-  Future<void> _runCommand() async {
-    final controller = TextEditingController(text: 'getprop ro.product.model');
-    final cmd = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('执行 shell 命令'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'command'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('执行'),
-          ),
-        ],
-      ),
-    );
-    if (cmd == null || cmd.trim().isEmpty) return;
-
+  Future<void> _saveToGallery(String path) async {
     try {
-      final r = await _api.shell(cmd);
-      final out = (r['output'] as String?) ?? '';
-      final code = r['exitCode'];
-      if (!mounted) return;
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('exit=$code'),
-          content: SingleChildScrollView(
-            child: SelectableText(out.isEmpty ? '(无输出)' : out),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-          ],
-        ),
-      );
-    } on AdbException catch (e) {
-      if (!mounted) return;
-      setState(() => _toastText = e.message);
+      if (!await Gal.hasAccess()) await Gal.requestAccess();
+      await Gal.putImage(path, album: 'ScreenBridge');
+    } catch (_) {
+      // 相册不可用不影响主流程，文件已保存在应用目录
     }
   }
-
-  // -------------------------------------------------------------------------
-  // 录屏
-  // -------------------------------------------------------------------------
 
   Future<void> _toggleRecording() async {
     if (_recording) {
       await _stopRecording();
       return;
     }
-
     try {
       _maxRecordSeconds = await _api.startRecording();
       setState(() {
         _recording = true;
         _recordSeconds = 0;
-        _toastText = '正在录制，最长 $_maxRecordSeconds 秒；期间请不要断开连接';
+        _toastText = '录制中 · 最长 $_maxRecordSeconds 秒';
       });
       _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
         if (!mounted) {
@@ -194,9 +156,6 @@ class _DevicePageState extends State<DevicePage> {
     } on AdbException catch (e) {
       if (!mounted) return;
       setState(() => _toastText = e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _toastText = '启动录制失败：$e');
     }
   }
 
@@ -204,28 +163,21 @@ class _DevicePageState extends State<DevicePage> {
     _recordTimer?.cancel();
     _recordTimer = null;
     if (mounted) setState(() => _recording = false);
-
     try {
       final r = await _api.stopRecording();
-      var where = '应用目录';
+      if (!mounted) return;
+      setState(() {
+        _lastPath = r.path;
+        _toastText = '录像已保存 · ${(r.durationMs / 1000).toStringAsFixed(1)} 秒'
+            ' · ${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+      });
       try {
         if (!await Gal.hasAccess()) await Gal.requestAccess();
         await Gal.putVideo(r.path, album: 'ScreenBridge');
-        where = '相册 ScreenBridge';
       } catch (_) {}
-
-      if (!mounted) return;
-      setState(() {
-        _toastText = '录像已保存到$where · '
-            '${(r.durationMs / 1000).toStringAsFixed(1)} 秒 · '
-            '${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-      });
     } on AdbException catch (e) {
       if (!mounted) return;
       setState(() => _toastText = e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _toastText = '保存录像失败：$e');
     }
   }
 
@@ -237,14 +189,14 @@ class _DevicePageState extends State<DevicePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_info?.model.isNotEmpty == true
-            ? _info!.model
-            : '${widget.host}:${widget.port}'),
+        title: Text(_info?.model.isNotEmpty == true ? _info!.model : '${widget.host}:${widget.port}'),
         actions: [
           IconButton(
-            tooltip: '执行命令（诊断）',
-            onPressed: _connecting || _error != null ? null : _runCommand,
-            icon: const Icon(Icons.terminal),
+            tooltip: '设备连接指南',
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const GuidePage()),
+            ),
           ),
         ],
       ),
@@ -256,24 +208,6 @@ class _DevicePageState extends State<DevicePage> {
     );
   }
 
-  Widget _buildRecordButton() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: OutlinedButton.icon(
-        onPressed: _toggleRecording,
-        icon: Icon(
-          _recording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
-          color: _recording ? Colors.red : null,
-        ),
-        label: Text(
-          _recording
-              ? '停止并保存 · ${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')} / $_maxRecordSeconds 秒'
-              : '开始录屏（最长 180 秒）',
-        ),
-      ),
-    );
-  }
-
   Widget _buildError() {
     return Center(
       child: Padding(
@@ -281,29 +215,18 @@ class _DevicePageState extends State<DevicePage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.wifi_off, size: 56, color: Theme.of(context).disabledColor),
+            const Icon(Icons.wifi_off, size: 56),
             const SizedBox(height: 16),
             Text(_error!, textAlign: TextAlign.center),
-            if (_diagnostics != null && _diagnostics!.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: SelectableText(
-                  _diagnostics!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                      ),
-                ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const GuidePage()),
               ),
-              const SizedBox(height: 8),
-              Text(
-                '上面是连接尝试记录，可以长按复制发给我',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            ],
-            const SizedBox(height: 24),
+              icon: const Icon(Icons.help_outline),
+              label: const Text('看设备连接指南'),
+            ),
+            const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _connect,
               icon: const Icon(Icons.refresh),
@@ -316,7 +239,6 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   Widget _buildBody() {
-    final info = _info!;
     return Column(
       children: [
         Expanded(
@@ -328,14 +250,42 @@ class _DevicePageState extends State<DevicePage> {
               borderRadius: BorderRadius.circular(12),
             ),
             clipBehavior: Clip.antiAlias,
-            child: _last == null
-                ? Center(
-                    child: Text(
-                      '点下方「截图」抓取电视当前画面',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+            child: Stack(
+              children: [
+                Center(
+                  child: _previewBytes == null
+                      ? Text(
+                          '点下方「截图」抓取电视当前画面',
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+                        )
+                      : InteractiveViewer(
+                          minScale: 0.5,
+                          maxScale: 6,
+                          child: Image.memory(_previewBytes!, fit: BoxFit.contain),
+                        ),
+                ),
+                if (_previewBytes != null)
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Row(
+                      children: [
+                        _overlayButton(
+                          icon: Icons.fullscreen,
+                          label: '全屏',
+                          onTap: () => FullscreenViewer.show(context, _previewBytes!),
+                        ),
+                        const SizedBox(width: 8),
+                        _overlayButton(
+                          icon: Icons.share_outlined,
+                          label: '分享',
+                          onTap: () => shareLocalFile(context, _lastPath ?? ''),
+                        ),
+                      ],
                     ),
-                  )
-                : Image.file(File(_last!.path), fit: BoxFit.contain),
+                  ),
+              ],
+            ),
           ),
         ),
         if (_toastText != null)
@@ -347,20 +297,14 @@ class _DevicePageState extends State<DevicePage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
-        if (!Platform.isWindows) _buildRecordButton(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 4,
-            alignment: WrapAlignment.center,
-            children: [
-              _chip('型号', info.model),
-              _chip('安卓', '${info.androidVersion} (SDK ${info.sdk})'),
-              _chip('分辨率', info.resolution),
-              _chip('架构', info.abi),
-            ],
-          ),
+        Wrap(
+          spacing: 16,
+          alignment: WrapAlignment.center,
+          children: [
+            _chip('型号', _info?.model ?? ''),
+            _chip('安卓', _info?.androidVersion ?? ''),
+            _chip('分辨率', _info?.resolution ?? ''),
+          ],
         ),
         SafeArea(
           top: false,
@@ -381,16 +325,21 @@ class _DevicePageState extends State<DevicePage> {
                     label: Text(_capturing ? '截图中…' : '截图'),
                   ),
                 ),
-                if (_lastPath != null) ...[
+                if (!Platform.isWindows) ...[
                   const SizedBox(width: 10),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => EditPage(imagePath: _lastPath!),
-                      ));
-                    },
-                    icon: const Icon(Icons.text_fields),
-                    label: const Text('加水印'),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _toggleRecording,
+                      icon: Icon(
+                        _recording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
+                        color: _recording ? Colors.red : null,
+                      ),
+                      label: Text(
+                        _recording
+                            ? '停止 ${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}'
+                            : '录屏',
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -398,6 +347,31 @@ class _DevicePageState extends State<DevicePage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _overlayButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.black54,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              Icon(icon, color: Colors.white, size: 18),
+              const SizedBox(width: 4),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

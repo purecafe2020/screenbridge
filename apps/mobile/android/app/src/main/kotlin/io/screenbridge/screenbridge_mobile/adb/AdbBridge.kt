@@ -184,6 +184,24 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 }
             }
 
+            "shareFile" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "文件路径为空", null)
+                } else {
+                    try {
+                        shareFile(path)
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error(
+                            "ADB_ERROR",
+                            "${t.javaClass.simpleName}: ${t.message}",
+                            null,
+                        )
+                    }
+                }
+            }
+
             "installApk" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrEmpty()) {
@@ -584,6 +602,40 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             } catch (_: Throwable) {
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 分享
+    // -------------------------------------------------------------------------
+
+    private fun shareFile(path: String) {
+        val file = java.io.File(path)
+        if (!file.exists()) throw IllegalStateException("文件不存在")
+
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        val mime = when {
+            path.endsWith(".png", true) -> "image/png"
+            path.endsWith(".jpg", true) || path.endsWith(".jpeg", true) -> "image/jpeg"
+            path.endsWith(".mp4", true) -> "video/mp4"
+            path.endsWith(".ts", true) -> "video/mp2t"
+            else -> "*/*"
+        }
+
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(intent, "分享到").apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
     }
 
     // -------------------------------------------------------------------------

@@ -1,13 +1,15 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/disclaimer.dart';
 import '../core/hls_recorder.dart';
 import '../core/stream_frame.dart';
-import 'edit_page.dart';
+import 'fullscreen_viewer.dart';
 
 /// 源流录制：用用户自己的 M3U 地址直接录 TS 流，不经过屏幕。
 class StreamPage extends StatefulWidget {
@@ -28,6 +30,8 @@ class _StreamPageState extends State<StreamPage> {
   bool _parsing = false;
   bool _recording = false;
   String? _resultPath;
+  String? _capturePath;
+  Uint8List? _captureBytes;
 
   @override
   void initState() {
@@ -173,11 +177,18 @@ class _StreamPageState extends State<StreamPage> {
     try {
       final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
       final path = await StreamFrameGrabber.capture(url);
+      final marked = await applyLightWatermark(await File(path).readAsBytes());
+      final out = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'sb_stream_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await out.writeAsBytes(marked);
       if (!mounted) return;
-      setState(() => _status = '截图完成，可加水印后保存');
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => EditPage(imagePath: path),
-      ));
+      setState(() {
+        _capturePath = out.path;
+        _captureBytes = marked;
+        _status = '截图完成（已加默认水印）';
+      });
     } on StreamSourceException catch (e) {
       if (!mounted) return;
       setState(() => _status = e.message);
@@ -275,6 +286,40 @@ class _StreamPageState extends State<StreamPage> {
                     child: SelectableText(
                       _resultPath!,
                       style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                if (_captureBytes != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      children: [
+                        GestureDetector(
+                          onTap: () => FullscreenViewer.show(context, _captureBytes!),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              height: 150,
+                              width: double.infinity,
+                              child: Image.memory(_captureBytes!, fit: BoxFit.cover),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            TextButton.icon(
+                              onPressed: () => FullscreenViewer.show(context, _captureBytes!),
+                              icon: const Icon(Icons.fullscreen),
+                              label: const Text('全屏'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => shareLocalFile(context, _capturePath ?? ''),
+                              icon: const Icon(Icons.share_outlined),
+                              label: const Text('分享'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
               ],

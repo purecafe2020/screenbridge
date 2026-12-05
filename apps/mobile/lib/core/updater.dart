@@ -50,14 +50,21 @@ class Updater {
       if (tag.isEmpty) return null;
 
       final assets = (body['assets'] as List?) ?? const [];
+      // 每个平台只找自己能用的安装包，避免 Android 收到桌面包更新提示
+      final desktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
       String url = '';
       for (final a in assets) {
-        if (a is Map && (a['name'] as String?)?.endsWith('.apk') == true) {
+        if (a is! Map) continue;
+        final name = (a['name'] as String?)?.toLowerCase() ?? '';
+        final matches = desktop
+            ? (name.endsWith('.zip') || name.endsWith('.exe') || name.endsWith('.dmg'))
+            : name.endsWith('.apk');
+        if (matches) {
           url = (a['browser_download_url'] as String?) ?? '';
           break;
         }
       }
-      if (url.isEmpty) return null; // 有 release 但没传 APK，不提示
+      if (url.isEmpty) return null; // 没有适合本平台的安装包，不提示
 
       return UpdateInfo(
         version: tag,
@@ -154,10 +161,16 @@ class Updater {
       if (!context.mounted) return;
       Navigator.of(context).pop();
 
-      await AdbBridge().installApk(file.path);
+      if (Platform.isAndroid) {
+        await AdbBridge().installApk(file.path);
+      } else {
+        // 桌面端没有静默安装流程：打开目录让用户自己解压/安装
+        await Process.start('explorer', ['/select,', file.path]);
+      }
+
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已交给系统安装器，请按提示完成安装')),
+          const SnackBar(content: Text('更新包已下载，请按提示完成安装')),
         );
       }
     } catch (e) {

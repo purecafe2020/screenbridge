@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'desktop_bridge.dart';
+import 'disclaimer.dart';
 
 /// 通过 mDNS 发现的一个 ADB 端点。
 ///
@@ -275,13 +276,7 @@ class AdbBridge {
   Future<AdbCapture> capture() async {
     if (_onDesktop) {
       try {
-        final raw = await _desktop.capture();
-        return AdbCapture(
-          path: (raw['path'] as String?) ?? '',
-          bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
-          elapsedMs: (raw['elapsedMs'] as num?)?.toInt() ?? 0,
-          warning: (raw['warning'] as String?) ?? '',
-        );
+        return await _markedCapture(await _desktop.capture());
       } on DesktopBridgeException catch (e) {
         throw AdbException(e.message);
       }
@@ -289,11 +284,31 @@ class AdbBridge {
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('captureToLocalFile'),
     );
+    return _markedCapture(raw);
+  }
+
+  /// 统一给截图打浅水印，替代原来的手动加水印页面。
+  Future<AdbCapture> _markedCapture(Map<Object?, Object?> raw) async {
+    var path = (raw['path'] as String?) ?? '';
+    var bytes = (raw['bytes'] as num?)?.toInt() ?? 0;
+
+    final source = File(path);
+    if (source.existsSync()) {
+      final marked = await applyLightWatermark(await source.readAsBytes());
+      final out = File(
+        '${source.parent.path}${Platform.pathSeparator}'
+        'sb_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await out.writeAsBytes(marked);
+      path = out.path;
+      bytes = marked.length;
+    }
+
     return AdbCapture(
-      path: raw['path'] as String? ?? '',
-      bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
+      path: path,
+      bytes: bytes,
       elapsedMs: (raw['elapsedMs'] as num?)?.toInt() ?? 0,
-      warning: raw['warning'] as String? ?? '',
+      warning: (raw['warning'] as String?) ?? '',
     );
   }
 
