@@ -9,6 +9,18 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // Fixed signing key shared by local and CI builds so updates can overwrite
+    // each other. Do NOT switch release back to the auto-generated debug key.
+    signingConfigs {
+        create("release") {
+            storeFile = file("../../signing/screenbridge.jks")
+            storeType = "PKCS12"
+            storePassword = "screenbridge"
+            keyAlias = "screenbridge"
+            keyPassword = "screenbridge"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -31,9 +43,15 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Use the fixed shared keystore when present (restored from GitHub
+            // Secret in CI). Fall back to debug signing for local dev builds
+            // without the key so `flutter build` still works out of the box.
+            val keyFile = file("../../signing/screenbridge.jks")
+            signingConfig = if (keyFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

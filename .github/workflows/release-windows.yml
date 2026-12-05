@@ -62,6 +62,22 @@ jobs:
           Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
           Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
 
+      - name: Restore Android signing key
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:KEYSTORE_B64)) {
+            Write-Host "ANDROID_KEYSTORE_B64 not set; APK will use debug signing"
+            exit 0
+          }
+          $dir = "apps/mobile/signing"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllBytes(
+            "$dir/screenbridge.jks",
+            [Convert]::FromBase64String($env:KEYSTORE_B64))
+          Write-Host "signing key restored"
+
       - name: Build Android APK
         working-directory: apps/mobile
         run: flutter build apk --release
