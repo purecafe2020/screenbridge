@@ -148,16 +148,26 @@ class AdbConnectResult {
 }
 
 class AdbRecording {
-  const AdbRecording({required this.path, required this.bytes, required this.durationMs});
+  const AdbRecording({
+    required this.path,
+    required this.bytes,
+    required this.durationMs,
+    this.thumbnail = '',
+    this.diagnostics = '',
+  });
 
   final String path;
   final int bytes;
   final int durationMs;
+  final String thumbnail;
+  final String diagnostics;
 
   factory AdbRecording.fromMap(Map<Object?, Object?> m) => AdbRecording(
         path: m['path'] as String? ?? '',
         bytes: (m['bytes'] as num?)?.toInt() ?? 0,
         durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
+        thumbnail: m['thumbnail'] as String? ?? '',
+        diagnostics: m['diagnostics'] as String? ?? '',
       );
 }
 
@@ -367,6 +377,15 @@ class AdbBridge {
       () => _channel.invokeMethod('recordStatus'),
     );
     return (raw['recording'] as bool?) ?? false;
+  }
+
+  /// 录屏环境诊断：把电视端 screenrecord 的可用性带回来
+  Future<String> recordProbe() async {
+    if (_onDesktop) return '桌面版暂不支持录屏';
+    final raw = await _call<Map<Object?, Object?>>(
+      () => _channel.invokeMethod('recordProbe'),
+    );
+    return (raw['diagnostics'] as String?) ?? '';
   }
 
   Future<void> forgetDevice(String key) async {

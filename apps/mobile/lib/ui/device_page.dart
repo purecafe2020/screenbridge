@@ -26,6 +26,7 @@ class _DevicePageState extends State<DevicePage> {
   AdbDeviceInfo? _info;
   Uint8List? _previewBytes;
   String? _lastPath;
+  String? _mediaKind; // 'image' | 'video'
   String? _toastText;
   String? _error;
   bool _connecting = true;
@@ -105,6 +106,7 @@ class _DevicePageState extends State<DevicePage> {
       setState(() {
         _previewBytes = bytes;
         _lastPath = shot.path;
+        _mediaKind = 'image';
         _toastText = shot.warning.isNotEmpty
             ? shot.warning
             : '已保存 · ${(shot.bytes / 1024).round()} KB（已加默认水印）';
@@ -127,6 +129,33 @@ class _DevicePageState extends State<DevicePage> {
       await Gal.putImage(path, album: 'ScreenBridge');
     } catch (_) {
       // 相册不可用不影响主流程，文件已保存在应用目录
+    }
+  }
+
+  Future<void> _showRecordProbe() async {
+    setState(() => _toastText = '正在读取电视端录屏环境…');
+    try {
+      final diag = await _api.recordProbe();
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('录屏环境诊断'),
+          content: SingleChildScrollView(
+            child: SelectableText(diag.isEmpty ? '无诊断信息' : diag),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+      setState(() => _toastText = null);
+    } on AdbException catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = e.message);
     }
   }
 
@@ -165,19 +194,37 @@ class _DevicePageState extends State<DevicePage> {
     if (mounted) setState(() => _recording = false);
     try {
       final r = await _api.stopRecording();
-      if (!mounted) return;
-      setState(() {
-        _lastPath = r.path;
-        _toastText = '录像已保存 · ${(r.durationMs / 1000).toStringAsFixed(1)} 秒'
-            ' · ${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-      });
+      // 读视频首帧做预览缩略图
+      Uint8List? thumbBytes;
+      if (r.thumbnail.isNotEmpty) {
+        try {
+          thumbBytes = await File(r.thumbnail).readAsBytes();
+        } catch (_) {}
+      }
+
+      // 相册保存如实反馈，不再静默吞掉
+      var savedTo = '应用目录';
       try {
         if (!await Gal.hasAccess()) await Gal.requestAccess();
         await Gal.putVideo(r.path, album: 'ScreenBridge');
+        savedTo = '相册 ScreenBridge';
       } catch (_) {}
+
+      if (!mounted) return;
+      setState(() {
+        _previewBytes = thumbBytes;
+        _lastPath = r.path;
+        _mediaKind = 'video';
+        _toastText = '已保存到$savedTo · ${(r.durationMs / 1000).toStringAsFixed(1)} 秒'
+            ' · ${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+            '${thumbBytes == null ? "（无缩略图，点全屏可播放）" : ""}';
+      });
     } on AdbException catch (e) {
       if (!mounted) return;
       setState(() => _toastText = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _toastText = '保存录像失败：$e');
     }
   }
 
@@ -191,6 +238,11 @@ class _DevicePageState extends State<DevicePage> {
       appBar: AppBar(
         title: Text(_info?.model.isNotEmpty == true ? _info!.model : '${widget.host}:${widget.port}'),
         actions: [
+          IconButton(
+            tooltip: '录屏诊断',
+            icon: const Icon(Icons.medical_information_outlined),
+            onPressed: _showRecordProbe,
+          ),
           IconButton(
             tooltip: '设备连接指南',
             icon: const Icon(Icons.help_outline),
@@ -255,13 +307,30 @@ class _DevicePageState extends State<DevicePage> {
                 Center(
                   child: _previewBytes == null
                       ? Text(
-                          '点下方「截图」抓取电视当前画面',
+                          _mediaKind == 'video'
+                              ? '录像已保存，点右下「全屏」用系统播放器观看'
+                              : '点下方「截图」抓取电视当前画面',
+                          textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
                         )
-                      : InteractiveViewer(
-                          minScale: 0.5,
-                          maxScale: 6,
-                          child: Image.memory(_previewBytes!, fit: BoxFit.contain),
+                      : Stack(
+                          children: [
+                            InteractiveViewer(
+                              minScale: 0.5,
+                              maxScale: 6,
+                              child: Image.memory(_previewBytes!, fit: BoxFit.contain),
+                            ),
+                            if (_mediaKind == 'video')
+                              const Positioned.fill(
+                                child: Center(
+                                  child: Icon(
+                                    Icons.play_circle_filled,
+                                    size: 64,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                 ),
                 if (_lastPath != null)
@@ -274,7 +343,9 @@ class _DevicePageState extends State<DevicePage> {
                           icon: Icons.fullscreen,
                           label: '全屏',
                           onTap: () {
-                            if (_previewBytes != null) {
+                            if (_mediaKind == 'video') {
+                              _api.openExternal(_lastPath!);
+                            } else if (_previewBytes != null) {
                               FullscreenViewer.show(context, _previewBytes!);
                             } else {
                               _api.openExternal(_lastPath!);

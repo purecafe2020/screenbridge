@@ -197,6 +197,8 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 )
             )
 
+            "recordProbe" -> async(result) { recordProbe() }
+
             "decodeVideoFrame" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrEmpty()) {
@@ -570,7 +572,18 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
         if (!recording) throw IllegalStateException("当前没有在录制")
         val client = kadb ?: error("尚未连接设备")
 
-        client.shell("kill -INT \$(pidof screenrecord)")
+        val diag = StringBuilder()
+        val pid = client.shell("pidof screenrecord").output.trim()
+        diag.append("pid=[$pid]\n")
+        if (pid.isNotEmpty()) {
+            // 逐个 kill -INT，部分 toybox 的 kill 不接受多个 pid
+            pid.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { p ->
+                val r = client.shell("kill -INT $p")
+                diag.append("kill -INT $p exit=${r.exitCode} ${r.output.take(80)}\n")
+            }
+        } else {
+            diag.append("screenrecord 已自行退出\n")
+        }
 
         // 等文件停止增长（screenrecord 写完 MP4 头需要一点时间）
         var lastSize = 0L
@@ -587,9 +600,20 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             lastSize = size
             if (stableCount >= 3) return@repeat
         }
+        diag.append("fileSize=$lastSize\n")
 
         val durationMs = System.currentTimeMillis() - recordStartedAt
         recording = false
+
+        if (lastSize < 1024L) {
+            // 文件根本没生成：把 screenrecord 的报错带回去，方便定位
+            val tail = client.shell("cat /data/local/tmp/sb_record_error.log 2>/dev/null || true")
+                .output.take(200)
+            try { client.shell("rm -f $RECORD_REMOTE") } catch (_: Throwable) {}
+            throw IllegalStateException(
+                "录屏未生成文件（${lastSize} 字节）。电视端诊断：${diag}\n$tail"
+            )
+        }
 
         val dir = java.io.File(context.cacheDir, "records").apply { mkdirs() }
         val local = java.io.File(dir, "record_${System.currentTimeMillis()}.mp4")
@@ -603,14 +627,45 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
         }
 
         if (!local.exists() || local.length() < 1024L) {
-            throw IllegalStateException("录屏文件为空，可能是受保护内容或录制失败")
+            throw IllegalStateException("录屏文件拉回后为空。诊断：$diag")
+        }
+
+        // 从 MP4 抽一帧做预览缩略图（复用已有的解码方法）
+        var thumbnail = ""
+        try {
+            thumbnail = decodeVideoFrame(local.absolutePath)
+        } catch (t: Throwable) {
+            diag.append("thumbnail failed: ${t.message}\n")
         }
 
         return mapOf(
             "path" to local.absolutePath,
             "bytes" to local.length(),
             "durationMs" to durationMs,
+            "thumbnail" to thumbnail,
+            "diagnostics" to diag.toString(),
         )
+    }
+
+    /** 录屏环境诊断：把电视端 screenrecord 的可用性带回去 */
+    private fun recordProbe(): Map<String, Any?> {
+        val client = kadb ?: throw IllegalStateException("尚未连接设备")
+        val lines = mutableListOf<String>()
+        fun run(label: String, cmd: String) {
+            try {
+                val r = client.shell(cmd)
+                lines.add("$label: exit=${r.exitCode}")
+                val out = r.output.trim()
+                if (out.isNotEmpty()) lines.add(out.take(400))
+            } catch (t: Throwable) {
+                lines.add("$label: ${t.javaClass.simpleName} ${t.message}")
+            }
+        }
+        run("which", "which screenrecord")
+        run("version", "screenrecord --version 2>&1 || true")
+        run("tmp", "df -h /data/local/tmp 2>&1 || true")
+        run("running", "pidof screenrecord || true")
+        return mapOf("diagnostics" to lines.joinToString("\n"))
     }
 
     // -------------------------------------------------------------------------
