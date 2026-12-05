@@ -196,7 +196,12 @@ class AdbBridge {
 
   Future<void> pair(String host, int port, String code) async {
     if (_onDesktop) {
-      throw const AdbException('桌面版暂不支持配对；请先在手机上完成配对，或直接连接已有设备');
+      try {
+        await _desktop.pair(host, port, code);
+        return;
+      } on DesktopBridgeException catch (e) {
+        throw AdbException(e.message);
+      }
     }
     await _call(() => _channel.invokeMethod('pair', {
           'host': host,

@@ -208,6 +208,81 @@ class _HomePageState extends State<HomePage> {
   }
 
   // -------------------------------------------------------------------------
+  // 配对（桌面端）
+  // -------------------------------------------------------------------------
+
+  Future<void> _showPairDialog() async {
+    final hostCtrl = TextEditingController();
+    final portCtrl = TextEditingController(text: '5555');
+    final codeCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('配对新设备'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，'
+                '会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，'
+                '再用「手动连接」填电视无线调试主页显示的连接端口。',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: hostCtrl,
+                decoration: const InputDecoration(labelText: 'IP 地址'),
+              ),
+              TextField(
+                controller: portCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '配对端口'),
+              ),
+              TextField(
+                controller: codeCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: '6 位配对码',
+                  counterText: '',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('配对'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+    final host = hostCtrl.text.trim();
+    final port = int.tryParse(portCtrl.text.trim()) ?? 0;
+    final code = codeCtrl.text.trim();
+    if (host.isEmpty || port == 0 || code.length != 6) {
+      _toast('请填写 IP、配对端口和 6 位配对码');
+      return;
+    }
+
+    _toast('正在配对…');
+    try {
+      await _api.pair(host, port, code);
+      _toast('配对成功！现在点「手动连接」，填电视无线调试页的连接端口');
+    } on AdbException catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 手动连接
   // -------------------------------------------------------------------------
 
@@ -276,6 +351,12 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('ScreenBridge'),
         actions: [
+          if (Platform.isWindows)
+            IconButton(
+              tooltip: '配对新设备',
+              onPressed: _showPairDialog,
+              icon: const Icon(Icons.link),
+            ),
           IconButton(
             tooltip: '设备连接指南',
             onPressed: () {

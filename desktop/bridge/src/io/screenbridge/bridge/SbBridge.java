@@ -39,6 +39,7 @@ public final class SbBridge {
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", listenPort), 0);
         server.createContext("/ping", SbBridge::handlePing);
+        server.createContext("/pair", SbBridge::handlePair);
         server.createContext("/connect", SbBridge::handleConnect);
         server.createContext("/disconnect", SbBridge::handleDisconnect);
         server.createContext("/shell", SbBridge::handleShell);
@@ -57,6 +58,56 @@ public final class SbBridge {
 
     private static void handlePing(HttpExchange ex) throws java.io.IOException {
         respond(ex, "OK", "pong");
+    }
+
+    /**
+     * Pair with a device over ADB wireless debugging.
+     * Kadb.pair is a Kotlin suspend function, so we bridge it with a plain
+     * Continuation + CountDownLatch for Java.
+     */
+    private static void handlePair(HttpExchange ex) throws java.io.IOException {
+        try {
+            String host = param(ex, "host");
+            int port = Integer.parseInt(param(ex, "port"));
+            String code = param(ex, "code");
+
+            final java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicReference<String> errorRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+
+            kotlin.coroutines.Continuation<kotlin.Unit> continuation =
+                    new kotlin.coroutines.Continuation<kotlin.Unit>() {
+                        @Override
+                        public kotlin.coroutines.CoroutineContext getContext() {
+                            return kotlin.coroutines.EmptyCoroutineContext.INSTANCE;
+                        }
+
+                        @Override
+                        public void resumeWith(Object result) {
+                            if (result instanceof kotlin.Result.Failure) {
+                                Throwable t = ((kotlin.Result.Failure) result).exception;
+                                errorRef.set(
+                                        t.getClass().getSimpleName()
+                                                + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+                            }
+                            latch.countDown();
+                        }
+                    };
+
+            Kadb.Companion.pair(host, port, code, "screenbridge", continuation);
+            // Kotlin suspend may complete synchronously (resumeWith called inline)
+            // or asynchronously; the latch covers both cases.
+            if (!latch.await(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalStateException("pairing timed out after 60s");
+            }
+            String err = errorRef.get();
+            if (err != null) throw new IllegalStateException(err);
+
+            respond(ex, "OK", "1");
+        } catch (Throwable t) {
+            respond(ex, "ERR", describe(t));
+        }
     }
 
     private static void handleConnect(HttpExchange ex) throws java.io.IOException {

@@ -105,6 +105,11 @@ class DesktopBridge {
     }
   }
 
+  Future<void> pair(String host, int port, String code) async {
+    await ensureStarted();
+    await _get('/pair', {'host': host, 'port': '$port', 'code': code});
+  }
+
   /// 桌面首版不支持：mDNS 发现（用手动 IP 代替）
   Future<List<Map<String, Object?>>> devices() async => const [];
 
