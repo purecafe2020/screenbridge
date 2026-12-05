@@ -62,6 +62,15 @@ jobs:
           Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
           Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
 
+      # Upload the Windows zip as a standalone artifact immediately, so it is
+      # available even if the later Android build step fails.
+      - name: Upload Windows artifact (early)
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-standalone
+          path: screenbridge-windows-unsigned.zip
+          retention-days: 7
+
       - name: Restore Android signing key
         shell: pwsh
         env:
