@@ -80,7 +80,8 @@ jobs:
 
       - name: Build Android APK
         working-directory: apps/mobile
-        run: flutter build apk --release
+        # arm64 only: covers virtually all TVs/boxes/phones, cuts APK from ~51MB to ~19MB
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Stage artifacts
         shell: pwsh

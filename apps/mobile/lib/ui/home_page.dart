@@ -367,15 +367,6 @@ class _HomePageState extends State<HomePage> {
             icon: const Icon(Icons.help_outline),
           ),
           IconButton(
-            tooltip: '源流录制（抓不到的内容走这里）',
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const StreamPage(),
-              ));
-            },
-            icon: const Icon(Icons.live_tv),
-          ),
-          IconButton(
             tooltip: '重新扫描',
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.refresh),
@@ -392,6 +383,7 @@ class _HomePageState extends State<HomePage> {
       body: Column(
         children: [
           if (_scanning) const LinearProgressIndicator(),
+          _buildModeSelector(),
           Expanded(
             child: _devices.isEmpty
                 ? Center(
@@ -432,6 +424,98 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
+  }
+
+  /// 两条主路径的直观入口：直连大屏 vs 源流录制。
+  Widget _buildModeSelector() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              '想把大屏画面存下来？',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: _modeCard(
+                  icon: Icons.tv,
+                  color: Theme.of(context).colorScheme.primary,
+                  title: '截图 / 录屏',
+                  subtitle: '连电视，抓当前画面',
+                  onTap: _onDirectMode,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _modeCard(
+                  icon: Icons.link,
+                  color: const Color(0xFF3DDC97),
+                  title: '源流录制',
+                  subtitle: '贴 M3U 地址，录原画',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const StreamPage()),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modeCard({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: color, size: 26),
+              const SizedBox(height: 10),
+              Text(title,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 点「截图/录屏」卡片：有已保存设备就直接连，否则引导扫描
+  void _onDirectMode() {
+    if (_lastDevice != null) {
+      _toast('点下方「快速连接」进入电视截图/录屏');
+      return;
+    }
+    if (_devices.isNotEmpty) {
+      _toast('点下方设备列表进入电视截图/录屏');
+      return;
+    }
+    _scan();
+    _toast('正在搜索电视，连上后即可截图/录屏');
   }
 
   Widget _lastDeviceCard() {
