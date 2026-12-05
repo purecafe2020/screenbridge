@@ -168,7 +168,12 @@ class _StreamPageState extends State<StreamPage> {
   /// 截图：把当前预览画面保存到相册。
   Future<void> _saveScreenshot() async {
     if (_previewBytes == null) {
-      _toast('先点一个频道，画面会显示在这里');
+      // 区分两种情况：还没选频道 / 选了但画面没取到（加密、过期、格式不支持）
+      if (_selected == null) {
+        _toast('先点一个频道，画面会显示在这里');
+      } else {
+        _toast('画面还没取到，换个频道试试；加密或过期的流可能取不到');
+      }
       return;
     }
     try {
@@ -330,7 +335,7 @@ class _StreamPageState extends State<StreamPage> {
                           icon: const Icon(Icons.stop_circle_outlined),
                           label: const Text('停止录制'),
                         )
-                      : FilledButton.icon(
+                      : OutlinedButton.icon(
                           onPressed: _selected == null ? null : _startRecording,
                           icon: const Icon(Icons.videocam_outlined),
                           label: const Text('录视频'),

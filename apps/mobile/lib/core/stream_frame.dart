@@ -29,29 +29,43 @@ class StreamFrameGrabber {
       throw const StreamSourceException('这个流不是 TS 分段，截图暂不支持');
     }
 
-    String? firstSegment;
+    // 直播流是滑动窗口：越靠后的分段越新，最旧的那个常常已经过期（404）。
+    // 从后往前试最后几个，避开刚生成、可能还没写完的尾部分段。
+    final segments = <String>[];
     for (final raw in mediaText.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith('#')) continue;
-      firstSegment = resolveUrl(mediaUrl, line);
-      break;
+      segments.add(resolveUrl(mediaUrl, line));
     }
-    if (firstSegment == null) {
+    if (segments.isEmpty) {
       throw const StreamSourceException('播放列表里没有可截取的分段');
     }
 
-    final res = await http
-        .get(Uri.parse(firstSegment))
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode != 200) {
-      throw StreamSourceException('下载分段失败：HTTP ${res.statusCode}');
+    final tail = segments.length > 3 ? segments.sublist(segments.length - 3) : segments;
+    final candidates = tail.reversed.toList();
+    Object? lastError;
+    for (final segment in candidates) {
+      try {
+        final res = await http
+            .get(Uri.parse(segment))
+            .timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200) {
+          lastError = StreamSourceException('下载分段失败：HTTP ${res.statusCode}');
+          continue;
+        }
+        final dir = await Directory.systemTemp.createTemp('screenbridge_frame_');
+        final file = File('${dir.path}${Platform.pathSeparator}segment.ts');
+        await file.writeAsBytes(res.bodyBytes);
+        final decoded = await AdbBridge().decodeVideoFrame(file.path);
+        if (decoded.isNotEmpty) return decoded;
+        lastError = const StreamSourceException('这个分段解不出画面，试前一个');
+      } catch (e) {
+        lastError = e; // 这个分段取不到，试前一个
+      }
     }
-
-    final dir = await Directory.systemTemp.createTemp('screenbridge_frame_');
-    final file = File('${dir.path}${Platform.pathSeparator}segment.ts');
-    await file.writeAsBytes(res.bodyBytes);
-
-    return AdbBridge().decodeVideoFrame(file.path);
+    throw lastError is StreamSourceException
+        ? lastError
+        : StreamSourceException('取画面失败：$lastError');
   }
 
   static Future<String> _get(String url) async {
