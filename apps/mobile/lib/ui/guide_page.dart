@@ -51,13 +51,14 @@ class GuidePage extends StatelessWidget {
         ],
       ),
       const _Section(
-        title: '安卓手机 / 平板（当被控端）',
-        icon: Icons.smartphone,
+        title: 'Windows 电脑作为控制端',
+        icon: Icons.computer,
         steps: [
-          '设置 → 关于手机 → 连点「版本号」7 次',
-          '开发者选项 → 打开「USB 调试」和「无线调试」',
-          'Android 11+ 首次需点「使用配对码配对设备」',
-          '配对成功后回到无线调试页看连接端口',
+          '被控的电视/盒子仍按上面「安卓电视通用」的步骤开启无线调试',
+          '电脑先安装 JDK 21（Kadb 需要），再解压 Windows 安装包',
+          '运行 screenbridge_mobile.exe；首次会弹 SmartScreen，点「更多信息 → 仍要运行」',
+          '首页点「手动连接」，填电视无线调试页显示的 IP 和端口',
+          '桌面版暂不支持配对：请先用手机 App 配对一次该电视，再在电脑上连接',
         ],
       ),
     ];
