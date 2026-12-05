@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'core/desktop_bridge.dart';
 import 'ui/home_page.dart';
@@ -28,6 +29,9 @@ Future<void> main(List<String> args) async {
     }
     exit(code);
   }
+
+  // 初始化 libmpv（源流播放器）。Windows headless 自测上面已 exit，不会走到这里。
+  MediaKit.ensureInitialized();
 
   runApp(const ScreenBridgeApp());
 }
