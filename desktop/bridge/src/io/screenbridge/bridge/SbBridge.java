@@ -37,6 +37,8 @@ public final class SbBridge {
         }
         int listenPort = Integer.parseInt(args[0]);
 
+        loadPersistedKey();
+
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", listenPort), 0);
         server.createContext("/ping", SbBridge::handlePing);
         server.createContext("/pair", SbBridge::handlePair);
@@ -50,6 +52,44 @@ public final class SbBridge {
 
         System.out.println("READY " + listenPort);
         System.out.flush();
+    }
+
+    // ---------------------------------------------------------------------
+    // ADB host key persistence
+    // ---------------------------------------------------------------------
+
+    private static java.io.File keyFile() {
+        java.io.File dir = new java.io.File(System.getProperty("user.home"), ".screenbridge");
+        if (!dir.exists()) dir.mkdirs();
+        return new java.io.File(dir, "adbkey.pem");
+    }
+
+    private static void loadPersistedKey() {
+        try {
+            java.io.File kf = keyFile();
+            java.io.File cf = new java.io.File(kf.getParentFile(), "adbcert.pem");
+            if (kf.exists() && cf.exists()) {
+                com.flyfishxu.kadb.cert.KadbCert.INSTANCE.setKey$kadb(
+                        java.nio.file.Files.readAllBytes(kf.toPath()));
+                com.flyfishxu.kadb.cert.KadbCert.INSTANCE.setCert$kadb(
+                        java.nio.file.Files.readAllBytes(cf.toPath()));
+            }
+        } catch (Throwable t) {
+            System.err.println("[screenbridge] key load failed: " + t);
+        }
+    }
+
+    private static void persistKey() {
+        try {
+            java.io.File kf = keyFile();
+            java.io.File cf = new java.io.File(kf.getParentFile(), "adbcert.pem");
+            byte[] key = com.flyfishxu.kadb.cert.KadbCert.INSTANCE.getKey$kadb();
+            byte[] cert = com.flyfishxu.kadb.cert.KadbCert.INSTANCE.getCert$kadb();
+            if (key != null && key.length > 0) java.nio.file.Files.write(kf.toPath(), key);
+            if (cert != null && cert.length > 0) java.nio.file.Files.write(cf.toPath(), cert);
+        } catch (Throwable t) {
+            System.err.println("[screenbridge] key save failed: " + t);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -104,6 +144,7 @@ public final class SbBridge {
             String err = errorRef.get();
             if (err != null) throw new IllegalStateException(err);
 
+            persistKey();
             respond(ex, "OK", "1");
         } catch (Throwable t) {
             respond(ex, "ERR", describe(t));

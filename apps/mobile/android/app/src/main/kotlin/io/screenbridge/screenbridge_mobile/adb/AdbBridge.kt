@@ -20,6 +20,36 @@ import java.util.concurrent.Executors
  */
 class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler {
 
+    init {
+        // ADB 授权是按「主机密钥」记住的。默认 Kadb 每次进程启动都可能换密钥，
+        // 电视就会反复弹「允许调试」，即使勾了「始终允许」也没用。
+        // 把密钥固定存在 App 私有目录，重进 App 就是同一台「电脑」。
+        try {
+            val keyFile = java.io.File(context.applicationContext.filesDir, "adbkey.pem")
+            com.flyfishxu.kadb.cert.KadbCert.configure(FileKeyStore(keyFile))
+        } catch (t: Throwable) {
+            android.util.Log.w("ScreenBridge", "keystore init failed: ${t.message}")
+        }
+    }
+
+    /** 把 ADB 主机密钥存在 App 私有目录，避免每次进程启动换密钥导致电视反复要授权 */
+    private class FileKeyStore(private val file: java.io.File) :
+        com.flyfishxu.kadb.cert.KadbPrivateKeyStore {
+        override fun readPrivateKeyPem(): ByteArray =
+            if (file.exists()) file.readBytes() else ByteArray(0)
+
+        override fun writePrivateKeyPemAtomic(bytes: ByteArray) {
+            val temp = java.io.File(file.path + ".tmp")
+            temp.writeBytes(bytes)
+            if (file.exists()) file.delete()
+            temp.renameTo(file)
+        }
+
+        override fun clear() {
+            if (file.exists()) file.delete()
+        }
+    }
+
     companion object {
         const val CHANNEL = "io.screenbridge/adb"
         private const val RECORD_REMOTE = "/data/local/tmp/sb_record.mp4"
