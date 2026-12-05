@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import '../core/updater.dart';
+import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
 import 'stream_page.dart';
@@ -370,6 +371,15 @@ class _HomePageState extends State<HomePage> {
             tooltip: '重新扫描',
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: '关于',
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const AboutPage(),
+              ));
+            },
+            icon: const Icon(Icons.info_outline),
           ),
         ],
       ),

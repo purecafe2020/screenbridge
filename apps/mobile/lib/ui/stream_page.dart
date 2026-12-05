@@ -6,6 +6,7 @@ import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import '../core/hls_recorder.dart';
 import '../core/stream_frame.dart';
@@ -29,9 +30,12 @@ class _StreamPageState extends State<StreamPage> {
   String _status = '';
   bool _parsing = false;
   bool _recording = false;
-  String? _resultPath;
-  String? _capturePath;
-  Uint8List? _captureBytes;
+  bool _loadingPreview = false;
+
+  // 常驻预览区状态
+  Uint8List? _previewBytes; // 当前显示的画面：第一帧或录像缩略图
+  String? _resultPath; // 录像结果路径
+  bool _previewIsVideo = false; // 预览是否来自录像
 
   @override
   void initState() {
@@ -69,9 +73,6 @@ class _StreamPageState extends State<StreamPage> {
               Text('2. 如果是自己推的流', style: TextStyle(fontWeight: FontWeight.bold)),
               SizedBox(height: 4),
               Text('OBS / 推流软件里配置的 rtmp 或 hls 地址。\n'),
-              Text('3. 如果是 B站自己的视频', style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 4),
-              Text('用创作中心 → 稿件管理 → 下载原片，不走这里。\n'),
               Text(
                 '注意：只录你有版权或已获授权的内容。'
                 '已加密（AES-128）和 fMP4 分段的流当前版本不支持。',
@@ -99,7 +100,10 @@ class _StreamPageState extends State<StreamPage> {
       _status = '正在读取播放列表…';
       _channels = const [];
       _selected = null;
+      _previewBytes = null;
       _resultPath = null;
+      _previewIsVideo = false;
+      _stats = null;
     });
 
     try {
@@ -109,7 +113,7 @@ class _StreamPageState extends State<StreamPage> {
       setState(() {
         _channels = channels;
         _parsing = false;
-        _status = channels.isEmpty ? '没解析出频道，检查地址是否正确' : '共 ${channels.length} 个频道';
+        _status = channels.isEmpty ? '没解析出频道，检查地址是否正确' : '共 ${channels.length} 个频道，点一个看画面';
       });
     } catch (e) {
       if (!mounted) return;
@@ -120,21 +124,85 @@ class _StreamPageState extends State<StreamPage> {
     }
   }
 
-  Future<void> _startRecording(StreamChannel channel) async {
+  /// 选中频道：自动取第一帧显示到常驻预览区。
+  Future<void> _selectChannel(StreamChannel c) async {
+    if (_recording) {
+      _toast('录制中请先停止');
+      return;
+    }
+    setState(() {
+      _selected = c;
+      _previewBytes = null;
+      _resultPath = null;
+      _previewIsVideo = false;
+      _stats = null;
+      _loadingPreview = true;
+      _status = '正在取「${c.name}」的画面…';
+    });
+
+    try {
+      final url = c.url.isEmpty ? _urlCtrl.text.trim() : c.url;
+      final path = await StreamFrameGrabber.capture(url);
+      final marked = await applyLightWatermark(await File(path).readAsBytes());
+      if (!mounted) return;
+      setState(() {
+        _previewBytes = marked;
+        _loadingPreview = false;
+        _status = '已显示「${c.name}」的画面（取最近分段的第一帧）';
+      });
+    } on StreamSourceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPreview = false;
+        _status = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPreview = false;
+        _status = '取画面失败：$e';
+      });
+    }
+  }
+
+  /// 截图：把当前预览画面保存到相册。
+  Future<void> _saveScreenshot() async {
+    if (_previewBytes == null) {
+      _toast('先点一个频道，画面会显示在这里');
+      return;
+    }
+    try {
+      if (!await Gal.hasAccess()) await Gal.requestAccess();
+      final out = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'sb_stream_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await out.writeAsBytes(_previewBytes!);
+      await Gal.putImage(out.path, album: 'ScreenBridge');
+      _toast('截图已保存到相册 ScreenBridge');
+    } catch (e) {
+      _toast('保存截图失败：$e');
+    }
+  }
+
+  Future<void> _startRecording() async {
+    final channel = _selected;
+    if (channel == null) {
+      _toast('先点一个频道');
+      return;
+    }
     if (_recording) {
       _toast('已经在录制中');
       return;
     }
 
-    // master playlist 的占位频道 url 为空，用输入框里的地址
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
     final recorder = HlsRecorder();
     _recorder = recorder;
 
     setState(() {
-      _selected = channel;
       _recording = true;
-      _status = '正在录制…';
+      _status = '正在录制「${channel.name}」…';
       _stats = null;
       _resultPath = null;
     });
@@ -145,9 +213,19 @@ class _StreamPageState extends State<StreamPage> {
         setState(() => _stats = s);
       });
       if (!mounted) return;
+      // 读录像首帧做预览缩略图（复用本地视频解码，不增加体积）
+      Uint8List? thumb;
+      try {
+        final thumbPath = await AdbBridge().decodeVideoFrame(file.path);
+        thumb = await File(thumbPath).readAsBytes();
+      } catch (_) {}
       setState(() {
         _status = '录制完成，共 ${(_stats?.bytes ?? 0) ~/ 1024} KB';
         _resultPath = file.path;
+        if (thumb != null) {
+          _previewBytes = thumb;
+          _previewIsVideo = true;
+        }
       });
       await _saveToGallery(file);
     } on StreamSourceException catch (e) {
@@ -167,49 +245,18 @@ class _StreamPageState extends State<StreamPage> {
     setState(() => _status = '正在收尾…');
   }
 
-  /// 从源流取一帧。取的是播放列表里最近一个分段的画面，可能有几秒延迟。
-  Future<void> _captureFrame(StreamChannel channel) async {
-    if (_recording) {
-      _toast('录制中请先停止再截图');
-      return;
-    }
-    setState(() => _status = '正在截取一帧…');
-    try {
-      final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
-      final path = await StreamFrameGrabber.capture(url);
-      final marked = await applyLightWatermark(await File(path).readAsBytes());
-      final out = File(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        'sb_stream_${DateTime.now().millisecondsSinceEpoch}.png',
-      );
-      await out.writeAsBytes(marked);
-      if (!mounted) return;
-      setState(() {
-        _capturePath = out.path;
-        _captureBytes = marked;
-        _status = '截图完成（已加默认水印）';
-      });
-    } on StreamSourceException catch (e) {
-      if (!mounted) return;
-      setState(() => _status = e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _status = '截图失败：$e');
-    }
-  }
-
   Future<void> _saveToGallery(File file) async {
     try {
       if (!await Gal.hasAccess()) await Gal.requestAccess();
       await Gal.putVideo(file.path, album: 'ScreenBridge');
-      if (mounted) _toast('已保存到相册 ScreenBridge');
+      if (mounted) _toast('录像已保存到相册 ScreenBridge');
     } catch (_) {
       // .ts 不一定被相册接受，退回到应用文档目录
       final dir = await getApplicationDocumentsDirectory();
       final copy = await file.copy('${dir.path}/stream_${DateTime.now().millisecondsSinceEpoch}.ts');
       if (mounted) {
         setState(() => _resultPath = copy.path);
-        _toast('相册不支持 .ts，已保存到：${copy.path}');
+        _toast('相册不支持 .ts，已保存到应用目录');
       }
     }
   }
@@ -217,6 +264,96 @@ class _StreamPageState extends State<StreamPage> {
   void _toast(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  // -------------------------------------------------------------------------
+  // UI
+  // -------------------------------------------------------------------------
+
+  /// 常驻预览区：画面 + 截图/录视频按钮，录像完成后可回看/分享。
+  Widget _buildPreviewCard() {
+    final hasImage = _previewBytes != null;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 190,
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: _loadingPreview
+                ? const Center(child: CircularProgressIndicator())
+                : hasImage
+                    ? GestureDetector(
+                        onTap: () => FullscreenViewer.show(
+                          context,
+                          _previewBytes!,
+                          title: _previewIsVideo ? '录像画面' : '${_selected?.name ?? ''} 画面',
+                        ),
+                        child: Image.memory(
+                          _previewBytes!,
+                          fit: BoxFit.contain,
+                          width: double.infinity,
+                          height: 190,
+                        ),
+                      )
+                    : Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.tv_off_outlined,
+                                size: 40, color: Theme.of(context).disabledColor),
+                            const SizedBox(height: 8),
+                            Text('点下方频道，画面会显示在这里',
+                                style: Theme.of(context).textTheme.bodySmall),
+                          ],
+                        ),
+                      ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _selected == null || _loadingPreview ? null : _saveScreenshot,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('截图'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _recording
+                      ? OutlinedButton.icon(
+                          onPressed: _stopRecording,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('停止录制'),
+                        )
+                      : FilledButton.icon(
+                          onPressed: _selected == null ? null : _startRecording,
+                          icon: const Icon(Icons.videocam_outlined),
+                          label: const Text('录视频'),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          if (_resultPath != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => shareLocalFile(context, _resultPath!),
+                  icon: const Icon(Icons.share_outlined),
+                  label: Text(_previewIsVideo ? '分享这段录像' : '分享录像（无缩略图，点系统播放器可看）'),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -235,7 +372,7 @@ class _StreamPageState extends State<StreamPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: Column(
               children: [
                 TextField(
@@ -256,15 +393,6 @@ class _StreamPageState extends State<StreamPage> {
                         label: Text(_parsing ? '读取中…' : '解析频道'),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    if (_recording)
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _stopRecording,
-                          icon: const Icon(Icons.stop_circle_outlined),
-                          label: const Text('停止录制'),
-                        ),
-                      ),
                   ],
                 ),
                 if (_status.isNotEmpty)
@@ -280,58 +408,17 @@ class _StreamPageState extends State<StreamPage> {
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                   ),
-                if (_resultPath != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: SelectableText(
-                      _resultPath!,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ),
-                if (_captureBytes != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Column(
-                      children: [
-                        GestureDetector(
-                          onTap: () => FullscreenViewer.show(context, _captureBytes!),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: SizedBox(
-                              height: 150,
-                              width: double.infinity,
-                              child: Image.memory(_captureBytes!, fit: BoxFit.cover),
-                            ),
-                          ),
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            TextButton.icon(
-                              onPressed: () => FullscreenViewer.show(context, _captureBytes!),
-                              icon: const Icon(Icons.fullscreen),
-                              label: const Text('全屏'),
-                            ),
-                            TextButton.icon(
-                              onPressed: () => shareLocalFile(context, _capturePath ?? ''),
-                              icon: const Icon(Icons.share_outlined),
-                              label: const Text('分享'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
+          _buildPreviewCard(),
           Expanded(
             child: _channels.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32),
                       child: Text(
-                        '填入地址并点「解析频道」，\n列表会显示在这里。',
+                        '填入地址并点「解析频道」，\n频道会显示在这里。',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
@@ -342,23 +429,17 @@ class _StreamPageState extends State<StreamPage> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final c = _channels[i];
+                      final active = _selected == c;
                       return ListTile(
                         leading: Icon(
-                          _selected == c && _recording
-                              ? Icons.radio_button_checked
-                              : Icons.live_tv,
-                          color: _selected == c && _recording ? Colors.red : null,
+                          active ? Icons.radio_button_checked : Icons.live_tv,
+                          color: active ? Theme.of(context).colorScheme.primary : null,
                         ),
                         title: Text(c.name),
                         subtitle: c.group.isEmpty
-                            ? const Text('点名称录屏 · 点相机截图')
+                            ? const Text('点一下看画面，再截图或录视频')
                             : Text(c.group),
-                        trailing: IconButton(
-                          tooltip: '截图',
-                          icon: const Icon(Icons.photo_camera_outlined),
-                          onPressed: _recording ? null : () => _captureFrame(c),
-                        ),
-                        onTap: _recording ? null : () => _startRecording(c),
+                        onTap: _recording ? null : () => _selectChannel(c),
                       );
                     },
                   ),
