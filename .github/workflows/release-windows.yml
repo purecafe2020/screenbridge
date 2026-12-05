@@ -62,6 +62,20 @@ jobs:
           Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
           Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
 
+      - name: Build Android APK
+        working-directory: apps/mobile
+        run: flutter build apk --release
+
+      - name: Stage artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path staging -Force | Out-Null
+          Copy-Item "apps/mobile/build/app/outputs/flutter-apk/app-release.apk" `
+            "staging/screenbridge-android-${{ github.ref_name }}.apk" -Force
+          Copy-Item "screenbridge-windows-unsigned.zip" `
+            "staging/screenbridge-windows-${{ github.ref_name }}.zip" -Force
+          Get-ChildItem staging | Select-Object Name, Length
+
       - name: Upload unsigned artifact
         id: unsigned
         uses: actions/upload-artifact@v4
@@ -110,3 +124,29 @@ jobs:
             exit 0
           }
           gh release upload "${{ github.ref_name }}" $files.FullName --clobber
+
+      # Without SignPathConfigured, still publish a usable (unsigned) release
+      # so users can download both platforms from one place.
+      - name: Publish unsigned release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && steps.signpath.outcome != 'success' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = @"
+          ScreenBridge $tag — Android + Windows
+
+          - 手机截图 / 录屏 / 源流录制，电视端零安装
+          - 首次免责声明 + 分设备 ADB 开启指南
+          - 自动浅水印、全屏查看、系统分享
+          - 主机密钥持久化，电视不再反复要授权
+          - 电脑端独立配对
+
+          Windows 需本机 JDK 21；exe 未签名，首次运行点「更多信息 → 仍要运行」。
+          "@
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag staging/* --clobber
+          } else {
+            gh release create $tag staging/* --title $tag --notes $notes
+          }
