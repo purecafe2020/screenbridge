@@ -31,6 +31,8 @@ ios/Flutter/flutter_export_environment.sh
 # ---- Android signing key (NEVER commit; stored as GitHub Secret) ----
 apps/mobile/signing/*.jks
 apps/mobile/signing/*.keystore
+ANDROID_KEYSTORE_B64*.txt
+*复制我*.txt
 
 # ---- Desktop bridge runtime artifacts (downloaded by build-bridge.ps1) ----
 desktop/bridge/libs/*.jar
