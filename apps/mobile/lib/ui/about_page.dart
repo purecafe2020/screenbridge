@@ -1,17 +1,59 @@
 import 'package:flutter/material.dart';
 
 import '../core/version.dart';
+import '../core/l10n.dart';
+import '../core/license.dart';
 
-/// 关于页：应用定位、当前版本、发展历程时间线。
-class AboutPage extends StatelessWidget {
+/// 关于页：应用定位、当前版本、授权状态、发展历程时间线。
+class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
+
+  @override
+  State<AboutPage> createState() => _AboutPageState();
+}
+
+class _AboutPageState extends State<AboutPage> {
+  /// 弹出授权码输入框，离线验签。
+  Future<void> _enterLicense() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('输入商用授权码')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'License Key',
+            hintText: 'SBPRO-...',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(S.tr('激活')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final success = await License.activate(ctrl.text);
+    setState(() {});
+    _snack(success ? S.tr('商用许可已激活') : S.tr('授权码无效或已过期'));
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     const version = appVersion;
     return Scaffold(
-      appBar: AppBar(title: const Text('关于')),
+      appBar: AppBar(title: Text(S.tr('关于'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
         children: [
@@ -35,9 +77,67 @@ class AboutPage extends StatelessWidget {
                         .headlineSmall
                         ?.copyWith(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                Text('版本 $version',
+                Text(S.tr('版本 {v}', {'v': version}),
                     style: Theme.of(context).textTheme.bodyMedium),
               ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 语言切换
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.tr('语言'), style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(value: 'zh', label: Text(S.tr('中文')), icon: const Icon(Icons.translate)),
+                      ButtonSegment(value: 'en', label: const Text('English'), icon: const Icon(Icons.language)),
+                    ],
+                    selected: {S.lang},
+                    onSelectionChanged: (v) => S.setLang(v.first),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 授权状态
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Row(
+                children: [
+                  Icon(
+                    License.current == License.pro
+                        ? Icons.verified
+                        : Icons.person_outline,
+                    color: License.current == License.pro ? Colors.green : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(License.statusText(),
+                            style: Theme.of(context).textTheme.titleSmall),
+                        Text(
+                          S.tr('个人学习研究免费使用；商用需授权'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (License.current != License.pro)
+                    TextButton(
+                      onPressed: _enterLicense,
+                      child: Text(S.tr('激活')),
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -45,8 +145,7 @@ class AboutPage extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '把电视或大屏上的画面存下来。连上电视即可截图、录屏；'
-                '有自己的直播源，也能直接录原画。电视端不用装任何应用。',
+                S.tr('把电视或大屏上的画面存下来。连上电视即可截图、录屏；有自己的直播源，也能直接录原画。电视端不用装任何应用。'),
                 style: Theme.of(context).textTheme.bodyMedium,
                 textAlign: TextAlign.center,
               ),
@@ -57,7 +156,7 @@ class AboutPage extends StatelessWidget {
             children: [
               Icon(Icons.history, size: 20, color: cs.primary),
               const SizedBox(width: 8),
-              Text('发展历程',
+              Text(S.tr('发展历程'),
                   style: Theme.of(context)
                       .textTheme
                       .titleMedium
@@ -73,12 +172,11 @@ class AboutPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('使用边界',
+                  Text(S.tr('使用边界'),
                       style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 8),
                   Text(
-                    '仅供学习研究与自有版权、已获授权的内容使用。'
-                    '不破解、不绕过加密或版权保护，不用于侵犯他人隐私。',
+                    S.tr('仅供学习研究与自有版权、已获授权的内容使用。不破解、不绕过加密或版权保护，不用于侵犯他人隐私。'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -88,7 +186,7 @@ class AboutPage extends StatelessWidget {
           const SizedBox(height: 12),
           Center(
             child: Text(
-              '开源地址：github.com/purecafe2020/screenbridge',
+              S.tr('开源地址：github.com/purecafe2020/screenbridge'),
               style: Theme.of(context).textTheme.labelSmall,
             ),
           ),
@@ -172,21 +270,23 @@ class _Milestone {
 }
 
 /// 时间线内容来自仓库真实的 tag 与提交历史。
-const List<_Milestone> _timeline = [
-  _Milestone('v0.4.0', '2026-12-04', '首个公开版',
-      'ADB 无线连接电视、截图、录屏、自动更新；同批加入源流录制与 Windows 桌面端。'),
-  _Milestone('v0.5.0', '2026-12-05', '双端一起发',
-      '免责声明、连接指南、默认水印与分享全屏；Windows 端支持独立配对。'),
-  _Milestone('v0.5.1', '2026-12-05', '修好自动更新',
-      '固定 Android 签名密钥，解决更新覆盖安装时的签名冲突。'),
-  _Milestone('v0.5.2', '2026-12-05', '安全第一',
-      '密钥意外泄露后轮换签名；录像加缩略图预览与如实的保存提示。'),
-  _Milestone('v0.5.3', '2026-12-05', '更好用、更轻',
-      '源流录制提升为主入口；APK 改为 arm64 单架构，体积从约 51MB 降到 19MB。'),
-  _Milestone('v0.5.4', '2026-12-05', '源流看得见',
-      '源流录制加常驻预览区，点频道即出画面，可截图、可录视频；新增关于页与发展历程。'),
-  _Milestone('v0.5.5', '2026-12-05', '截图更稳',
-      '源流取帧改从最新分段抓取，避免直播旧分段过期取不到画面；截图设为主操作。'),
-  _Milestone('v0.6.0', '2026-12-05', '源流真正能播',
-      '源流内置开源播放器（libmpv），画面真正播放出来再决定截图或录像；播放/暂停/截图/录像集中到画面内，整页可滚动。'),
+final List<_Milestone> _timeline = [
+  _Milestone('v0.4.0', '2026-12-04', S.tr('首个公开版'),
+      S.tr('ADB 无线连接电视、截图、录屏、自动更新；同批加入源流录制与 Windows 桌面端。')),
+  _Milestone('v0.5.0', '2026-12-05', S.tr('双端一起发'),
+      S.tr('免责声明、连接指南、默认水印与分享全屏；Windows 端支持独立配对。')),
+  _Milestone('v0.5.1', '2026-12-05', S.tr('修好自动更新'),
+      S.tr('固定 Android 签名密钥，解决更新覆盖安装时的签名冲突。')),
+  _Milestone('v0.5.2', '2026-12-05', S.tr('安全第一'),
+      S.tr('密钥意外泄露后轮换签名；录像加缩略图预览与如实的保存提示。')),
+  _Milestone('v0.5.3', '2026-12-05', S.tr('更好用、更轻'),
+      S.tr('源流录制提升为主入口；APK 改为 arm64 单架构，体积从约 51MB 降到 19MB。')),
+  _Milestone('v0.5.4', '2026-12-05', S.tr('源流看得见'),
+      S.tr('源流录制加常驻预览区，点频道即出画面，可截图、可录视频；新增关于页与发展历程。')),
+  _Milestone('v0.5.5', '2026-12-05', S.tr('截图更稳'),
+      S.tr('源流取帧改从最新分段抓取，避免直播旧分段过期取不到画面；截图设为主操作。')),
+  _Milestone('v0.6.0', '2026-12-05', S.tr('源流真正能播'),
+      S.tr('源流内置开源播放器（libmpv），画面真正播放出来再决定截图或录像；播放/暂停/截图/录像集中到画面内，整页可滚动。')),
+  _Milestone('v0.7.0', '2026-12-06', S.tr('中英双语与授权边界'),
+      S.tr('全 App 中英双语、入口按语言切换优先级；频道分页每页20条；明确个人免费/商用需授权的许可边界。')),
 ];

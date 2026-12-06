@@ -1,0 +1,365 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// 轻量多语言：中文原文作 key，英文环境查表翻译。
+///
+/// 为什么不用 gen-l10n：全 App 200+ 条文案，中文原文即是天然唯一的 key，
+/// 零命名成本、core 层无 BuildContext 也能用（S.tr 是静态调用）。
+/// 新增语言只需加一张 Map。
+class S {
+  S._();
+
+  /// 当前语言：'zh' 或 'en'。关于页可切换，启动时按系统语言初始化。
+  static String lang = 'zh';
+
+  /// 语言变化通知：MaterialApp 监听它触发整树重建。
+  static final ValueNotifier<String> langNotifier = ValueNotifier<String>('zh');
+
+  /// 切换语言并通知重建。
+  static void setLang(String value) {
+    lang = value;
+    langNotifier.value = value;
+  }
+
+  /// 英文词条表：key 是中文原文，value 是英文。
+  /// 未收录的 key 会原样返回中文（graceful fallback）。
+  static const Map<String, String> _en = {
+    // —— 通用 ——
+    '取消': 'Cancel',
+    '确定': 'OK',
+    '明白了': 'Got it',
+    '关闭': 'Close',
+    '返回': 'Back',
+    '分享': 'Share',
+    '全屏': 'Fullscreen',
+    '截图': 'Screenshot',
+    '录像': 'Record',
+    '录屏': 'Record',
+    '停止': 'Stop',
+    '播放': 'Play',
+    '暂停': 'Pause',
+    '保存': 'Save',
+    '错误': 'Error',
+    '成功': 'Success',
+    '关于': 'About',
+    '设置': 'Settings',
+    '完成': 'Done',
+    '稍后': 'Later',
+    '重试': 'Retry',
+    '未知错误': 'Unknown error',
+    '应用目录': 'App folder',
+    '相册 ScreenBridge': 'ScreenBridge album',
+    '查看图片': 'View image',
+    '分辨率': 'Resolution',
+    '型号': 'Model',
+    '安卓': 'Android',
+
+    // —— 免责声明 ——
+    '免责声明': 'Disclaimer',
+    '使用声明': 'Terms of use',
+    '仅供学习研究': 'For learning and research only',
+    '我已了解并同意': 'I understand and agree',
+    '使用边界': 'Limitations',
+    '仅供学习研究与自有版权、已获授权的内容使用。不破解、不绕过加密或版权保护，不用于侵犯他人隐私。':
+        'For study and for content you own or are authorized to save. No cracking, no bypassing encryption or copyright protection, no invading privacy.',
+    '本工具仅供个人学习研究使用。\n\n· 仅用于你拥有版权或已获得授权的内容；\n· 请遵守当地法律法规与平台服务条款；\n· 不得用于侵犯他人隐私、盗录或传播受保护内容；\n· 受 DRM / HDCP 保护的内容系统层面无法截取，本工具不会也不能绕过；\n· 使用 ADB 调试会赋予本机较高权限，用完请关闭电视的无线调试。\n\n点击「我已了解并同意」表示你已阅读并接受以上约定。':
+        'This tool is for personal study only.\n\n· Only for content you own or are authorized to save;\n· Follow local laws and platform terms;\n· No invading privacy, pirating, or distributing protected content;\n· DRM/HDCP-protected content cannot be captured at the system level; this tool will not and cannot bypass it;\n· ADB debugging grants high privileges—turn off TV wireless debugging when done.\n\nTapping "I understand and agree" means you accept the above.',
+
+    // —— 首页 ——
+    'ScreenBridge': 'ScreenBridge',
+    '截图 / 录屏': 'Capture / Record',
+    '连电视，抓当前画面': 'Connect TV, capture current screen',
+    '源流录制': 'Stream capture',
+    '贴 M3U 地址，录原画': 'Paste M3U link, record original stream',
+    '设备连接指南': 'Device connection guide',
+    '重新扫描': 'Rescan',
+    '配对新设备': 'Pair new device',
+    '手动连接': 'Manual connect',
+    '快速连接': 'Quick connect',
+    '正在搜索电视': 'Searching for TV',
+    '没有找到设备': 'No devices found',
+    '搜索不到？': 'Cannot find it?',
+    '想把大屏画面存下来？': 'Want to save what\'s on your big screen?',
+    '在电视上打开「无线调试」，然后点下方按钮扫描': 'Enable "Wireless debugging" on the TV, then tap Scan below',
+    '开始搜索': 'Start scanning',
+    '正在搜索电视，连上后即可截图/录屏': 'Searching for TV; connect to start capturing',
+    '正在搜索无线调试设备…': 'Searching for wireless debugging devices…',
+    '搜索中…': 'Scanning…',
+    '搜索中…（{s}）': 'Scanning… ({s})',
+    '没有发现设备。\n\n请确认：\n1. 电视已开启「无线调试」\n2. 手机与电视连在同一个 Wi-Fi\n3. 路由器未开启 AP 隔离\n\n仍搜不到可点右下角手动连接。':
+        'No devices found.\n\nCheck:\n1. TV "Wireless debugging" is on\n2. Phone and TV on the same Wi-Fi\n3. Router AP isolation is off\n\nIf still not found, tap Manual connect at bottom right.',
+    '点下方设备列表进入电视截图/录屏': 'Tap a device below to capture from TV',
+    '点下方「快速连接」进入电视截图/录屏': 'Tap "Quick connect" below to capture from TV',
+    '输入电视上的配对码': 'Enter the pairing code shown on TV',
+    '6 位配对码': '6-digit pairing code',
+    '电视屏幕「无线调试」页面显示的 6 位数字。\n地址：{ep}':
+        'The 6-digit code shown on the TV\'s "Wireless debugging" page.\nAddress: {ep}',
+    '请填写 IP、配对端口和 6 位配对码': 'Enter the IP, pairing port and 6-digit code',
+    '配对': 'Pair',
+    'IP 地址': 'IP address',
+    '配对端口': 'Pairing port',
+    'IP[:端口]': 'IP[:port]',
+    '正在配对…': 'Pairing…',
+    '配对失败：{e}': 'Pairing failed: {e}',
+    '已配对过的设备': 'Previously paired devices',
+    '待配对': 'Not paired',
+    '可直接连接': 'Ready to connect',
+    '忘记此设备': 'Forget this device',
+    '快速连接 · {name}': 'Quick connect · {name}',
+
+    // —— 设备页 ——
+    '录屏环境诊断': 'Recording diagnostics',
+    '录屏诊断': 'Record diagnostic',
+    '正在读取电视端录屏环境…': 'Reading TV recording environment…',
+    '无诊断信息': 'No diagnostic info',
+    '已连接 {model}': 'Connected to {model}',
+    '连接失败：{e}': 'Connection failed: {e}',
+    '已保存 · {kb} KB（已加默认水印）': 'Saved · {kb} KB (watermark added)',
+    '截图中…': 'Capturing…',
+    '截图失败：{e}': 'Capture failed: {e}',
+    '录制中 · 最长 {n} 秒': 'Recording · max {n} s',
+    '停止 {t}': 'Stop {t}',
+    '已保存到{saved} · {sec} 秒 · {mb} MB{thumbs}': 'Saved to {saved} · {sec}s · {mb} MB{thumbs}',
+    '（无缩略图，点全屏可播放）': '(No thumbnail; tap Fullscreen to play)',
+    '录像已保存到相册 ScreenBridge': 'Recording saved to ScreenBridge album',
+    '录像已保存，点右下「全屏」用系统播放器观看': 'Recording saved; tap Fullscreen (bottom right) to play',
+    '相册不支持 .ts，已保存到应用目录': 'Album rejected .ts; saved to app folder',
+    '保存录像失败：{e}': 'Failed to save recording: {e}',
+    '录制中请先停止': 'Stop recording first',
+    '看设备连接指南': 'View connection guide',
+    '画面接近纯色，可能是受 DRM 保护的内容（软件无法截取）':
+        'Nearly solid color—may be DRM-protected content (cannot be captured)',
+
+    // —— 源流页 ——
+    '源流播放 · 截图 / 录像': 'Stream playback · Capture / Record',
+    '你的 M3U 地址': 'Your M3U URL',
+    '解析频道': 'Parse channels',
+    '读取中…': 'Loading…',
+    '正在读取播放列表…': 'Reading playlist…',
+    '怎么拿地址': 'How to get the URL',
+    '流媒体平台': 'Streaming platform',
+    '流媒体': 'Streaming',
+    '网盘': 'Cloud drive',
+    '平台直链': 'Platform link',
+    '网盘直链': 'Cloud link',
+    '粘贴平台提供的 m3u8 / mp4 直链': 'Paste an m3u8 / mp4 direct link from the platform',
+    '粘贴网盘里拿到的 m3u8 / mp4 直链': 'Paste an m3u8 / mp4 direct link from your cloud drive',
+    '{src} 地址': '{src} URL',
+    '返回播放': 'Back to playback',
+    '分享截图': 'Share screenshot',
+    '分享录像': 'Share recording',
+    '已暂停': 'Paused',
+    '点下方频道，画面会在这里播放': 'Tap a channel below, video plays here',
+    '截图已保存 · 点分享发送': 'Screenshot saved · tap Share to send',
+    '录像已保存 · 点分享发送': 'Recording saved · tap Share to send',
+    '填入地址并点「解析频道」，\n频道会显示在这里。':
+        'Enter a URL and tap "Parse channels",\nchannels appear here.',
+    '点一下播放，再用画面里的按钮控制': 'Tap to play, then use controls on the video',
+    '上一页': 'Previous',
+    '下一页': 'Next',
+    '正在截取当前画面…': 'Capturing current frame…',
+    '这一帧还没准备好，稍等一秒再试': 'Frame not ready, try again in a second',
+    '截图（含浅水印）已存到相册 ScreenBridge':
+        'Screenshot (with watermark) saved to ScreenBridge album',
+    '先点一个频道，等画面播出来再截图': 'Tap a channel and wait for video before capturing',
+    '先点一个频道': 'Tap a channel first',
+    '正在播放': 'Now playing',
+    '正在连接': 'Connecting to',
+    '正在连接「{name}」…': 'Connecting to "{name}"…',
+    '正在播放「{name}」— 用画面下方按钮暂停 / 截图 / 录像':
+        'Now playing "{name}" — use the controls on the video',
+    '播放失败：{e}（地址失效或格式不支持时会出现）':
+        'Playback failed: {e} (expired URL or unsupported format)',
+    '播放控制失败：{e}': 'Playback control failed: {e}',
+    '共 {n} 个频道，点一个开始播放': '{n} channels, tap one to play',
+    '共': 'Total',
+    '个频道，点一个开始播放': 'channels, tap one to play',
+    '没解析出频道，检查地址是否正确': 'No channels found, check the URL',
+    '读取失败：{e}': 'Read failed: {e}',
+    '正在录制「{name}」…': 'Recording "{name}"…',
+    '录制完成，共 {kb} KB': 'Recording done, {kb} KB',
+    '录制失败：{e}': 'Recording failed: {e}',
+    '正在收尾…': 'Finalizing…',
+    '{seg} 段 · {kb} KB': '{seg} segments · {kb} KB',
+    '主视频': 'Main video',
+    '只播你自己的流。已加密（AES-128）的流不支持。截图、录像仅用于你有权保存的内容。':
+        'Only play your own streams. AES-128 encrypted streams unsupported. Capture/record only content you may save.',
+    '请输入 http:// 或 https:// 开头的 M3U 地址': 'Enter an M3U URL starting with http:// or https://',
+    '这不是可播放直链。请在平台自己的下载/导出功能里拿到 m3u8 或 mp4 地址再粘贴；分享页链接无法直接播放。':
+        'Not a playable direct link. Get an m3u8 or mp4 URL from the platform\'s own download/export feature; share-page links cannot be played directly.',
+    '这不是可播放直链。请在网盘里对文件获取 m3u8 / mp4 直链再粘贴；普通分享页链接需要先转成直链。':
+        'Not a playable direct link. Get an m3u8 / mp4 direct link from your cloud drive first; share pages must be converted.',
+
+    // —— 关于页 ——
+    '应用介绍': 'About this app',
+    '发展历程': 'Changelog',
+    '语言': 'Language',
+    '中文': 'Chinese',
+    '跟随系统': 'Follow system',
+    '版本': 'Version',
+    '版本 {v}': 'Version {v}',
+    '开源地址：github.com/purecafe2020/screenbridge': 'Open source: github.com/purecafe2020/screenbridge',
+    '把电视或大屏上的画面存下来。连上电视即可截图、录屏；有自己的直播源，也能直接录原画。电视端不用装任何应用。':
+        'Save what\'s on your TV or big screen. Connect to capture screenshots or recordings; with your own stream you can record the original picture. Nothing to install on the TV.',
+    '首个公开版': 'First public release',
+    'ADB 无线连接电视、截图、录屏、自动更新；同批加入源流录制与 Windows 桌面端。':
+        'ADB wireless TV connection, capture, recording, auto-update; stream capture and Windows desktop added.',
+    '双端一起发': 'Both platforms',
+    '免责声明、连接指南、默认水印与分享全屏；Windows 端支持独立配对。':
+        'Disclaimer, connection guide, default watermark, share/fullscreen; Windows standalone pairing.',
+    '修好自动更新': 'Auto-update fixed',
+    '固定 Android 签名密钥，解决更新覆盖安装时的签名冲突。':
+        'Pinned Android signing key to fix signature conflicts on update.',
+    '安全第一': 'Security first',
+    '密钥意外泄露后轮换签名；录像加缩略图预览与如实的保存提示。':
+        'Rotated signing key after accidental leak; video thumbnails and honest save messages.',
+    '更好用、更轻': 'Better and lighter',
+    '源流录制提升为主入口；APK 改为 arm64 单架构，体积从约 51MB 降到 19MB。':
+        'Stream capture promoted to main entry; arm64-only APK cut from ~51MB to 19MB.',
+    '源流看得见': 'Stream made visible',
+    '源流录制加常驻预览区，点频道即出画面，可截图、可录视频；新增关于页与发展历程。':
+        'Stream capture got a live preview, tap channel to see video, capture/record; About page and changelog added.',
+    '截图更稳': 'More reliable capture',
+    '源流取帧改从最新分段抓取，避免直播旧分段过期取不到画面；截图设为主操作。':
+        'Frame capture now uses newest segments to avoid expired live chunks; screenshot is the primary action.',
+    '源流真正能播': 'Real playback',
+    '源流内置开源播放器（libmpv），画面真正播放出来再决定截图或录像；播放/暂停/截图/录像集中到画面内，整页可滚动。':
+        'Built-in open-source player (libmpv): watch real playback, then capture or record; all controls on the video, page scrolls.',
+
+    // —— 连接指南 ——
+    '先拿到你自己的 M3U 地址': 'First, get your own M3U URL',
+    '1. 如果你用 TiviMate / Televizo': '1. If you use TiviMate / Televizo',
+    '电视上：设置 → 播放列表 → 你的播放列表，里面那个 http:// 开头的链接就是。\n':
+        'On TV: Settings → Playlist → your playlist, the http:// link inside is it.\n',
+    '2. 如果是自己推的流': '2. If it\'s your own pushed stream',
+    'OBS / 推流软件里配置的 rtmp 或 hls 地址。\n': 'The rtmp or hls URL configured in OBS / streaming software.\n',
+    '安卓电视 / 电视盒子（通用）': 'Android TV / TV box (general)',
+    '用遥控器打开「设置」→「关于本机 / 关于电视」连续点击「版本号」7 次，直到提示"开发者选项已开启"返回设置，找到「开发者选项」打开「USB 调试」和「无线调试」进入「无线调试」，记下屏幕上的 IP 和端口首次连接点「使用配对码配对设备」，把 6 位码填进本 App':
+        'With remote: Settings → About → tap "Build number" 7× to enable Developer options. Then Developer options → enable USB debugging and Wireless debugging → open Wireless debugging, note the IP and port. First time, tap "Pair using pairing code" and enter the 6-digit code here.',
+    '小米 / 红米电视': 'Xiaomi / Redmi TV',
+    '设置 → 关于本机 → 连点「版本号」7 次部分机型还需要连点「 build 号」或「MIUI 版本」设置 → 更多设置 → 开发者选项打开「USB 调试」和「无线调试」若找不到无线调试，可先用 USB 线连电脑执行一次 adb tcpip 5555':
+        'Settings → About → tap "Version" 7× (some models: "Build number" or "MIUI version"). Settings → More settings → Developer options → enable USB debugging and Wireless debugging. If Wireless debugging is missing, connect USB to a PC once and run adb tcpip 5555.',
+    '华为智慧屏 / HarmonyOS 3、4': 'Huawei Vision / HarmonyOS 3, 4',
+    '设置 → 关于 → 连点「版本号」7 次开启开发者模式开发者选项里打开「USB 调试」这类设备能直接运行本 App 的安卓安装包纯血鸿蒙 NEXT（5.0+）不支持 APK，本工具暂不可用':
+        'Settings → About → tap "Version" 7× to enable Developer mode; enable USB debugging. These devices can run this app\'s APK. Pure HarmonyOS NEXT (5.0+) does not support APK—this tool is unavailable there.',
+    '智能投影（极米 / 当贝 / 坚果等）': 'Smart projectors (XGIMI / Dangbei / JMGO, etc.)',
+    '设置 → 关于 → 连点「版本号」7 次打开开发者选项里的「USB 调试」与「无线调试」记下无线调试页面的 IP 和端口投影端 App 操作较慢，配对码输入后稍等几秒':
+        'Settings → About → tap "Version" 7×; enable USB debugging and Wireless debugging; note the IP and port. Projector UI is slow—wait a few seconds after entering the code.',
+    'Windows 电脑作为控制端': 'Windows PC as controller',
+    '大前提：控制端和被控端必须在同一个 Wi-Fi，路由器不能开「AP 隔离」。找不到设备时，用首页的「手动连接」直接填 IP 和端口。':
+        'Prerequisite: controller and target must be on the same Wi-Fi, with router AP isolation off. If no device is found, use "Manual connect" on the home page with the IP and port.',
+    '被控的电视/盒子仍按上面「安卓电视通用」的步骤开启无线调试电脑先安装 JDK 21（Kadb 需要），再解压 Windows 安装包运行 screenbridge_mobile.exe；首次会弹 SmartScreen，点「更多信息 → 仍要运行」首页点「配对连接」（链子图标），填电视显示的 IP、配对端口和 6 位码配对成功后点「手动连接」，填电视无线调试主页显示的连接端口电视重置或重新开启无线调试后，通常需要重新配对':
+        'Enable wireless debugging on the TV/box as above. On PC install JDK 21 (needed by Kadb), extract the Windows package, run screenbridge_mobile.exe; first run shows SmartScreen—click "More info → Run anyway". Tap "Pair" (link icon), enter the TV\'s IP, pairing port and 6-digit code. After pairing, tap "Manual connect" with the connection port shown on the TV. After a TV reset or toggling wireless debugging, re-pairing is usually needed.',
+    '电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，再用「手动连接」填电视无线调试主页显示的连接端口。':
+        'On TV: Developer options → Wireless debugging → "Pair using pairing code" shows an IP, port and 6-digit code.\n\nEnter them below to pair, then use "Manual connect" with the connection port shown on the TV.',
+
+    // —— core 错误消息（技术诊断，en 也给出）——
+    '桌面版暂不支持录屏': 'Screen recording is not supported on desktop',
+    '桌面版暂不支持录屏，请用手机端': 'Screen recording is not supported on desktop; use the phone app',
+    '桌面版暂不支持源流截图，请用手机端': 'Stream capture is not supported on desktop; use the phone app',
+    '桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP': 'Auto-discovery is unavailable on desktop; tap "Manual connect" to enter the TV IP',
+    '桌面版更新请手动下载安装包': 'On desktop, download updates manually',
+    '原生侧没有返回结果': 'No result returned from native side',
+    'ADB 桥未加载（请确认在 Android 设备上运行）': 'ADB bridge not loaded (run on an Android device)',
+    'Java 桥启动超时': 'Java bridge startup timed out',
+    '桥未启动': 'Bridge not started',
+    'ADB 操作超时（设备不在线或未授权？）': 'ADB operation timed out (device offline or unauthorized?)',
+    '找不到 Java 21 或桥接层。请先运行 desktop/bridge/build-bridge.ps1，并确保 JDK 21 可通过 JAVA_HOME 找到。':
+        'Java 21 or the bridge was not found. Run desktop/bridge/build-bridge.ps1 and make JDK 21 available via JAVA_HOME.',
+    'Java 桥退出，退出码 ': 'Java bridge exited, code ',
+    '桥返回了异常格式：': 'Bridge returned an unexpected format: ',
+    '获取播放列表失败：HTTP ': 'Failed to fetch playlist: HTTP ',
+    '下载分段失败：HTTP ': 'Failed to download segment: HTTP ',
+    '读取播放列表失败：HTTP ': 'Failed to read playlist: HTTP ',
+    '取画面失败：': 'Failed to get frame: ',
+    '播放列表里没有可截取的分段': 'No capturable segment in playlist',
+    '这个流是 AES-128 加密的，截图暂不支持': 'This stream is AES-128 encrypted; capture unsupported',
+    '这个流不是 TS 分段，截图暂不支持': 'This stream is not TS segments; capture unsupported',
+    '这个分段解不出画面，试前一个': 'Cannot decode this segment; trying the previous one',
+    '这个播放列表里没有可用的视频流': 'No usable video stream in this playlist',
+    '已经在录制中': 'Already recording',
+    '发现新版本 ': 'New version available: ',
+    '当前版本 ': 'Current version: ',
+    '，是否更新？': ', update now?',
+    '更新失败：': 'Update failed: ',
+    '下载中…': 'Downloading…',
+    '下载更新': 'Download update',
+    '正在下载更新包': 'Downloading update package',
+    '更新包已下载，请按提示完成安装': 'Update downloaded; follow the prompts to install',
+    '设备未授权：请在电视上点「允许调试」': 'Device unauthorized: tap "Allow debugging" on the TV',
+    '认证失败：配对码不正确或已过期': 'Auth failed: pairing code wrong or expired',
+    '连接被拒绝：电视的无线调试是否开启？': 'Connection refused: is TV wireless debugging on?',
+    '连接超时：请确保手机与电视在同一 Wi-Fi': 'Connection timed out: phone and TV must be on the same Wi-Fi',
+    '连接被拒绝': 'Connection refused',
+    '连接超时': 'Connection timed out',
+    '未授权': 'Unauthorized',
+    '配对码不正确或已过期': 'Pairing code wrong or expired',
+    '已打开文件所在目录：{p}': 'Opened file folder: {p}',
+    '文件位置：{p}': 'File location: {p}',
+    '未在电视上点': 'Not tapped on TV',
+    '点下方「截图」抓取电视当前画面': 'Tap "Screenshot" below to capture the TV screen',
+    '输入电视 IP，端口留空默认 5555。\n\n注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。':
+        'Enter the TV IP; leave port blank for 5555.\n\nNote: do NOT use the port from "Pair using pairing code"—that is for pairing, not connecting.',
+    '这个流是 AES-128 加密的，当前版本不支持': 'This stream is AES-128 encrypted; unsupported in this version',
+    '这个流是 fMP4 分段，当前版本只能拼 TS，暂不支持': 'This stream uses fMP4 segments; this version only supports TS',
+    '连接': 'Connect',
+    '连接被拒绝：电视的无线调试是否已开启？': 'Connection refused: is TV wireless debugging on?',
+    '连接超时：请确认手机与电视在同一 Wi-Fi': 'Connection timed out: check phone and TV are on the same Wi-Fi',
+    '配对成功！现在点「手动连接」，填电视无线调试页的连接端口': 'Paired! Now tap "Manual connect" and enter the connection port shown on the TV',
+    '配对成功，但未自动发现可连接端口，请手动输入 IP': 'Paired, but no connectable port found; enter the IP manually',
+    '配对成功，正在查找可连接端口…': 'Paired, looking for a connectable port…',
+    '配对码': 'Pairing code',
+    '首次使用需要输入电视上的配对码': 'First use requires the pairing code shown on the TV',
+    'Vimeo 请到视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链再粘贴（付费账号可用）。':
+        'Vimeo: Library → three-dot menu → Video file links → Play the video → Copy Link; paste the official m3u8/MP4 direct link (paid plans).',
+    '怎么拿到直链': 'How to get a direct link',
+    'Vimeo（付费账号）': 'Vimeo (paid account)',
+    '视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链。':
+        'Library → three-dot menu → Video file links → Play the video → Copy Link; grab the official m3u8/MP4 link.',
+    'YouTube / Netflix / Disney+ 等': 'YouTube / Netflix / Disney+, etc.',
+    '官方不提供直链且条款禁止下载，本工具不支持。':
+        'No official direct link and downloads are prohibited by their terms; not supported here.',
+    '只播你有权保存的内容。': 'Only play content you have the right to save.',
+    'Google Drive': 'Google Drive',
+    '公开分享文件 → 取文件 ID → 拼成 drive.google.com/uc?export=download&id=ID。非官方规则，可能失效。':
+        'Share publicly → get the file ID → build drive.google.com/uc?export=download&id=ID. Unofficial rule, may break.',
+    'Dropbox': 'Dropbox',
+    '分享链接末尾 dl=0 改成 dl=1，保留 rlkey。': 'Change dl=0 to dl=1 at the end of the share link; keep rlkey.',
+    'OneDrive': 'OneDrive',
+    '公开分享后取直链；改写规则未文档化、可能失效。':
+        'Share publicly then get the direct link; rewrite rules are undocumented and may break.',
+    '只取你有权保存的文件；分享页需先转成直链。':
+        'Only take files you may save; share pages must first be converted to a direct link.',
+    // —— 授权 / 商用边界 ——
+    '商用许可已激活': 'Commercial license active',
+    '个人免费版': 'Free personal edition',
+    '个人学习研究免费使用；商用需授权':
+        'Free for personal study and research; commercial use requires a license',
+    '输入商用授权码': 'Enter commercial license key',
+    '激活': 'Activate',
+    '授权码无效或已过期': 'License key invalid or expired',
+    '本工具仅供个人学习研究使用。\n\n· 仅用于你拥有版权或已获得授权的内容；\n· 个人免费使用，禁止任何商业用途（商用需另行授权）；\n· 请遵守当地法律法规与平台服务条款；\n· 不得用于侵犯他人隐私、盗录或传播受保护内容；\n· 受 DRM / HDCP 保护的内容系统层面无法截取，本工具不会也不能绕过；\n· 使用 ADB 调试会赋予本机较高权限，用完请关闭电视的无线调试；\n· 播放器基于 media_kit / libmpv 等开源组件，解析能力由用户提供的流地址驱动，本项目不含任何破解或绕过手段。\n\n点击「我已了解并同意」表示你已阅读并接受以上约定。':
+        'For personal study and research only.\n\n· Only for content you own or are authorized to use;\n· Free for personal use, commercial use prohibited (requires a separate license);\n· Follow local laws and platform terms;\n· No privacy invasion, piracy, or sharing protected content;\n· DRM / HDCP protected content cannot be captured at system level and this tool does not bypass it;\n· ADB debugging grants high privileges—turn off TV wireless debugging when done;\n· Playback is powered by open-source media_kit / libmpv; resolution is driven by stream URLs you provide. No cracking or bypassing is included.\n\nTap "I understand and agree" to accept the above.',
+  };
+
+  /// 翻译入口：英文环境下查表，否则返回中文原文。
+  /// named 参数用于替换 {placeholder}。
+  static String tr(String key, [Map<String, String>? named]) {
+    var text = (lang == 'en') ? (_en[key] ?? key) : key;
+    if (named != null) {
+      named.forEach((k, v) => text = text.replaceAll('{$k}', v));
+    }
+    return text;
+  }
+
+  /// 根据系统语言初始化。非中文环境默认英文。
+  static void initFromPlatform() {
+    try {
+      final loc = Platform.localeName.toLowerCase();
+      lang = loc.startsWith('zh') ? 'zh' : 'en';
+    } catch (_) {
+      lang = 'zh';
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/adb_bridge.dart';
+import 'package:screenbridge_mobile/core/stream_resolver.dart';
 
 void main() {
   group('M3U 解析', () {
@@ -41,6 +42,61 @@ low.m3u8
       expect(channels.length, 1);
       expect(channels[0].name, '主视频');
       expect(channels[0].url, '');
+    });
+  });
+
+  group('来源解析器可插拔', () {
+    test('注册表按索引返回三种解析器', () {
+      expect(StreamResolvers.byIndex(0), isA<M3uStreamResolver>());
+      expect(StreamResolvers.byIndex(1), isA<PlatformStreamResolver>());
+      expect(StreamResolvers.byIndex(2), isA<CloudDiskStreamResolver>());
+    });
+
+    test('越界索引回退到 M3U', () {
+      expect(StreamResolvers.byIndex(99), isA<M3uStreamResolver>());
+      expect(StreamResolvers.byIndex(-1), isA<M3uStreamResolver>());
+    });
+
+    test('M3U 解析器能识别 m3u8 地址', () {
+      expect(StreamResolvers.m3u.canHandle('http://x/live.m3u8'), isTrue);
+      expect(StreamResolvers.m3u.canHandle('#EXTM3U\n#EXTINF:-1,x'), isTrue);
+    });
+
+    test('直链判定：m3u8/mp4/ts 是直链，带参数也能识别', () {
+      expect(isDirectMediaUrl('https://cdn.x/a.m3u8'), isTrue);
+      expect(isDirectMediaUrl('https://cdn.x/v.mp4?token=abc'), isTrue);
+      expect(isDirectMediaUrl('https://cdn.x/live.ts'), isTrue);
+      expect(isDirectMediaUrl('https://site.x/video/123'), isFalse);
+      expect(isDirectMediaUrl('https://pan.x/s/abc'), isFalse);
+    });
+
+    test('平台/网盘：直链能解析成一条可播频道', () async {
+      final p = await StreamResolvers.platform.resolve('https://cdn.x/a.m3u8');
+      expect(p.channels.length, 1);
+      expect(p.channels[0].url, 'https://cdn.x/a.m3u8');
+      final c = await StreamResolvers.cloudDisk.resolve('https://pan.x/f/v.mp4');
+      expect(c.channels.length, 1);
+      expect(c.channels[0].url, 'https://pan.x/f/v.mp4');
+    });
+
+    test('平台/网盘：分享页链接如实引导，不假装成功', () async {
+      expect(
+        () => StreamResolvers.platform.resolve('https://site.x/video/123'),
+        throwsA(isA<StreamSourceException>().having(
+          (e) => e.message,
+          'message',
+          contains('直链'),
+        )),
+      );
+      expect(
+        () => StreamResolvers.cloudDisk.resolve('https://pan.x/s/abc'),
+        throwsA(isA<StreamSourceException>()),
+      );
+    });
+
+    test('自动识别：m3u8 交给 M3U，未知来源返回 null', () {
+      expect(StreamResolvers.detect('http://x/a.m3u8'), isA<M3uStreamResolver>());
+      expect(StreamResolvers.detect('https://unknown.example/v'), isNull);
     });
   });
 

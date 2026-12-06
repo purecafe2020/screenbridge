@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import '../core/l10n.dart';
 
 /// Windows 桌面端的 ADB 桥。
 ///
@@ -45,9 +46,8 @@ class DesktopBridge {
     final java = _findJava();
     final out = _findBridgeOut();
     if (java == null || out == null) {
-      throw const DesktopBridgeException(
-        '找不到 Java 21 或桥接层。请先运行 desktop/bridge/build-bridge.ps1，'
-        '并确保 JDK 21 可通过 JAVA_HOME 找到。',
+      throw DesktopBridgeException(
+        S.tr('找不到 Java 21 或桥接层。请先运行 desktop/bridge/build-bridge.ps1，并确保 JDK 21 可通过 JAVA_HOME 找到。')
       );
     }
 
@@ -69,7 +69,7 @@ class DesktopBridge {
     final completer = Completer<void>();
     final timer = Timer(const Duration(seconds: 15), () {
       if (!completer.isCompleted) {
-        completer.completeError(const DesktopBridgeException('Java 桥启动超时'));
+        completer.completeError(DesktopBridgeException(S.tr('Java 桥启动超时')));
       }
     });
 
@@ -155,14 +155,14 @@ class DesktopBridge {
       'bytes': bytes.length,
       'elapsedMs': 0,
       'warning': bytes.length < 20000
-          ? '画面接近纯色，可能是受 DRM 保护的内容（软件无法截取）'
+          ? S.tr('画面接近纯色，可能是受 DRM 保护的内容（软件无法截取）')
           : '',
     };
   }
 
   Future<String> _get(String path, [Map<String, String>? query]) async {
     final base = _base;
-    if (base == null) throw const DesktopBridgeException('桥未启动');
+    if (base == null) throw DesktopBridgeException(S.tr('桥未启动'));
 
     final uri = Uri.parse('$base$path').replace(
       queryParameters: query?.isEmpty == true ? null : query,
@@ -172,7 +172,7 @@ class DesktopBridge {
     try {
       res = await http.get(uri).timeout(const Duration(seconds: 30));
     } on TimeoutException {
-      throw const DesktopBridgeException('ADB 操作超时（设备不在线或未授权？）');
+      throw DesktopBridgeException(S.tr('ADB 操作超时（设备不在线或未授权？）'));
     }
 
     final body = res.body;

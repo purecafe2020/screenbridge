@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'desktop_bridge.dart';
 import 'disclaimer.dart';
+import '../core/l10n.dart';
 
 /// 通过 mDNS 发现的一个 ADB 端点。
 ///
@@ -353,7 +354,7 @@ class AdbBridge {
   /// 开始录制，返回本次最长可录秒数（screenrecord 上限 180 秒）。
   Future<int> startRecording() async {
     if (_onDesktop) {
-      throw const AdbException('桌面版暂不支持录屏，请用手机端');
+      throw AdbException(S.tr('桌面版暂不支持录屏，请用手机端'));
     }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordStart'),
@@ -363,7 +364,7 @@ class AdbBridge {
 
   Future<AdbRecording> stopRecording() async {
     if (_onDesktop) {
-      throw const AdbException('桌面版暂不支持录屏');
+      throw AdbException(S.tr('桌面版暂不支持录屏'));
     }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordStop'),
@@ -381,7 +382,7 @@ class AdbBridge {
 
   /// 录屏环境诊断：把电视端 screenrecord 的可用性带回来
   Future<String> recordProbe() async {
-    if (_onDesktop) return '桌面版暂不支持录屏';
+    if (_onDesktop) return S.tr('桌面版暂不支持录屏');
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('recordProbe'),
     );
@@ -405,7 +406,7 @@ class AdbBridge {
   /// 解码本地视频分段（TS）的一帧，返回 JPEG 路径。
   Future<String> decodeVideoFrame(String path) async {
     if (_onDesktop) {
-      throw const AdbException('桌面版暂不支持源流截图，请用手机端');
+      throw AdbException(S.tr('桌面版暂不支持源流截图，请用手机端'));
     }
     final raw = await _call<Map<Object?, Object?>>(
       () => _channel.invokeMethod('decodeVideoFrame', {'path': path}),
@@ -415,7 +416,7 @@ class AdbBridge {
 
   Future<void> installApk(String path) async {
     if (_onDesktop) {
-      throw const AdbException('桌面版更新请手动下载安装包');
+      throw AdbException(S.tr('桌面版更新请手动下载安装包'));
     }
     await _call(() => _channel.invokeMethod('installApk', {'path': path}));
   }
@@ -424,24 +425,24 @@ class AdbBridge {
     try {
       final value = await action();
       if (value == null) {
-        throw const AdbException('原生侧没有返回结果');
+        throw AdbException(S.tr('原生侧没有返回结果'));
       }
       return value;
     } on PlatformException catch (e) {
       throw AdbException(_humanize(e.message));
     } on MissingPluginException {
-      throw const AdbException('ADB 桥未加载（请确认在 Android 设备上运行）');
+      throw AdbException(S.tr('ADB 桥未加载（请确认在 Android 设备上运行）'));
     }
   }
 
   String _humanize(String? raw) {
-    final m = raw ?? '未知错误';
-    if (m.contains('Connection refused')) return '连接被拒绝：电视的无线调试是否已开启？';
-    if (m.contains('timeout') || m.contains('Timeout')) return '连接超时：请确认手机与电视在同一 Wi-Fi';
-    if (m.contains('unauthorized') || m.contains('未在电视上点')) {
-      return '设备未授权：请在电视上点「允许调试」';
+    final m = raw ?? S.tr('未知错误');
+    if (m.contains('Connection refused')) return S.tr('连接被拒绝：电视的无线调试是否已开启？');
+    if (m.contains('timeout') || m.contains('Timeout')) return S.tr('连接超时：请确认手机与电视在同一 Wi-Fi');
+    if (m.contains('unauthorized') || m.contains(S.tr('未在电视上点'))) {
+      return S.tr('设备未授权：请在电视上点「允许调试」');
     }
-    if (m.contains('Failed to authenticate')) return '认证失败：配对码不正确或已过期';
+    if (m.contains('Failed to authenticate')) return S.tr('认证失败：配对码不正确或已过期');
     return m;
   }
 }

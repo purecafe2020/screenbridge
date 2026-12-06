@@ -10,6 +10,7 @@ import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
 import 'stream_page.dart';
+import '../core/l10n.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -66,7 +67,7 @@ class _HomePageState extends State<HomePage> {
     if (Platform.isWindows) {
       setState(() {
         _scanning = false;
-        _status = '桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP';
+        _status = S.tr('桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP');
       });
       return;
     }
@@ -74,7 +75,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _scanning = true;
       _devices = const [];
-      _status = '正在搜索无线调试设备…';
+      _status = S.tr('正在搜索无线调试设备…');
     });
 
     try {
@@ -102,7 +103,7 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _devices = result.devices;
           if (result.devices.isEmpty) {
-            _status = '搜索中…（${result.status}）';
+            _status = S.tr('搜索中…（{s}）', {'s': result.status});
           } else {
             _status = null;
           }
@@ -117,12 +118,7 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _scanning = false;
           if (_devices.isEmpty) {
-            _status = '没有发现设备。\n\n'
-                '请确认：\n'
-                '1. 电视已开启「无线调试」\n'
-                '2. 手机与电视连在同一个 Wi-Fi\n'
-                '3. 路由器未开启 AP 隔离\n\n'
-                '仍搜不到可点右下角手动连接。';
+            _status = S.tr('没有发现设备。\n\n请确认：\n1. 电视已开启「无线调试」\n2. 手机与电视连在同一个 Wi-Fi\n3. 路由器未开启 AP 隔离\n\n仍搜不到可点右下角手动连接。');
           }
         });
       }
@@ -138,20 +134,20 @@ class _HomePageState extends State<HomePage> {
     return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('输入电视上的配对码'),
+        title: Text(S.tr('输入电视上的配对码')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('电视屏幕「无线调试」页面显示的 6 位数字。\n地址：${device.endpoint}'),
+            Text(S.tr('电视屏幕「无线调试」页面显示的 6 位数字。\n地址：{ep}', {'ep': device.endpoint})),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
               autofocus: true,
               keyboardType: TextInputType.number,
               maxLength: 6,
-              decoration: const InputDecoration(
-                labelText: '配对码',
+              decoration: InputDecoration(
+                labelText: S.tr('配对码'),
                 counterText: '',
                 hintText: '000000',
               ),
@@ -159,10 +155,10 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('配对'),
+            child: Text(S.tr('配对')),
           ),
         ],
       ),
@@ -176,18 +172,18 @@ class _HomePageState extends State<HomePage> {
     setState(() => _scanning = true);
     try {
       await _api.pair(device.host, device.port, code);
-      _toast('配对成功，正在查找可连接端口…');
+      _toast(S.tr('配对成功，正在查找可连接端口…'));
 
       final target = await _awaitConnectEndpoint(device.host);
       if (target == null) {
-        _toast('配对成功，但未自动发现可连接端口，请手动输入 IP');
+        _toast(S.tr('配对成功，但未自动发现可连接端口，请手动输入 IP'));
         return;
       }
       _openDevice(target);
     } on AdbException catch (e) {
       _toast(e.message);
     } catch (e) {
-      _toast('配对失败：$e');
+      _toast(S.tr('配对失败：{e}', {'e': '$e'}));
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -220,32 +216,30 @@ class _HomePageState extends State<HomePage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('配对新设备'),
+        title: Text(S.tr('配对新设备')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                '电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，'
-                '会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，'
-                '再用「手动连接」填电视无线调试主页显示的连接端口。',
+              Text(
+                S.tr('电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，再用「手动连接」填电视无线调试主页显示的连接端口。')
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: hostCtrl,
-                decoration: const InputDecoration(labelText: 'IP 地址'),
+                decoration: InputDecoration(labelText: S.tr('IP 地址')),
               ),
               TextField(
                 controller: portCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '配对端口'),
+                decoration: InputDecoration(labelText: S.tr('配对端口')),
               ),
               TextField(
                 controller: codeCtrl,
                 keyboardType: TextInputType.number,
                 maxLength: 6,
-                decoration: const InputDecoration(
-                  labelText: '6 位配对码',
+                decoration: InputDecoration(
+                  labelText: S.tr('6 位配对码'),
                   counterText: '',
                 ),
               ),
@@ -255,11 +249,11 @@ class _HomePageState extends State<HomePage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(S.tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('配对'),
+            child: Text(S.tr('配对')),
           ),
         ],
       ),
@@ -270,14 +264,14 @@ class _HomePageState extends State<HomePage> {
     final port = int.tryParse(portCtrl.text.trim()) ?? 0;
     final code = codeCtrl.text.trim();
     if (host.isEmpty || port == 0 || code.length != 6) {
-      _toast('请填写 IP、配对端口和 6 位配对码');
+      _toast(S.tr('请填写 IP、配对端口和 6 位配对码'));
       return;
     }
 
-    _toast('正在配对…');
+    _toast(S.tr('正在配对…'));
     try {
       await _api.pair(host, port, code);
-      _toast('配对成功！现在点「手动连接」，填电视无线调试页的连接端口');
+      _toast(S.tr('配对成功！现在点「手动连接」，填电视无线调试页的连接端口'));
     } on AdbException catch (e) {
       _toast(e.message);
     }
@@ -292,30 +286,29 @@ class _HomePageState extends State<HomePage> {
     final raw = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('手动连接'),
+        title: Text(S.tr('手动连接')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              '输入电视 IP，端口留空默认 5555。\n\n'
-              '注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。',
+            Text(
+              S.tr('输入电视 IP，端口留空默认 5555。\n\n注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。')
             ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'IP[:端口]',
+              decoration: InputDecoration(
+                labelText: S.tr('IP[:端口]'),
                 hintText: '192.168.1.23',
               ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('连接'),
+            child: Text(S.tr('连接')),
           ),
         ],
       ),
@@ -354,12 +347,12 @@ class _HomePageState extends State<HomePage> {
         actions: [
           if (Platform.isWindows)
             IconButton(
-              tooltip: '配对新设备',
+              tooltip: S.tr('配对新设备'),
               onPressed: _showPairDialog,
               icon: const Icon(Icons.link),
             ),
           IconButton(
-            tooltip: '设备连接指南',
+            tooltip: S.tr('设备连接指南'),
             onPressed: () {
               Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => const GuidePage(),
@@ -368,12 +361,12 @@ class _HomePageState extends State<HomePage> {
             icon: const Icon(Icons.help_outline),
           ),
           IconButton(
-            tooltip: '重新扫描',
+            tooltip: S.tr('重新扫描'),
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.refresh),
           ),
           IconButton(
-            tooltip: '关于',
+            tooltip: S.tr('关于'),
             onPressed: () {
               Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => const AboutPage(),
@@ -388,7 +381,7 @@ class _HomePageState extends State<HomePage> {
           : FloatingActionButton.extended(
               onPressed: _manualConnect,
               icon: const Icon(Icons.edit_location_alt_outlined),
-              label: const Text('手动连接'),
+              label: Text(S.tr('手动连接')),
             ),
       body: Column(
         children: [
@@ -406,7 +399,7 @@ class _HomePageState extends State<HomePage> {
                               size: 64, color: Theme.of(context).disabledColor),
                           const SizedBox(height: 16),
                           Text(
-                            _status ?? '在电视上打开「无线调试」，然后点下方按钮扫描',
+                            _status ?? S.tr('在电视上打开「无线调试」，然后点下方按钮扫描'),
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
@@ -414,7 +407,7 @@ class _HomePageState extends State<HomePage> {
                           FilledButton.icon(
                             onPressed: _scanning ? null : _scan,
                             icon: const Icon(Icons.wifi_find),
-                            label: Text(_scanning ? '搜索中…' : '开始搜索'),
+                            label: Text(_scanning ? S.tr('搜索中…') : S.tr('开始搜索')),
                           ),
                         ],
                       ),
@@ -424,9 +417,9 @@ class _HomePageState extends State<HomePage> {
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
                       if (_lastDevice != null) _lastDeviceCard(),
-                      if (pairing.isNotEmpty) _sectionHeader('待配对', '首次使用需要输入电视上的配对码'),
+                      if (pairing.isNotEmpty) _sectionHeader(S.tr('待配对'), S.tr('首次使用需要输入电视上的配对码')),
                       ...pairing.map(_deviceTile),
-                      if (connectable.isNotEmpty) _sectionHeader('可直接连接', '已配对过的设备'),
+                      if (connectable.isNotEmpty) _sectionHeader(S.tr('可直接连接'), S.tr('已配对过的设备')),
                       ...connectable.map(_deviceTile),
                     ],
                   ),
@@ -446,7 +439,7 @@ class _HomePageState extends State<HomePage> {
           Padding(
             padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Text(
-              '想把大屏画面存下来？',
+              S.tr('想把大屏画面存下来？'),
               style: Theme.of(context).textTheme.titleSmall,
             ),
           ),
@@ -456,8 +449,8 @@ class _HomePageState extends State<HomePage> {
                 child: _modeCard(
                   icon: Icons.tv,
                   color: Theme.of(context).colorScheme.primary,
-                  title: '截图 / 录屏',
-                  subtitle: '连电视，抓当前画面',
+                  title: S.tr('截图 / 录屏'),
+                  subtitle: S.tr('连电视，抓当前画面'),
                   onTap: _onDirectMode,
                 ),
               ),
@@ -466,8 +459,8 @@ class _HomePageState extends State<HomePage> {
                 child: _modeCard(
                   icon: Icons.link,
                   color: const Color(0xFF3DDC97),
-                  title: '源流录制',
-                  subtitle: '贴 M3U 地址，录原画',
+                  title: S.tr('源流录制'),
+                  subtitle: S.tr('贴 M3U 地址，录原画'),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const StreamPage()),
                   ),
@@ -517,15 +510,15 @@ class _HomePageState extends State<HomePage> {
   /// 点「截图/录屏」卡片：有已保存设备就直接连，否则引导扫描
   void _onDirectMode() {
     if (_lastDevice != null) {
-      _toast('点下方「快速连接」进入电视截图/录屏');
+      _toast(S.tr('点下方「快速连接」进入电视截图/录屏'));
       return;
     }
     if (_devices.isNotEmpty) {
-      _toast('点下方设备列表进入电视截图/录屏');
+      _toast(S.tr('点下方设备列表进入电视截图/录屏'));
       return;
     }
     _scan();
-    _toast('正在搜索电视，连上后即可截图/录屏');
+    _toast(S.tr('正在搜索电视，连上后即可截图/录屏'));
   }
 
   Widget _lastDeviceCard() {
@@ -534,7 +527,7 @@ class _HomePageState extends State<HomePage> {
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
       child: ListTile(
         leading: const Icon(Icons.history, color: Colors.green),
-        title: Text('快速连接 · ${d.name.isEmpty ? d.endpoint : d.name}'),
+        title: Text(S.tr('快速连接 · {name}', {'name': d.name.isEmpty ? d.endpoint : d.name})),
         subtitle: Text(d.endpoint),
         onTap: () => _openDevice(AdbDevice(
           name: d.name,
@@ -544,7 +537,7 @@ class _HomePageState extends State<HomePage> {
           service: 'saved',
         )),
         trailing: IconButton(
-          tooltip: '忘记此设备',
+          tooltip: S.tr('忘记此设备'),
           icon: const Icon(Icons.delete_outline),
           onPressed: () async {
             await _api.forgetDevice(d.key);

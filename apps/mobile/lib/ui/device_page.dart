@@ -9,6 +9,7 @@ import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import 'fullscreen_viewer.dart';
 import 'guide_page.dart';
+import '../core/l10n.dart';
 
 class DevicePage extends StatefulWidget {
   const DevicePage({super.key, required this.host, required this.port});
@@ -71,9 +72,7 @@ class _DevicePageState extends State<DevicePage> {
       setState(() {
         _info = info;
         _connecting = false;
-        _toastText = result.diagnostics.isEmpty
-            ? '已连接 ${result.model}'
-            : '已连接 ${result.model}';
+        _toastText = S.tr('已连接 {model}', {'model': result.model});
       });
     } on AdbException catch (e) {
       if (!mounted) return;
@@ -84,7 +83,7 @@ class _DevicePageState extends State<DevicePage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '连接失败：$e';
+        _error = S.tr('连接失败：{e}', {'e': '$e'});
         _connecting = false;
       });
     }
@@ -109,7 +108,7 @@ class _DevicePageState extends State<DevicePage> {
         _mediaKind = 'image';
         _toastText = shot.warning.isNotEmpty
             ? shot.warning
-            : '已保存 · ${(shot.bytes / 1024).round()} KB（已加默认水印）';
+            : S.tr('已保存 · {kb} KB（已加默认水印）', {'kb': '${(shot.bytes / 1024).round()}'});
       });
       await _saveToGallery(shot.path);
     } on AdbException catch (e) {
@@ -117,7 +116,7 @@ class _DevicePageState extends State<DevicePage> {
       setState(() => _toastText = e.message);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _toastText = '截图失败：$e');
+      setState(() => _toastText = S.tr('截图失败：{e}', {'e': '$e'}));
     } finally {
       if (mounted) setState(() => _capturing = false);
     }
@@ -133,21 +132,21 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   Future<void> _showRecordProbe() async {
-    setState(() => _toastText = '正在读取电视端录屏环境…');
+    setState(() => _toastText = S.tr('正在读取电视端录屏环境…'));
     try {
       final diag = await _api.recordProbe();
       if (!mounted) return;
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('录屏环境诊断'),
+          title: Text(S.tr('录屏环境诊断')),
           content: SingleChildScrollView(
-            child: SelectableText(diag.isEmpty ? '无诊断信息' : diag),
+            child: SelectableText(diag.isEmpty ? S.tr('无诊断信息') : diag),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('关闭'),
+              child: Text(S.tr('关闭')),
             ),
           ],
         ),
@@ -169,7 +168,7 @@ class _DevicePageState extends State<DevicePage> {
       setState(() {
         _recording = true;
         _recordSeconds = 0;
-        _toastText = '录制中 · 最长 $_maxRecordSeconds 秒';
+        _toastText = S.tr('录制中 · 最长 {n} 秒', {'n': '$_maxRecordSeconds'});
       });
       _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
         if (!mounted) {
@@ -203,11 +202,11 @@ class _DevicePageState extends State<DevicePage> {
       }
 
       // 相册保存如实反馈，不再静默吞掉
-      var savedTo = '应用目录';
+      var savedTo = S.tr('应用目录');
       try {
         if (!await Gal.hasAccess()) await Gal.requestAccess();
         await Gal.putVideo(r.path, album: 'ScreenBridge');
-        savedTo = '相册 ScreenBridge';
+        savedTo = S.tr('相册 ScreenBridge');
       } catch (_) {}
 
       if (!mounted) return;
@@ -215,16 +214,22 @@ class _DevicePageState extends State<DevicePage> {
         _previewBytes = thumbBytes;
         _lastPath = r.path;
         _mediaKind = 'video';
-        _toastText = '已保存到$savedTo · ${(r.durationMs / 1000).toStringAsFixed(1)} 秒'
-            ' · ${(r.bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-            '${thumbBytes == null ? "（无缩略图，点全屏可播放）" : ""}';
+        _toastText = S.tr(
+          '已保存到{saved} · {sec} 秒 · {mb} MB{thumbs}',
+          {
+            'saved': savedTo,
+            'sec': (r.durationMs / 1000).toStringAsFixed(1),
+            'mb': (r.bytes / (1024 * 1024)).toStringAsFixed(1),
+            'thumbs': thumbBytes == null ? S.tr('（无缩略图，点全屏可播放）') : '',
+          },
+        );
       });
     } on AdbException catch (e) {
       if (!mounted) return;
       setState(() => _toastText = e.message);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _toastText = '保存录像失败：$e');
+      setState(() => _toastText = S.tr('保存录像失败：{e}', {'e': '$e'}));
     }
   }
 
@@ -239,12 +244,12 @@ class _DevicePageState extends State<DevicePage> {
         title: Text(_info?.model.isNotEmpty == true ? _info!.model : '${widget.host}:${widget.port}'),
         actions: [
           IconButton(
-            tooltip: '录屏诊断',
+            tooltip: S.tr('录屏诊断'),
             icon: const Icon(Icons.medical_information_outlined),
             onPressed: _showRecordProbe,
           ),
           IconButton(
-            tooltip: '设备连接指南',
+            tooltip: S.tr('设备连接指南'),
             icon: const Icon(Icons.help_outline),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const GuidePage()),
@@ -276,13 +281,13 @@ class _DevicePageState extends State<DevicePage> {
                 MaterialPageRoute(builder: (_) => const GuidePage()),
               ),
               icon: const Icon(Icons.help_outline),
-              label: const Text('看设备连接指南'),
+              label: Text(S.tr('看设备连接指南')),
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _connect,
               icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
+              label: Text(S.tr('重试')),
             ),
           ],
         ),
@@ -308,8 +313,8 @@ class _DevicePageState extends State<DevicePage> {
                   child: _previewBytes == null
                       ? Text(
                           _mediaKind == 'video'
-                              ? '录像已保存，点右下「全屏」用系统播放器观看'
-                              : '点下方「截图」抓取电视当前画面',
+                              ? S.tr('录像已保存，点右下「全屏」用系统播放器观看')
+                              : S.tr('点下方「截图」抓取电视当前画面'),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
                         )
@@ -341,7 +346,7 @@ class _DevicePageState extends State<DevicePage> {
                       children: [
                         _overlayButton(
                           icon: Icons.fullscreen,
-                          label: '全屏',
+                          label: S.tr('全屏'),
                           onTap: () {
                             if (_mediaKind == 'video') {
                               _api.openExternal(_lastPath!);
@@ -355,7 +360,7 @@ class _DevicePageState extends State<DevicePage> {
                         const SizedBox(width: 8),
                         _overlayButton(
                           icon: Icons.share_outlined,
-                          label: '分享',
+                          label: S.tr('分享'),
                           onTap: () => shareLocalFile(context, _lastPath ?? ''),
                         ),
                       ],
@@ -378,9 +383,9 @@ class _DevicePageState extends State<DevicePage> {
           spacing: 16,
           alignment: WrapAlignment.center,
           children: [
-            _chip('型号', _info?.model ?? ''),
-            _chip('安卓', _info?.androidVersion ?? ''),
-            _chip('分辨率', _info?.resolution ?? ''),
+            _chip(S.tr('型号'), _info?.model ?? ''),
+            _chip(S.tr('安卓'), _info?.androidVersion ?? ''),
+            _chip(S.tr('分辨率'), _info?.resolution ?? ''),
           ],
         ),
         SafeArea(
@@ -399,7 +404,7 @@ class _DevicePageState extends State<DevicePage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.photo_camera_outlined),
-                    label: Text(_capturing ? '截图中…' : '截图'),
+                    label: Text(_capturing ? S.tr('截图中…') : S.tr('截图')),
                   ),
                 ),
                 if (!Platform.isWindows) ...[
@@ -413,8 +418,10 @@ class _DevicePageState extends State<DevicePage> {
                       ),
                       label: Text(
                         _recording
-                            ? '停止 ${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}'
-                            : '录屏',
+                            ? S.tr('停止 {t}', {
+                                't': '${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}',
+                              })
+                            : S.tr('录屏'),
                       ),
                     ),
                   ),

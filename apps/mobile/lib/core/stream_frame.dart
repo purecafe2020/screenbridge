@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'adb_bridge.dart';
 import 'hls_recorder.dart';
+import '../core/l10n.dart';
 
 /// 从 HLS 源流取一帧截图。
 ///
@@ -22,11 +23,11 @@ class StreamFrameGrabber {
     }
 
     if (mediaText.contains('#EXT-X-KEY')) {
-      throw const StreamSourceException('这个流是 AES-128 加密的，截图暂不支持');
+      throw StreamSourceException(S.tr('这个流是 AES-128 加密的，截图暂不支持'));
     }
     final isTs = mediaText.contains('.ts') || mediaText.contains('.m2ts');
     if (!isTs) {
-      throw const StreamSourceException('这个流不是 TS 分段，截图暂不支持');
+      throw StreamSourceException(S.tr('这个流不是 TS 分段，截图暂不支持'));
     }
 
     // 直播流是滑动窗口：越靠后的分段越新，最旧的那个常常已经过期（404）。
@@ -38,7 +39,7 @@ class StreamFrameGrabber {
       segments.add(resolveUrl(mediaUrl, line));
     }
     if (segments.isEmpty) {
-      throw const StreamSourceException('播放列表里没有可截取的分段');
+      throw StreamSourceException(S.tr('播放列表里没有可截取的分段'));
     }
 
     final tail = segments.length > 3 ? segments.sublist(segments.length - 3) : segments;
@@ -58,7 +59,7 @@ class StreamFrameGrabber {
         await file.writeAsBytes(res.bodyBytes);
         final decoded = await AdbBridge().decodeVideoFrame(file.path);
         if (decoded.isNotEmpty) return decoded;
-        lastError = const StreamSourceException('这个分段解不出画面，试前一个');
+        lastError = StreamSourceException(S.tr('这个分段解不出画面，试前一个'));
       } catch (e) {
         lastError = e; // 这个分段取不到，试前一个
       }

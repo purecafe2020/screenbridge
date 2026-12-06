@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'adb_bridge.dart';
 import 'version.dart';
+import '../core/l10n.dart';
 
 class UpdateInfo {
   const UpdateInfo({
@@ -96,11 +97,11 @@ class Updater {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('稍后'),
+            child: Text(S.tr('稍后')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('下载更新'),
+            child: Text(S.tr('下载更新')),
           ),
         ],
       ),
@@ -121,7 +122,7 @@ class Updater {
       context: context,
       barrierDismissible: false,
       builder: (_) => AlertDialog(
-        title: const Text('正在下载更新包'),
+        title: Text(S.tr('正在下载更新包')),
         content: ValueListenableBuilder<double>(
           valueListenable: progress,
           builder: (_, value, __) => Column(
@@ -129,7 +130,7 @@ class Updater {
             children: [
               LinearProgressIndicator(value: value < 0 ? null : value),
               const SizedBox(height: 12),
-              Text(value < 0 ? '下载中…' : '${(value * 100).round()}%'),
+              Text(value < 0 ? S.tr('下载中…') : '${(value * 100).round()}%'),
             ],
           ),
         ),
@@ -170,7 +171,7 @@ class Updater {
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('更新包已下载，请按提示完成安装')),
+          SnackBar(content: Text(S.tr('更新包已下载，请按提示完成安装'))),
         );
       }
     } catch (e) {

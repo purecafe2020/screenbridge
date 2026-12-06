@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/l10n.dart';
 
 /// 全屏查看图片（支持双指缩放），替代原来的编辑页。
 class FullscreenViewer extends StatelessWidget {
@@ -17,7 +18,7 @@ class FullscreenViewer extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(title ?? '查看图片'),
+        title: Text(title ?? S.tr('查看图片')),
       ),
       body: Center(
         child: InteractiveViewer(
@@ -50,7 +51,7 @@ Future<void> shareLocalFile(BuildContext context, String path) async {
     await Process.start('explorer', ['/select,', path]);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已打开文件所在目录：$path')),
+        SnackBar(content: Text(S.tr('已打开文件所在目录：{p}', {'p': path}))),
       );
     }
     return;
@@ -58,7 +59,7 @@ Future<void> shareLocalFile(BuildContext context, String path) async {
 
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('文件位置：$path')),
+      SnackBar(content: Text(S.tr('文件位置：{p}', {'p': path}))),
     );
   }
 }

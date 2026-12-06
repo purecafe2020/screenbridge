@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import '../core/l10n.dart';
 
 /// 从 M3U 播放列表里解析出的一个频道。
 class StreamChannel {
@@ -55,7 +56,7 @@ List<StreamChannel> parseM3u(String body, String baseUrl) {
 
   if (channels.isEmpty && lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
     // 单个视频的 master playlist：交给录制时选最高码率
-    channels.add(const StreamChannel(name: '主视频', url: ''));
+    channels.add(StreamChannel(name: S.tr('主视频'), url: ''));
   }
 
   return channels;
@@ -81,7 +82,7 @@ String pickBestVariant(String body, String baseUrl) {
     }
   }
 
-  if (best == null) throw const StreamSourceException('这个播放列表里没有可用的视频流');
+  if (best == null) throw StreamSourceException(S.tr('这个播放列表里没有可用的视频流'));
   return resolveUrl(baseUrl, best);
 }
 
@@ -142,7 +143,7 @@ class HlsRecorder {
     String playlistUrl, {
     void Function(StreamSegmentStats stats)? onProgress,
   }) async {
-    if (_running) throw const StreamSourceException('已经在录制中');
+    if (_running) throw StreamSourceException(S.tr('已经在录制中'));
 
     final dir = await Directory.systemTemp.createTemp('screenbridge_hls_');
     final out = File('${dir.path}${Platform.pathSeparator}stream.ts');
@@ -160,8 +161,8 @@ class HlsRecorder {
         final text = await _fetchText(url);
 
         if (text.contains('#EXT-X-KEY')) {
-          throw const StreamSourceException(
-            '这个流是 AES-128 加密的，当前版本不支持',
+          throw StreamSourceException(
+            S.tr('这个流是 AES-128 加密的，当前版本不支持'),
           );
         }
 
@@ -176,8 +177,8 @@ class HlsRecorder {
         final hasFmp4 =
             mediaText.contains('.m4s') || mediaText.contains('fMP4');
         if (!hasTs && hasFmp4) {
-          throw const StreamSourceException(
-            '这个流是 fMP4 分段，当前版本只能拼 TS，暂不支持',
+          throw StreamSourceException(
+            S.tr('这个流是 fMP4 分段，当前版本只能拼 TS，暂不支持'),
           );
         }
 
