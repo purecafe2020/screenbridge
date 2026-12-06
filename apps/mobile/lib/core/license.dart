@@ -22,6 +22,20 @@ class License {
   /// 当前授权类型（启动加载）。
   static String current = free;
 
+  /// 是否注册版。
+  static bool get isPro => current == pro;
+
+  /// 功能闸门：只有这两项需要注册版，其余（直连截图/录屏、M3U 解析、
+  /// 默认水印、预览、分享）个人免费版全部可用。
+  ///
+  /// 免费版能"看到"高级入口，点了弹升级引导（不是硬隐藏），
+  /// 这样用户知道有这个能力、也知道怎么解锁。
+  static bool get canAdvancedSource => isPro; // 流媒体平台 / 网盘解析
+  static bool get canRemoveWatermark => isPro; // 去水印 / 自定义水印
+
+  /// 某个来源索引是否需要注册版（0=M3U 免费，1=平台 2=网盘需注册）。
+  static bool sourceNeedsPro(int sourceIndex) => sourceIndex >= 1;
+
   /// 授权码里的签名段（demo 用固定校验；真实发布换成非对称签名）。
   /// 授权码格式：SBPRO-<payloadBase64>.<sig>
   static const String _prefix = 'SBPRO-';
@@ -33,14 +47,14 @@ class License {
       final f = File('${dir.path}${Platform.pathSeparator}.sb_license');
       if (!f.existsSync()) return;
       final raw = f.readAsStringSync().trim();
-      if (_verify(raw)) current = pro;
+      if (verify(raw)) current = pro;
     } catch (_) {}
   }
 
   /// 校验并保存授权码。返回是否成功。
   static Future<bool> activate(String code) async {
     final cleaned = code.trim();
-    if (!_verify(cleaned)) return false;
+    if (!verify(cleaned)) return false;
     try {
       final dir = await getApplicationDocumentsDirectory();
       await File('${dir.path}${Platform.pathSeparator}.sb_license')
@@ -52,7 +66,8 @@ class License {
     }
   }
 
-  static bool _verify(String code) {
+  /// 公开验证：供单测与生成工具对照（生成工具必须和这里算法一致）。
+  static bool verify(String code) {
     if (!code.startsWith(_prefix)) return false;
     final body = code.substring(_prefix.length);
     final dot = body.lastIndexOf('.');
@@ -63,7 +78,10 @@ class License {
     if (sig != expect) return false;
     // payload 里约定含到期时间戳（秒），过期则失效
     try {
-      final json = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      // 生成工具去掉了 base64 padding；Dart 解码需要补齐到 4 的倍数。
+      var padded = payload;
+      while (padded.length % 4 != 0) { padded += '='; }
+      final json = jsonDecode(utf8.decode(base64Url.decode(padded)));
       final exp = json['exp'];
       if (exp is int && exp > 0 && DateTime.now().millisecondsSinceEpoch ~/ 1000 > exp) {
         return false;

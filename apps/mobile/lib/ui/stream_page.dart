@@ -7,10 +7,12 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/adb_bridge.dart';
-import '../core/disclaimer.dart';
 import '../core/hls_recorder.dart';
+import '../core/license.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
+import '../core/watermark.dart';
+import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import '../core/l10n.dart';
 
@@ -252,7 +254,7 @@ class _StreamPageState extends State<StreamPage> {
         _toast(S.tr('这一帧还没准备好，稍等一秒再试'));
         return;
       }
-      final marked = await applyLightWatermark(raw);
+      final marked = await Watermark.apply(raw);
       if (!await Gal.hasAccess()) await Gal.requestAccess();
       final out = File(
         '${Directory.systemTemp.path}${Platform.pathSeparator}'
@@ -378,8 +380,41 @@ class _StreamPageState extends State<StreamPage> {
         : [m3u, platform, cloud];
   }
 
+  /// 免费版点注册版来源：弹升级引导，不切换。
+  void _showUpgradeDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('注册版功能')),
+        content: Text(S.tr(
+          '流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。\n\n在「关于」页输入授权码即可解锁。',
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('稍后')),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AboutPage()),
+              );
+            },
+            child: Text(S.tr('去解锁')),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _onSourceChanged(int index) {
     if (index == _sourceIndex) return;
+    // 功能闸门：平台/网盘解析需注册版
+    if (License.sourceNeedsPro(index) && !License.isPro) {
+      _showUpgradeDialog();
+      return;
+    }
     setState(() {
       _sourceIndex = index;
       _channels = const [];

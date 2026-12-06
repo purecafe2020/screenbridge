@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/version.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
+import '../core/watermark.dart';
 
 /// 关于页：应用定位、当前版本、授权状态、发展历程时间线。
 class AboutPage extends StatefulWidget {
@@ -41,6 +42,62 @@ class _AboutPageState extends State<AboutPage> {
     final success = await License.activate(ctrl.text);
     setState(() {});
     _snack(success ? S.tr('商用许可已激活') : S.tr('授权码无效或已过期'));
+  }
+
+  /// 水印设置：免费版引导升级，注册版可改文字/关闭水印。
+  Future<void> _enterWatermarkSettings() async {
+    if (!License.canRemoveWatermark) {
+      _snack(S.tr('自定义/关闭水印是注册版功能'));
+      await _enterLicense();
+      return;
+    }
+    final textCtrl = TextEditingController(text: Watermark.text);
+    bool enabled = Watermark.enabled;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(S.tr('水印设置')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: Text(S.tr('加水印')),
+                value: enabled,
+                onChanged: (v) => setDlg(() => enabled = v),
+              ),
+              TextField(
+                controller: textCtrl,
+                enabled: enabled,
+                decoration: InputDecoration(labelText: S.tr('水印文字')),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final nav = Navigator.of(ctx);
+                await Watermark.reset();
+                if (mounted) setState(() {});
+                nav.pop();
+              },
+              child: Text(S.tr('恢复默认')),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+            FilledButton(
+              onPressed: () async {
+                final nav = Navigator.of(ctx);
+                await Watermark.save(text: textCtrl.text, enabled: enabled);
+                if (mounted) setState(() {});
+                nav.pop();
+                _snack(S.tr('水印设置已保存'));
+              },
+              child: Text(S.tr('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _snack(String msg) {
@@ -138,6 +195,28 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 水印设置入口
+          Card(
+            child: ListTile(
+              leading: Icon(
+                Icons.water_drop_outlined,
+                color: License.canRemoveWatermark ? cs.primary : null,
+              ),
+              title: Text(S.tr('水印设置')),
+              subtitle: Text(
+                License.canRemoveWatermark
+                    ? (Watermark.enabled
+                        ? S.tr('当前：{t}', {'t': Watermark.text})
+                        : S.tr('当前：已关闭'))
+                    : S.tr('注册版可自定义或关闭水印'),
+              ),
+              trailing: License.canRemoveWatermark
+                  ? const Icon(Icons.chevron_right)
+                  : const Icon(Icons.lock_outline, size: 18),
+              onTap: _enterWatermarkSettings,
             ),
           ),
           const SizedBox(height: 16),
@@ -289,4 +368,6 @@ final List<_Milestone> _timeline = [
       S.tr('源流内置开源播放器（libmpv），画面真正播放出来再决定截图或录像；播放/暂停/截图/录像集中到画面内，整页可滚动。')),
   _Milestone('v0.7.0', '2026-12-06', S.tr('中英双语与授权边界'),
       S.tr('全 App 中英双语、入口按语言切换优先级；频道分页每页20条；明确个人免费/商用需授权的许可边界。')),
+  _Milestone('v0.7.1', '2026-12-06', S.tr('功能分层与注册版'),
+      S.tr('个人免费版锁平台/网盘解析与水印自定义；注册码离线验签打通；注册版可改水印文字或关闭水印。')),
 ];

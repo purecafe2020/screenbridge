@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'desktop_bridge.dart';
-import 'disclaimer.dart';
 import '../core/l10n.dart';
+import 'watermark.dart';
 
 /// 通过 mDNS 发现的一个 ADB 端点。
 ///
@@ -310,7 +310,7 @@ class AdbBridge {
 
     final source = File(path);
     if (source.existsSync()) {
-      final marked = await applyLightWatermark(await source.readAsBytes());
+      final marked = await Watermark.apply(await source.readAsBytes());
       final out = File(
         '${source.parent.path}${Platform.pathSeparator}'
         'sb_${DateTime.now().millisecondsSinceEpoch}.png',

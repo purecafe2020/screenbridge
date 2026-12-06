@@ -339,6 +339,16 @@ class S {
     '输入商用授权码': 'Enter commercial license key',
     '激活': 'Activate',
     '授权码无效或已过期': 'License key invalid or expired',
+    // —— 水印设置（注册版）——
+    '水印设置': 'Watermark settings',
+    '自定义/关闭水印是注册版功能': 'Custom / disable watermark is a Pro feature',
+    '注册版可自定义或关闭水印': 'Pro can customize or disable watermark',
+    '加水印': 'Add watermark',
+    '水印文字': 'Watermark text',
+    '恢复默认': 'Reset to default',
+    '水印设置已保存': 'Watermark settings saved',
+    '当前：{t}': 'Current: {t}',
+    '当前：已关闭': 'Current: off',
     '本工具仅供个人学习研究使用。\n\n· 仅用于你拥有版权或已获得授权的内容；\n· 个人免费使用，禁止任何商业用途（商用需另行授权）；\n· 请遵守当地法律法规与平台服务条款；\n· 不得用于侵犯他人隐私、盗录或传播受保护内容；\n· 受 DRM / HDCP 保护的内容系统层面无法截取，本工具不会也不能绕过；\n· 使用 ADB 调试会赋予本机较高权限，用完请关闭电视的无线调试；\n· 播放器基于 media_kit / libmpv 等开源组件，解析能力由用户提供的流地址驱动，本项目不含任何破解或绕过手段。\n\n点击「我已了解并同意」表示你已阅读并接受以上约定。':
         'For personal study and research only.\n\n· Only for content you own or are authorized to use;\n· Free for personal use, commercial use prohibited (requires a separate license);\n· Follow local laws and platform terms;\n· No privacy invasion, piracy, or sharing protected content;\n· DRM / HDCP protected content cannot be captured at system level and this tool does not bypass it;\n· ADB debugging grants high privileges—turn off TV wireless debugging when done;\n· Playback is powered by open-source media_kit / libmpv; resolution is driven by stream URLs you provide. No cracking or bypassing is included.\n\nTap "I understand and agree" to accept the above.',
   };

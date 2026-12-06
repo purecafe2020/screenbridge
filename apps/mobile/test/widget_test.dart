@@ -2,6 +2,8 @@ import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/adb_bridge.dart';
 import 'package:screenbridge_mobile/core/stream_resolver.dart';
+import 'package:screenbridge_mobile/core/license.dart';
+import 'package:screenbridge_mobile/core/watermark.dart';
 
 void main() {
   group('M3U 解析', () {
@@ -156,6 +158,54 @@ low.m3u8
     test('空结果安全', () {
       final r = AdbDiscovery.fromMap({'status': 'STOPPED', 'loading': false, 'devices': []});
       expect(r.devices, isEmpty);
+    });
+  });
+
+  group('注册码生成↔验证闭环', () {
+    // 以下码由 tools/gen_license.py 产出，验证 Python 生成器与 Dart 验签算法一致。
+    test('Python 生成的有效码能被 App 接受', () {
+      const code = 'SBPRO-eyJleHAiOjE4MjgwNjUzMzMsIm5vdGUiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.dmvuay';
+      expect(License.verify(code), isTrue);
+    });
+
+    test('过期码被拒绝', () {
+      const code = 'SBPRO-eyJleHAiOjE3OTY0NDI5MzN9.cwelvc';
+      expect(License.verify(code), isFalse);
+    });
+
+    test('签名被篡改的码被拒绝', () {
+      const code = 'SBPRO-eyJleHAiOjE4MjgwNjUzMzMsIm5vdGUiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.tampered';
+      expect(License.verify(code), isFalse);
+    });
+
+    test('乱写的码被拒绝', () {
+      expect(License.verify('not-a-license'), isFalse);
+      expect(License.verify(''), isFalse);
+    });
+
+    test('功能闸门：免费版锁高级来源，M3U 免费', () {
+      License.current = License.free;
+      expect(License.sourceNeedsPro(0), isFalse); // M3U
+      expect(License.sourceNeedsPro(1), isTrue);  // 平台
+      expect(License.sourceNeedsPro(2), isTrue);  // 网盘
+      expect(License.canRemoveWatermark, isFalse);
+      License.current = License.pro;
+      expect(License.canRemoveWatermark, isTrue);
+      License.current = License.free; // 复位，不影响其他测试
+    });
+
+    test('水印闸门：免费版拒绝保存偏好，注册版允许', () async {
+      License.current = License.free;
+      final denied = await Watermark.save(text: 'X', enabled: false);
+      expect(denied, isFalse); // 免费版写不进去
+      expect(canEditWatermark, isFalse);
+      License.current = License.pro;
+      expect(canEditWatermark, isTrue);
+      final ok = await Watermark.save(text: '  TestMark  ', enabled: true);
+      expect(ok, isTrue);
+      expect(Watermark.text, 'TestMark'); // 自动去空格
+      await Watermark.reset();
+      License.current = License.free; // 复位
     });
   });
 }
