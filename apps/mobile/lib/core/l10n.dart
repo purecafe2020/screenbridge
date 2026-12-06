@@ -339,6 +339,8 @@ class S {
     '输入商用授权码': 'Enter commercial license key',
     '激活': 'Activate',
     '授权码无效或已过期': 'License key invalid or expired',
+    '无法连接网络验证，请检查网络后重试':
+        'Cannot reach the verification server. Check your connection and try again',
     // —— 水印设置（注册版）——
     '水印设置': 'Watermark settings',
     '自定义/关闭水印是注册版功能': 'Custom / disable watermark is a Pro feature',

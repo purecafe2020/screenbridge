@@ -26,7 +26,7 @@ class _AboutPageState extends State<AboutPage> {
           autofocus: true,
           decoration: const InputDecoration(
             labelText: 'License Key',
-            hintText: 'SBPRO-...',
+            hintText: 'SBPRO-... / Gumroad key',
           ),
         ),
         actions: [
@@ -39,9 +39,19 @@ class _AboutPageState extends State<AboutPage> {
       ),
     );
     if (ok != true || !mounted) return;
-    final success = await License.activate(ctrl.text);
+    final result = await License.activate(ctrl.text);
     setState(() {});
-    _snack(success ? S.tr('商用许可已激活') : S.tr('授权码无效或已过期'));
+    switch (result) {
+      case LicenseResult.ok:
+        _snack(S.tr('商用许可已激活'));
+        break;
+      case LicenseResult.offline:
+        _snack(S.tr('无法连接网络验证，请检查网络后重试'));
+        break;
+      case LicenseResult.invalid:
+        _snack(S.tr('授权码无效或已过期'));
+        break;
+    }
   }
 
   /// 水印设置：免费版引导升级，注册版可改文字/关闭水印。
@@ -370,4 +380,6 @@ final List<_Milestone> _timeline = [
       S.tr('全 App 中英双语、入口按语言切换优先级；频道分页每页20条；明确个人免费/商用需授权的许可边界。')),
   _Milestone('v0.7.1', '2026-12-06', S.tr('功能分层与注册版'),
       S.tr('个人免费版锁平台/网盘解析与水印自定义；注册码离线验签打通；注册版可改水印文字或关闭水印。')),
+  _Milestone('v0.7.2', '2026-12-06', S.tr('接入 Gumroad 自动验证'),
+      S.tr('国外注册码改走 Gumroad 联网验证，区分码无效与网络不通；国内码继续离线验签。')),
 ];
