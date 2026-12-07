@@ -43,15 +43,20 @@ android {
 
     buildTypes {
         release {
-            // Use the fixed shared keystore when present (restored from GitHub
-            // Secret in CI). Fall back to debug signing for local dev builds
-            // without the key so `flutter build` still works out of the box.
+            // ALWAYS sign with the fixed shared keystore. NEVER fall back to
+            // the debug key: a debug-signed APK cannot overwrite the release
+            // app on a user's phone and causes signature-conflict reinstalls.
+            // The keystore must exist (local file or restored from the GitHub
+            // Secret in CI); if missing, fail the build instead of producing
+            // an incompatible package.
             val keyFile = file("../../signing/screenbridge.jks")
-            signingConfig = if (keyFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (!keyFile.exists()) {
+                throw GradleException(
+                    "Release signing key missing: apps/mobile/signing/screenbridge.jks. " +
+                    "Restore it before building; debug-signed APKs break update compatibility."
+                )
             }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

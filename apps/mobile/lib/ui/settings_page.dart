@@ -1,0 +1,228 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/l10n.dart';
+import '../core/license.dart';
+import '../core/support.dart';
+import '../core/watermark.dart';
+
+/// 设置页：语言、授权、水印、客服统一在这里。
+/// About 页只做应用信息与发展历程展示。
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  /// 弹出授权码输入框。
+  Future<void> _enterLicense() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('输入商用授权码')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'License Key',
+            hintText: 'SBPRO-... / Gumroad key',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('激活'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final result = await License.activate(ctrl.text);
+    if (!mounted) return;
+    setState(() {});
+    switch (result) {
+      case LicenseResult.ok:
+        _snack(S.tr('商用许可已激活'));
+        break;
+      case LicenseResult.offlineActivated:
+        _snack(S.tr('已离线激活（国内网络暂不可达），功能已解锁'));
+        break;
+      case LicenseResult.offline:
+        _snack(S.tr('无法连接网络验证，请检查网络后重试'));
+        break;
+      case LicenseResult.invalid:
+        _snack(S.tr('授权码无效或已过期'));
+        break;
+      case LicenseResult.limit:
+        _snack(S.tr('这个授权码的激活设备数已达上限（2 台）'));
+        break;
+    }
+  }
+
+  /// 水印设置：免费版引导升级，注册版可改文字/关闭水印。
+  Future<void> _enterWatermarkSettings() async {
+    if (!License.canRemoveWatermark) {
+      _snack(S.tr('自定义/关闭水印是注册版功能'));
+      await _enterLicense();
+      return;
+    }
+    final textCtrl = TextEditingController(text: Watermark.text);
+    bool enabled = Watermark.enabled;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(S.tr('水印设置')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: Text(S.tr('加水印')),
+                value: enabled,
+                onChanged: (v) => setDlg(() => enabled = v),
+              ),
+              TextField(
+                controller: textCtrl,
+                enabled: enabled,
+                decoration: InputDecoration(labelText: S.tr('水印文字')),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final nav = Navigator.of(ctx);
+                await Watermark.reset();
+                if (mounted) setState(() {});
+                nav.pop();
+              },
+              child: Text(S.tr('恢复默认')),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+            FilledButton(
+              onPressed: () async {
+                final nav = Navigator.of(ctx);
+                await Watermark.save(text: textCtrl.text, enabled: enabled);
+                if (mounted) setState(() {});
+                nav.pop();
+                _snack(S.tr('水印设置已保存'));
+              },
+              child: Text(S.tr('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: Text(S.tr('设置'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
+        children: [
+          // 语言
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.tr('语言 / Language'), style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'zh', label: Text('中文'), icon: Icon(Icons.translate)),
+                      ButtonSegment(value: 'en', label: Text('English'), icon: Icon(Icons.language)),
+                    ],
+                    selected: {S.lang},
+                    onSelectionChanged: (v) => S.setLang(v.first),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 授权状态
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Row(
+                children: [
+                  Icon(
+                    License.current == License.pro ? Icons.verified : Icons.person_outline,
+                    color: License.current == License.pro ? Colors.green : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(License.statusText(), style: Theme.of(context).textTheme.titleSmall),
+                        Text(S.tr('个人学习研究免费使用；商用需授权'),
+                            style: Theme.of(context).textTheme.bodySmall),
+                        if (License.current == License.pro)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              S.tr('已绑定本机，卸载重装不影响；可在手机+平板共 2 台设备使用'),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: Colors.green),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (License.current != License.pro)
+                    TextButton(onPressed: _enterLicense, child: Text(S.tr('激活'))),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 水印设置
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.water_drop_outlined,
+                  color: License.canRemoveWatermark ? cs.primary : null),
+              title: Text(S.tr('水印设置')),
+              subtitle: Text(
+                License.canRemoveWatermark
+                    ? (Watermark.enabled
+                        ? S.tr('当前：{t}', {'t': Watermark.text})
+                        : S.tr('当前：已关闭'))
+                    : S.tr('注册版可自定义或关闭水印'),
+              ),
+              trailing: License.canRemoveWatermark
+                  ? const Icon(Icons.chevron_right)
+                  : const Icon(Icons.lock_outline, size: 18),
+              onTap: _enterWatermarkSettings,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 客服邮箱
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.support_agent_outlined),
+              title: Text(S.tr('付款或激活遇到问题？')),
+              subtitle: const Text(Support.email),
+              trailing: const Icon(Icons.copy_outlined, size: 18),
+              onTap: () async {
+                await Clipboard.setData(const ClipboardData(text: Support.email));
+                if (mounted) _snack(S.tr('客服邮箱已复制'));
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

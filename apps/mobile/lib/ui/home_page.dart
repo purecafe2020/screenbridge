@@ -9,6 +9,7 @@ import '../core/updater.dart';
 import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
+import 'settings_page.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
 
@@ -281,46 +282,11 @@ class _HomePageState extends State<HomePage> {
   // 手动连接
   // -------------------------------------------------------------------------
 
-  /// 设置弹窗：语言切换入口（首页直达，方便国外用户）。
+  /// 跳转到统一设置页（语言/授权/水印/客服）。
   void _showSettings() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.tr('设置')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(S.tr('语言 / Language'),
-                style: Theme.of(ctx).textTheme.labelLarge),
-            const SizedBox(height: 10),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: 'zh',
-                  label: Text('中文'),
-                  icon: Icon(Icons.translate)),
-                ButtonSegment(
-                  value: 'en',
-                  label: Text('English'),
-                  icon: Icon(Icons.language)),
-              ],
-              selected: {S.lang},
-              onSelectionChanged: (v) {
-                S.setLang(v.first);
-                Navigator.pop(ctx);
-              },
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(S.tr('关闭')),
-          ),
-        ],
-      ),
-    );
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => const SettingsPage(),
+    ));
   }
 
   Future<void> _manualConnect() async {
