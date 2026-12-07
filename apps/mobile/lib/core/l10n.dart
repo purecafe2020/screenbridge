@@ -195,6 +195,12 @@ class S {
     '应用介绍': 'About this app',
     '发展历程': 'Changelog',
     '语言': 'Language',
+    '语言 / Language': 'Language / 语言',
+    '请输入 http:// 或 https:// 开头的地址': 'Enter an address starting with http:// or https://',
+    '视频地址（自动识别）': 'Video URL (auto-detect)',
+    '粘贴 M3U、m3u8、mp4 或网盘/平台直链': 'Paste M3U, m3u8, mp4, or a cloud/platform direct link',
+    '会自动识别来源并给出取直链引导，点右上 ? 查看':
+        'Source is detected automatically; tap ? for a guide to get the direct link',
     '中文': 'Chinese',
     '跟随系统': 'Follow system',
     '版本': 'Version',
@@ -358,6 +364,8 @@ class S {
     '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
     '付款或激活遇到问题？': 'Payment or activation issue?',
     '客服邮箱已复制': 'Support email copied',
+    '已离线激活（国内网络暂不可达），功能已解锁':
+        'Activated offline (server unreachable); all features unlocked',
     '{n}（配对）': '{n} (pairing)',
     'Java 桥退出，退出码 {c}': 'Java bridge exited, code {c}',
     '桥返回了异常格式：{b}': 'Bridge returned an unexpected format: {b}',

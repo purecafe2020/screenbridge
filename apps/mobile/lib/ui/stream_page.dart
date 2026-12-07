@@ -42,7 +42,7 @@ class _StreamPageState extends State<StreamPage> {
   bool _isPlaying = false; // 播放器当前是否在播放（决定播放/暂停图标）
   bool _recording = false;
   _MediaState _mediaState = _MediaState.player; // 单窗口当前显示态
-  int _sourceIndex = 0; // 0=M3U 1=流媒体平台 2=网盘
+  int _autoKind = 0; // 自动识别出的来源类型：0=M3U 1=流媒体平台 2=网盘
   int _page = 0; // 频道列表当前页（每页 20 条）
   static const int _pageSize = 20;
 
@@ -81,9 +81,17 @@ class _StreamPageState extends State<StreamPage> {
   }
 
   void _showHelp() {
-    final guide = _sourceIndex == 0
+    // 按当前地址栏里的内容自动判断该显示哪份引导，而不是让用户先选来源
+    final typed = _urlCtrl.text.trim();
+    final detected = typed.isEmpty ? null : StreamResolvers.detect(typed);
+    final kind = detected == null
+        ? _autoKind
+        : (detected is M3uStreamResolver
+            ? 0
+            : (detected is CloudDiskStreamResolver ? 2 : 1));
+    final guide = kind == 0
         ? _guideM3u()
-        : _sourceIndex == 1
+        : kind == 1
             ? _guidePlatform()
             : _guideCloud();
     showDialog<void>(
@@ -144,11 +152,19 @@ class _StreamPageState extends State<StreamPage> {
   Future<void> _parse() async {
     final url = _urlCtrl.text.trim();
     if (!url.startsWith('http')) {
-      _toast(S.tr('请输入 http:// 或 https:// 开头的 M3U 地址'));
+      _toast(S.tr('请输入 http:// 或 https:// 开头的地址'));
       return;
     }
-    // 由注册表选解析器：UI 不再直接认识 parseM3u/httpGet
-    final resolver = StreamResolvers.byIndex(_sourceIndex);
+    // 自动识别：一个地址栏，按链接内容选解析器（不再让用户手动选来源）
+    final resolver = StreamResolvers.detect(url) ?? StreamResolvers.m3u;
+    _autoKind = resolver is M3uStreamResolver
+        ? 0
+        : (resolver is CloudDiskStreamResolver ? 2 : 1);
+    // 平台/网盘直链属注册版来源（免费版弹升级引导）
+    if (License.sourceNeedsPro(_autoKind) && !License.isPro) {
+      _showUpgradeDialog();
+      return;
+    }
     setState(() {
       _parsing = true;
       _status = S.tr('正在读取播放列表…');
@@ -360,27 +376,7 @@ class _StreamPageState extends State<StreamPage> {
     }
   }
 
-  /// 来源切换：三种解析器都已可用，切换只影响解析器与输入提示。
-  /// 来源分段按语言排优先级：中文=网盘优先，英文=流媒体平台优先。
-  /// value 仍是真实 index（0/1/2），不影响解析器与功能，只换显示顺序。
-  List<ButtonSegment<int>> _sourceSegments() {
-    final m3u = ButtonSegment<int>(
-        value: 0, label: const Text('M3U'), icon: const Icon(Icons.link));
-    final platform = ButtonSegment<int>(
-        value: 1,
-        label: Text(S.tr('流媒体')),
-        icon: const Icon(Icons.web));
-    final cloud = ButtonSegment<int>(
-        value: 2,
-        label: Text(S.tr('网盘')),
-        icon: const Icon(Icons.cloud_outlined));
-    // 中文优先网盘（value 2），英文优先流媒体平台（value 1）
-    return S.lang == 'zh'
-        ? [m3u, cloud, platform]
-        : [m3u, platform, cloud];
-  }
-
-  /// 免费版点注册版来源：弹升级引导，不切换。
+  /// 免费版贴了注册版来源链接：弹升级引导。
   void _showUpgradeDialog() {
     showDialog<void>(
       context: context,
@@ -406,25 +402,6 @@ class _StreamPageState extends State<StreamPage> {
         ],
       ),
     );
-  }
-
-  void _onSourceChanged(int index) {
-    if (index == _sourceIndex) return;
-    // 功能闸门：平台/网盘解析需注册版
-    if (License.sourceNeedsPro(index) && !License.isPro) {
-      _showUpgradeDialog();
-      return;
-    }
-    setState(() {
-      _sourceIndex = index;
-      _channels = const [];
-      _selected = null;
-      _playing = false;
-      _isPlaying = false;
-      _mediaState = _MediaState.player;
-      _status = '';
-      _page = 0;
-    });
   }
 
   void _toast(String text) {
@@ -680,21 +657,26 @@ class _StreamPageState extends State<StreamPage> {
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Column(
                 children: [
-                  // 来源切换：三种来源功能全集相同，仅按语言调整优先级顺序。
-                  // 中文用户优先网盘（国内网盘为主），英文用户优先流媒体平台（Vimeo 等）。
-                  SegmentedButton<int>(
-                    segments: _sourceSegments(),
-                    selected: {_sourceIndex},
-                    onSelectionChanged: (v) => _onSourceChanged(v.first),
-                  ),
-                  const SizedBox(height: 10),
+                  // 三合一：一个地址栏，自动识别来源（M3U / 平台直链 / 网盘直链）
                   TextField(
                     controller: _urlCtrl,
                     decoration: InputDecoration(
-                      labelText: S.tr('{src} 地址', {'src': StreamResolvers.byIndex(_sourceIndex).label}),
-                      hintText: StreamResolvers.byIndex(_sourceIndex).inputHint,
+                      labelText: S.tr('视频地址（自动识别）'),
+                      hintText: S.tr('粘贴 M3U、m3u8、mp4 或网盘/平台直链'),
                       prefixIcon: const Icon(Icons.link),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome, size: 14,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 4),
+                      Expanded(child: Text(
+                        S.tr('会自动识别来源并给出取直链引导，点右上 ? 查看'),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      )),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   FilledButton.icon(

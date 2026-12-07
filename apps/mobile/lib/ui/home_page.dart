@@ -281,6 +281,48 @@ class _HomePageState extends State<HomePage> {
   // 手动连接
   // -------------------------------------------------------------------------
 
+  /// 设置弹窗：语言切换入口（首页直达，方便国外用户）。
+  void _showSettings() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('设置')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(S.tr('语言 / Language'),
+                style: Theme.of(ctx).textTheme.labelLarge),
+            const SizedBox(height: 10),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'zh',
+                  label: Text('中文'),
+                  icon: Icon(Icons.translate)),
+                ButtonSegment(
+                  value: 'en',
+                  label: Text('English'),
+                  icon: Icon(Icons.language)),
+              ],
+              selected: {S.lang},
+              onSelectionChanged: (v) {
+                S.setLang(v.first);
+                Navigator.pop(ctx);
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('关闭')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _manualConnect() async {
     final controller = TextEditingController();
     final raw = await showDialog<String>(
@@ -364,6 +406,11 @@ class _HomePageState extends State<HomePage> {
             tooltip: S.tr('重新扫描'),
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: S.tr('设置'),
+            onPressed: _showSettings,
+            icon: const Icon(Icons.settings_outlined),
           ),
           IconButton(
             tooltip: S.tr('关于'),

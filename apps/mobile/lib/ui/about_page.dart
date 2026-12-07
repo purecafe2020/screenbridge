@@ -47,6 +47,9 @@ class _AboutPageState extends State<AboutPage> {
       case LicenseResult.ok:
         _snack(S.tr('商用许可已激活'));
         break;
+      case LicenseResult.offlineActivated:
+        _snack(S.tr('已离线激活（国内网络暂不可达），功能已解锁'));
+        break;
       case LicenseResult.offline:
         _snack(S.tr('无法连接网络验证，请检查网络后重试'));
         break;
@@ -412,4 +415,6 @@ final List<_Milestone> _timeline = [
       S.tr('国外注册码改走 Gumroad 联网验证，区分码无效与网络不通；国内码继续离线验签。')),
   _Milestone('v0.8.0', '2026-12-07', S.tr('商业化就绪'),
       S.tr('国内码联网激活一码限2台、卸载重装不占名额；全 App 中英双语补齐；新增客服邮箱；修正 Gumroad 商品 ID。')),
+  _Milestone('v0.9.0', '2026-12-07', S.tr('国内可用与三合一'),
+      S.tr('国内网络连不上时离线兜底激活；首页加设置入口、语言切换提速；源流改统一地址栏自动识别来源并给针对性引导。')),
 ];

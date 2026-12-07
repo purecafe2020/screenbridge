@@ -10,7 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'l10n.dart';
 
 /// 激活结果：区分"码无效""网络不通""设备数已满"，避免断网或超限时误判。
-enum LicenseResult { ok, invalid, offline, limit }
+enum LicenseResult { ok, invalid, offline, limit, offlineActivated }
 
 /// 授权码：个人免费 + 注册版（国内码 + Gumroad 码并存）。
 ///
@@ -41,6 +41,7 @@ class License {
   static const String _activationUrl =
       'https://screenbridge-license.weidongpei.workers.dev/activate';
   static const String _serverMark = 'SBSRV|'; // 服务端验证通过的本地凭证
+  static const String _offlineMark = 'OFFLINE|'; // 离线激活凭证（国内网络不通时的兜底）
   static const String _deviceFile = '.sb_device';
   // —— 国外 Gumroad 码 ——
   static const String _gumroadProductId = 'cg_BBI7Hud0TXDLjurz2wg==';
@@ -59,6 +60,9 @@ class License {
       } else if (raw.startsWith(_serverMark)) {
         // 服务端验证过的凭证：本地再验签一次（防凭证被改/过期），断网也放行
         if (verify(raw.substring(_serverMark.length))) current = pro;
+      } else if (raw.startsWith(_offlineMark)) {
+        // 离线激活凭证：本地验签通过即放行（国内连不上服务器时的兜底）
+        if (verify(raw.substring(_offlineMark.length))) current = pro;
       }
     } catch (_) {}
   }
@@ -79,8 +83,12 @@ class License {
               headers: {'Content-Type': 'application/json'},
               body: jsonEncode({'code': cleaned, 'deviceId': devId}),
             )
-            .timeout(const Duration(seconds: 15));
-        if (res.statusCode >= 500) return LicenseResult.offline;
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode >= 500) {
+          await _save('$_offlineMark$cleaned');
+          current = pro;
+          return LicenseResult.offlineActivated;
+        }
         final body = jsonDecode(res.body);
         if (body['ok'] == true) {
           await _save('$_serverMark$cleaned');
@@ -90,11 +98,18 @@ class License {
         if (body['reason'] == 'limit') return LicenseResult.limit;
         return LicenseResult.invalid;
       } on TimeoutException {
-        return LicenseResult.offline;
+        // 国内网络连不上服务器：本地验签已通过，降级为离线激活，不挡用户
+        await _save('$_offlineMark$cleaned');
+        current = pro;
+        return LicenseResult.offlineActivated;
       } on SocketException {
-        return LicenseResult.offline;
+        await _save('$_offlineMark$cleaned');
+        current = pro;
+        return LicenseResult.offlineActivated;
       } catch (_) {
-        return LicenseResult.offline; // 网络失败一律不冤枉用户说码错
+        await _save('$_offlineMark$cleaned');
+        current = pro;
+        return LicenseResult.offlineActivated;
       }
     }
 

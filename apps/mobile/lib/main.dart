@@ -45,6 +45,15 @@ Future<void> main(List<String> args) async {
 class ScreenBridgeApp extends StatelessWidget {
   const ScreenBridgeApp({super.key});
 
+  // 主题只构建一次，语言切换时不重复计算（这是切换慢的主因之一）
+  static final ThemeData _theme = ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFF3DDC97),
+      brightness: Brightness.dark,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
@@ -52,14 +61,10 @@ class ScreenBridgeApp extends StatelessWidget {
       builder: (context, lang, _) => MaterialApp(
         title: 'ScreenBridge',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          useMaterial3: true,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF3DDC97),
-            brightness: Brightness.dark,
-          ),
-        ),
-        home: const HomePage(),
+        theme: _theme,
+        // 用 ValueKey(lang) 强制语言变化时重建首页子树，让 S.tr() 重新取值。
+        // 不能是 const HomePage()，否则 Flutter 复用同一个实例不重建 → 首页不刷新。
+        home: HomePage(key: ValueKey<String>(lang)),
       ),
     );
   }
