@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/l10n.dart';
 import '../core/license.dart';
+import '../core/save_location.dart';
 import '../core/support.dart';
 import '../core/watermark.dart';
 
@@ -116,6 +117,42 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 保存位置：注册版可授权自定义文件夹，免费版固定相册。
+  Future<void> _enterSaveLocation() async {
+    if (!SaveLocation.canUseCustom) {
+      _snack(S.tr('自定义保存目录是注册版功能'));
+      await _enterLicense();
+      return;
+    }
+    if (!SaveLocation.isCustom) {
+      final name = await SaveLocation.pickFolder();
+      if (!mounted) return;
+      if (name == null) {
+        _snack(S.tr('已取消选择文件夹'));
+      } else {
+        setState(() {});
+        _snack(S.tr('保存目录已设为：{n}', {'n': name}));
+      }
+      return;
+    }
+    // 已是自定义目录，点它恢复默认相册
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('保存位置')),
+        content: Text(S.tr('当前：{n}。要改回系统相册吗？', {'n': SaveLocation.displayName})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('改回相册'))),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await SaveLocation.useAlbum();
+      if (mounted) setState(() {});
+    }
+  }
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -185,6 +222,20 @@ class _SettingsPageState extends State<SettingsPage> {
                     TextButton(onPressed: _enterLicense, child: Text(S.tr('激活'))),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 保存位置
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.folder_outlined,
+                  color: SaveLocation.canUseCustom ? cs.primary : null),
+              title: Text(S.tr('保存位置')),
+              subtitle: Text(S.tr('当前：{n}', {'n': SaveLocation.displayName})),
+              trailing: SaveLocation.canUseCustom
+                  ? const Icon(Icons.chevron_right)
+                  : const Icon(Icons.lock_outline, size: 18),
+              onTap: _enterSaveLocation,
             ),
           ),
           const SizedBox(height: 16),

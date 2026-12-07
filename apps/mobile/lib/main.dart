@@ -6,6 +6,8 @@ import 'package:media_kit/media_kit.dart';
 import 'core/desktop_bridge.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
+import 'core/save_location.dart';
+import 'core/url_history.dart';
 import 'core/watermark.dart';
 import 'ui/home_page.dart';
 
@@ -38,6 +40,8 @@ Future<void> main(List<String> args) async {
   MediaKit.ensureInitialized();
   await License.load(); // 加载商用授权码（若有）
   await Watermark.load(); // 加载水印偏好（仅注册版生效）
+  await SaveLocation.load(); // 加载保存位置偏好
+  await UrlHistory.load(); // 加载源流地址历史
 
   runApp(const ScreenBridgeApp());
 }

@@ -7,6 +7,8 @@ import 'package:gal/gal.dart';
 
 import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
+import '../core/license.dart';
+import '../core/save_location.dart';
 import 'fullscreen_viewer.dart';
 import 'guide_page.dart';
 import '../core/l10n.dart';
@@ -129,6 +131,8 @@ class _DevicePageState extends State<DevicePage> {
     } catch (_) {
       // 相册不可用不影响主流程，文件已保存在应用目录
     }
+    // 自定义目录（注册版）也存一份
+    if (SaveLocation.isCustom) await SaveLocation.saveCopy(path);
   }
 
   Future<void> _showRecordProbe() async {
@@ -164,11 +168,17 @@ class _DevicePageState extends State<DevicePage> {
       return;
     }
     try {
-      _maxRecordSeconds = await _api.startRecording();
+      final deviceCap = await _api.startRecording();
+      // 免费版 30 秒，注册版放开到系统上限（screenrecord 硬限 180 秒）
+      const freeCap = 30;
+      final cap = License.isPro ? deviceCap : (deviceCap < freeCap ? deviceCap : freeCap);
+      _maxRecordSeconds = cap;
       setState(() {
         _recording = true;
         _recordSeconds = 0;
-        _toastText = S.tr('录制中 · 最长 {n} 秒', {'n': '$_maxRecordSeconds'});
+        _toastText = License.isPro
+            ? S.tr('录制中 · 最长 {n} 秒', {'n': '$cap'})
+            : S.tr('录制中 · 免费版最长 {n} 秒', {'n': '$cap'});
       });
       _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
         if (!mounted) {
@@ -179,6 +189,9 @@ class _DevicePageState extends State<DevicePage> {
         if (_recordSeconds >= _maxRecordSeconds) {
           t.cancel();
           await _stopRecording();
+          if (!License.isPro && mounted) {
+            setState(() => _toastText = S.tr('免费版录屏到 30 秒已停止；注册版可录更长'));
+          }
         }
       });
     } on AdbException catch (e) {
@@ -208,6 +221,9 @@ class _DevicePageState extends State<DevicePage> {
         await Gal.putVideo(r.path, album: 'ScreenBridge');
         savedTo = S.tr('相册 ScreenBridge');
       } catch (_) {}
+      if (SaveLocation.isCustom && await SaveLocation.saveCopy(r.path)) {
+        savedTo = SaveLocation.displayName;
+      }
 
       if (!mounted) return;
       setState(() {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,8 +10,10 @@ import 'package:path_provider/path_provider.dart';
 import '../core/adb_bridge.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
+import '../core/save_location.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
+import '../core/url_history.dart';
 import '../core/watermark.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
@@ -32,6 +35,7 @@ class _StreamPageState extends State<StreamPage> {
   StreamPlayer? _player;
   VideoController? _controller;
   HlsRecorder? _recorder;
+  Timer? _recordLimitTimer; // 免费版录像 30 秒自动停
 
   List<StreamChannel> _channels = const [];
   StreamChannel? _selected;
@@ -68,6 +72,7 @@ class _StreamPageState extends State<StreamPage> {
 
   @override
   void dispose() {
+    _recordLimitTimer?.cancel();
     _recorder?.stop();
     _player?.dispose();
     _urlCtrl.dispose();
@@ -181,6 +186,9 @@ class _StreamPageState extends State<StreamPage> {
     try {
       final resolved = await resolver.resolve(url);
       if (!mounted) return;
+      // 解析成功，地址存入历史（免费+注册都有）
+      await UrlHistory.add(url);
+      if (!mounted) return;
       setState(() {
         _channels = resolved.channels;
         _parsing = false;
@@ -286,6 +294,7 @@ class _StreamPageState extends State<StreamPage> {
         _mediaState = _MediaState.result;
       });
       _toast(S.tr('截图（含浅水印）已存到相册 ScreenBridge'));
+      if (SaveLocation.isCustom) await SaveLocation.saveCopy(out.path);
     } catch (e) {
       _toast(S.tr('截图失败：{e}', {'e': '$e'}));
     }
@@ -303,10 +312,20 @@ class _StreamPageState extends State<StreamPage> {
     _recorder = recorder;
     setState(() {
       _recording = true;
-      _status = S.tr('正在录制「{name}」…', {'name': channel.name});
+      _status = License.isPro
+          ? S.tr('正在录制「{name}」…', {'name': channel.name})
+          : S.tr('正在录制「{name}」…免费版 30 秒', {'name': channel.name});
       _stats = null;
       _resultPath = null;
     });
+    // 免费版 30 秒自动停；注册版不限时
+    if (!License.isPro) {
+      _recordLimitTimer?.cancel();
+      _recordLimitTimer = Timer(const Duration(seconds: 30), () {
+        if (mounted) _toast(S.tr('免费版录像到 30 秒已停止；注册版不限时'));
+        _stopRecording();
+      });
+    }
     try {
       final file = await recorder.start(url, onProgress: (s) {
         if (!mounted) return;
@@ -339,6 +358,8 @@ class _StreamPageState extends State<StreamPage> {
   }
 
   Future<void> _stopRecording() async {
+    _recordLimitTimer?.cancel();
+    _recordLimitTimer = null;
     await _recorder?.stop();
     if (mounted) setState(() => _status = S.tr('正在收尾…'));
   }
@@ -356,6 +377,8 @@ class _StreamPageState extends State<StreamPage> {
         _toast(S.tr('相册不支持 .ts，已保存到应用目录'));
       }
     }
+    // 自定义目录（注册版）也存一份
+    if (SaveLocation.isCustom) await SaveLocation.saveCopy(file.path);
   }
 
   /// 结果态 → 回到播放态。
@@ -666,6 +689,61 @@ class _StreamPageState extends State<StreamPage> {
                       prefixIcon: const Icon(Icons.link),
                     ),
                   ),
+                  // 历史记录：点一下填回地址栏，长按删除
+                  if (UrlHistory.items.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.history, size: 14,
+                                  color: Theme.of(context).colorScheme.primary),
+                              const SizedBox(width: 4),
+                              Text(S.tr('历史记录'),
+                                  style: Theme.of(context).textTheme.labelSmall),
+                              const Spacer(),
+                              InkWell(
+                                onTap: () async {
+                                  await UrlHistory.clear();
+                                  if (mounted) setState(() {});
+                                },
+                                child: Text(S.tr('清空'),
+                                    style: Theme.of(context).textTheme.labelSmall
+                                        ?.copyWith(color: Colors.red)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            height: 34,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: UrlHistory.items.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 6),
+                              itemBuilder: (_, i) {
+                                final u = UrlHistory.items[i];
+                                final label = u.length > 26 ? '${u.substring(0, 26)}…' : u;
+                                return InkWell(
+                                  onTap: () => setState(() => _urlCtrl.text = u),
+                                  onLongPress: () async {
+                                    await UrlHistory.remove(u);
+                                    if (mounted) setState(() {});
+                                  },
+                                  child: Chip(
+                                    label: Text(label,
+                                        style: Theme.of(context).textTheme.labelSmall),
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   Row(
                     children: [

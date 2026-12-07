@@ -364,6 +364,22 @@ class S {
     '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
     '付款或激活遇到问题？': 'Payment or activation issue?',
     '客服邮箱已复制': 'Support email copied',
+    // —— 保存位置 / 地址历史 / 录屏分档 ——
+    '保存位置': 'Save location',
+    '自定义保存目录是注册版功能': 'Custom save folder is a Pro feature',
+    '已取消选择文件夹': 'Folder selection cancelled',
+    '保存目录已设为：{n}': 'Save folder set to: {n}',
+    '当前：{n}。要改回系统相册吗？': 'Current: {n}. Switch back to the gallery?',
+    '改回相册': 'Use gallery',
+    '历史记录': 'History',
+    '清空': 'Clear',
+    '录制中 · 免费版最长 {n} 秒': 'Recording - free version max {n}s',
+    '免费版录屏到 30 秒已停止；注册版可录更长':
+        'Free version stops at 30s; Pro records longer',
+    '正在录制「{name}」…免费版 30 秒':
+        'Recording "{name}"... free version 30s',
+    '免费版录像到 30 秒已停止；注册版不限时':
+        'Free version stops at 30s; Pro is unlimited',
     '已离线激活（国内网络暂不可达），功能已解锁':
         'Activated offline (server unreachable); all features unlocked',
     '{n}（配对）': '{n} (pairing)',
