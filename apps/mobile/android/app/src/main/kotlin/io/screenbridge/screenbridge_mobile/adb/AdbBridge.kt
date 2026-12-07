@@ -2,6 +2,7 @@ package io.screenbridge.screenbridge_mobile.adb
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import com.flyfishxu.kadb.Kadb
@@ -137,6 +138,15 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            // 设备标识：ANDROID_ID 卸载重装不变，用于授权码绑定设备。
+            "deviceId" -> result.success(
+                try {
+                    Settings.Secure.getString(
+                        context.contentResolver,
+                        Settings.Secure.ANDROID_ID
+                    ) ?: ""
+                } catch (_: Exception) { "" }
+            )
             "startDiscovery" -> {
                 startDiscovery()
                 result.success(true)

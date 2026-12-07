@@ -87,10 +87,10 @@ class Updater {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('发现新版本 ${info.version}'),
+        title: Text(S.tr('发现新版本 {v}', {'v': info.version})),
         content: SingleChildScrollView(
           child: Text(
-            info.notes.isEmpty ? '当前版本 $appVersion，是否更新？' : info.notes,
+            info.notes.isEmpty ? S.tr('当前版本 {v}，是否更新？', {'v': appVersion}) : info.notes,
             style: Theme.of(ctx).textTheme.bodyMedium,
           ),
         ),
@@ -178,7 +178,7 @@ class Updater {
       if (context.mounted) {
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('更新失败：$e')),
+          SnackBar(content: Text(S.tr('更新失败：{e}', {'e': '$e'}))),
         );
       }
     } finally {

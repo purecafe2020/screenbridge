@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/version.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
+import '../core/support.dart';
 import '../core/watermark.dart';
 
 /// 关于页：应用定位、当前版本、授权状态、发展历程时间线。
@@ -50,6 +52,9 @@ class _AboutPageState extends State<AboutPage> {
         break;
       case LicenseResult.invalid:
         _snack(S.tr('授权码无效或已过期'));
+        break;
+      case LicenseResult.limit:
+        _snack(S.tr('这个授权码的激活设备数已达上限（2 台）'));
         break;
     }
   }
@@ -195,6 +200,15 @@ class _AboutPageState extends State<AboutPage> {
                           S.tr('个人学习研究免费使用；商用需授权'),
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                        if (License.current == License.pro)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              S.tr('已绑定本机，卸载重装不影响；可在手机+平板共 2 台设备使用'),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: Colors.green),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -205,6 +219,20 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 客服邮箱：付费/激活遇到问题时的求助入口
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.support_agent_outlined),
+              title: Text(S.tr('付款或激活遇到问题？')),
+              subtitle: const Text(Support.email),
+              trailing: const Icon(Icons.copy_outlined, size: 18),
+              onTap: () async {
+                await Clipboard.setData(const ClipboardData(text: Support.email));
+                if (mounted) _snack(S.tr('客服邮箱已复制'));
+              },
             ),
           ),
           const SizedBox(height: 16),
@@ -382,4 +410,6 @@ final List<_Milestone> _timeline = [
       S.tr('个人免费版锁平台/网盘解析与水印自定义；注册码离线验签打通；注册版可改水印文字或关闭水印。')),
   _Milestone('v0.7.2', '2026-12-06', S.tr('接入 Gumroad 自动验证'),
       S.tr('国外注册码改走 Gumroad 联网验证，区分码无效与网络不通；国内码继续离线验签。')),
+  _Milestone('v0.8.0', '2026-12-07', S.tr('商业化就绪'),
+      S.tr('国内码联网激活一码限2台、卸载重装不占名额；全 App 中英双语补齐；新增客服邮箱；修正 Gumroad 商品 ID。')),
 ];

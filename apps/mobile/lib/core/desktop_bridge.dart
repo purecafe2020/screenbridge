@@ -93,7 +93,7 @@ class DesktopBridge {
       _starting = null;
       if (!completer.isCompleted) {
         completer.completeError(
-          DesktopBridgeException('Java 桥退出，退出码 $code'),
+          DesktopBridgeException(S.tr('Java 桥退出，退出码 {c}', {'c': '$code'})),
         );
       }
     });
@@ -177,7 +177,7 @@ class DesktopBridge {
 
     final body = res.body;
     final i = body.indexOf('|');
-    if (i < 0) throw DesktopBridgeException('桥返回了异常格式：$body');
+    if (i < 0) throw DesktopBridgeException(S.tr('桥返回了异常格式：{b}', {'b': body}));
     final status = body.substring(0, i);
     final payload = body.substring(i + 1);
     if (status == 'ERR') throw DesktopBridgeException(payload);

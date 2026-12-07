@@ -341,6 +341,26 @@ class S {
     '授权码无效或已过期': 'License key invalid or expired',
     '无法连接网络验证，请检查网络后重试':
         'Cannot reach the verification server. Check your connection and try again',
+    '这个授权码的激活设备数已达上限（2 台）':
+        'This license has reached its activation limit (2 devices)',
+    '已绑定本机，卸载重装不影响；可在手机+平板共 2 台设备使用':
+        'Bound to this device (survives reinstall); usable on 2 devices, e.g. phone + tablet',
+    // —— 升级引导 / 更新 / 直链引导（此前遗漏的动态文案）——
+    '流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。\n\n在「关于」页输入授权码即可解锁。':
+        'Platform & cloud-drive parsing is a Pro feature. The free edition fully supports direct TV capture/recording and M3U streams.\n\nEnter a license key on the About page to unlock.',
+    '发现新版本 {v}': 'New version {v} available',
+    '当前版本 {v}，是否更新？': 'Current version {v}. Update now?',
+    '更新失败：{e}': 'Update failed: {e}',
+    '获取播放列表失败：HTTP {c}': 'Failed to fetch playlist: HTTP {c}',
+    '下载分段失败：HTTP {c}': 'Failed to download segment: HTTP {c}',
+    '取画面失败：{e}': 'Failed to capture frame: {e}',
+    '读取播放列表失败：HTTP {c}': 'Failed to read playlist: HTTP {c}',
+    '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
+    '付款或激活遇到问题？': 'Payment or activation issue?',
+    '客服邮箱已复制': 'Support email copied',
+    '{n}（配对）': '{n} (pairing)',
+    'Java 桥退出，退出码 {c}': 'Java bridge exited, code {c}',
+    '桥返回了异常格式：{b}': 'Bridge returned an unexpected format: {b}',
     // —— 水印设置（注册版）——
     '水印设置': 'Watermark settings',
     '自定义/关闭水印是注册版功能': 'Custom / disable watermark is a Pro feature',

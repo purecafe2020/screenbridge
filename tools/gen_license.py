@@ -20,6 +20,7 @@ import argparse
 import base64
 import json
 import time
+import uuid
 
 SECRET = "screenbridge-commercial-2026"
 PREFIX = "SBPRO-"
@@ -58,8 +59,27 @@ def main():
                     help="validity in days; 0 = never expires (default: 365)")
     ap.add_argument("--note", type=str, default="",
                     help="optional note, e.g. buyer email")
+    ap.add_argument("--batch", type=int, default=1,
+                    help="how many keys to generate (default: 1)")
+    ap.add_argument("--out", type=str, default="",
+                    help="write keys to this file, one per line (for card platform import)")
     args = ap.parse_args()
-    print(generate(args.days, args.note))
+
+    if args.batch == 1 and not args.out:
+        print(generate(args.days, args.note))
+        return
+
+    # Batch mode: each key gets a unique note so it is traceable and distinct.
+    pn = (args.note + "-") if args.note else ""
+    keys = [generate(args.days, f"{pn}{uuid.uuid4().hex[:8]}")
+            for _ in range(args.batch)]
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write("\n".join(keys) + "\n")
+        print(f"Wrote {len(keys)} keys to {args.out}")
+    else:
+        for k in keys:
+            print(k)
 
 
 if __name__ == "__main__":

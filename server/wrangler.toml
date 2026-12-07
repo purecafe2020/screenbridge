@@ -1,0 +1,8 @@
+name = "screenbridge-license"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# KV namespace for device-count tracking (created in Cloudflare dashboard).
+[[kv_namespaces]]
+binding = "LICENSE_KV"
+id = "d2ee8a17d6284fcb888d3681457f3737"

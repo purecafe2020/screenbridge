@@ -232,7 +232,7 @@ class HlsRecorder {
         .get(Uri.parse(url))
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
-      throw StreamSourceException('获取播放列表失败：HTTP ${res.statusCode}');
+      throw StreamSourceException(S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
     }
     return res.body;
   }
@@ -242,7 +242,7 @@ class HlsRecorder {
         .get(Uri.parse(url))
         .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) {
-      throw StreamSourceException('下载分段失败：HTTP ${res.statusCode}');
+      throw StreamSourceException(S.tr('下载分段失败：HTTP {c}', {'c': '${res.statusCode}'}));
     }
     return res.bodyBytes;
   }

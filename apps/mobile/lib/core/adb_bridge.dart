@@ -43,7 +43,7 @@ class AdbDevice {
 
   /// 服务名里通常带设备型号，如 "adb-XXXX-YYYY" / "客厅电视"。
   String get displayName =>
-      name.isEmpty ? endpoint : (service.contains('pairing') ? '$name（配对）' : name);
+      name.isEmpty ? endpoint : (service.contains('pairing') ? S.tr('{n}（配对）', {'n': name}) : name);
 }
 
 class AdbDiscovery {
@@ -228,7 +228,7 @@ class AdbBridge {
         final model = await _desktop.connect(host, port);
         return AdbConnectResult(
           model: model,
-          diagnostics: '桌面端直连 $host:$port 成功',
+          diagnostics: S.tr('桌面端直连 {h}:{p} 成功', {'h': host, 'p': '$port'}),
         );
       } on DesktopBridgeException catch (e) {
         throw AdbException(e.message);
