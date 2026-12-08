@@ -1,0 +1,9 @@
+PackageIdentifier: purecafe2020.ScreenBridge
+PackageVersion: <VERSION>
+PackageLocale: zh-CN
+Publisher: purecafe2020
+PackageName: ScreenBridge
+License: Apache-2.0
+ShortDescription: 通过 ADB 无线调试截取 Android TV / 投影画面，电视端零安装
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

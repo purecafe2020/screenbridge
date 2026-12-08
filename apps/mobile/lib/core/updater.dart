@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -15,12 +16,21 @@ class UpdateInfo {
     required this.notes,
     required this.url,
     required this.publishedAt,
+    required this.assetName,
+    this.sumsUrl,
   });
 
   final String version;
   final String notes;
   final String url;
   final String publishedAt;
+
+  /// Release 里的安装包文件名（如 screenbridge-android-v0.15.0.apk）。
+  final String assetName;
+
+  /// SHA256SUMS-<platform>.txt 的下载地址。发版流程随包发布，下载完成后
+  /// 必须校验哈希，不一致就删包并拒绝安装；旧版 Release 没有时跳过校验。
+  final String? sumsUrl;
 }
 
 /// 从 GitHub Releases 检查更新。
@@ -54,15 +64,25 @@ class Updater {
       // 每个平台只找自己能用的安装包，避免 Android 收到桌面包更新提示
       final desktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
       String url = '';
+      String assetName = '';
+      String? sumsUrl;
+      final sumsName = Platform.isAndroid
+          ? 'sha256sums-android.txt'
+          : (Platform.isWindows ? 'sha256sums-windows.txt' : null);
       for (final a in assets) {
         if (a is! Map) continue;
-        final name = (a['name'] as String?)?.toLowerCase() ?? '';
+        final rawName = (a['name'] as String?) ?? '';
+        final name = rawName.toLowerCase();
+        if (sumsName != null && name == sumsName) {
+          sumsUrl = (a['browser_download_url'] as String?) ?? '';
+          continue;
+        }
         final matches = desktop
             ? (name.endsWith('.zip') || name.endsWith('.exe') || name.endsWith('.dmg'))
             : name.endsWith('.apk');
-        if (matches) {
+        if (matches && url.isEmpty) {
           url = (a['browser_download_url'] as String?) ?? '';
-          break;
+          assetName = rawName;
         }
       }
       if (url.isEmpty) return null; // 没有适合本平台的安装包，不提示
@@ -72,10 +92,35 @@ class Updater {
         notes: (body['body'] as String?) ?? '',
         url: url,
         publishedAt: (body['published_at'] as String?) ?? '',
+        assetName: assetName,
+        sumsUrl: (sumsUrl == null || sumsUrl.isEmpty) ? null : sumsUrl,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  /// 下载 SHA256SUMS 并比对安装包哈希。清单里找不到本包条目时视为
+  /// 校验不通过（宁可不装，不能装一个没法确认来源的包）。
+  static Future<bool> _verifySha256(File file, UpdateInfo info) async {
+    final res = await http
+        .get(Uri.parse(info.sumsUrl!))
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return false;
+    String? expected;
+    for (final line in res.body.split(RegExp(r'\r?\n'))) {
+      final parts = line.trim().split(RegExp(r'\s+'));
+      if (parts.length >= 2 && parts[1].replaceAll('*', '') == info.assetName) {
+        expected = parts[0].toLowerCase();
+        break;
+      }
+    }
+    if (expected == null) return false;
+    final digest = await Sha256().hashStream(file.openRead());
+    final actual = digest.bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return actual == expected;
   }
 
   static Future<void> checkAndPrompt(BuildContext context) async {
@@ -158,6 +203,15 @@ class Updater {
         if (total > 0) progress.value = (received / total).clamp(0.0, 1.0);
       }
       await sink.close();
+
+      // 完整性校验：Release 附带 SHA256SUMS 时必须对上，对不上删包拒装
+      if (info.sumsUrl != null) {
+        final ok = await _verifySha256(file, info);
+        if (!ok) {
+          await file.delete().catchError((_) => file);
+          throw StateError(S.tr('更新包校验失败（SHA-256 不一致），已拒绝安装'));
+        }
+      }
 
       if (!context.mounted) return;
       Navigator.of(context).pop();

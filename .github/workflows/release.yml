@@ -1,0 +1,263 @@
+name: release
+
+# One tag = one release for all platforms.
+# - build-windows and build-android run in parallel on their native runners.
+# - Version has a single source: the git tag. Both jobs stamp it into
+#   pubspec.yaml and lib/core/version.dart before building, so the two
+#   files in the repo only carry the last released value for local dev.
+# - Each platform publishes its own SHA256SUMS-<platform>.txt next to the
+#   installer; the in-app updater verifies the hash before installing.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          (Get-Content apps/mobile/pubspec.yaml) -replace '^version: .*', "version: $v" |
+            Set-Content apps/mobile/pubspec.yaml
+          @(
+            '/// 应用版本号。CI 发版时由 git tag 自动生成，请勿手改。'
+            "const String appVersion = '$v';"
+          ) | Set-Content apps/mobile/lib/core/version.dart
+          Write-Host "version stamped: $v"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+
+      - name: Build Java ADB bridge
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File desktop/bridge/build-bridge.ps1
+
+      - name: Flutter pub get
+        working-directory: apps/mobile
+        run: flutter pub get
+
+      - name: Build Windows app
+        working-directory: apps/mobile
+        run: flutter build windows --release
+
+      - name: Bundle bridge next to the exe
+        shell: pwsh
+        run: |
+          $release = "apps/mobile/build/windows/x64/runner/Release"
+          if (-not (Test-Path "$release/bridge")) {
+            New-Item -ItemType Directory -Path "$release/bridge" | Out-Null
+          }
+          Copy-Item "desktop/bridge/out/*" "$release/bridge/" -Recurse -Force
+          Copy-Item "desktop/WINDOWS_README.txt" "$release/" -Force
+          Get-ChildItem "$release/bridge" | Select-Object Name, Length
+
+      - name: Zip release
+        shell: pwsh
+        run: |
+          $release = "apps/mobile/build/windows/x64/runner/Release"
+          Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
+          Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
+
+      - name: Stage Windows artifact + checksum
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path staging -Force | Out-Null
+          $name = "screenbridge-windows-${{ github.ref_name }}.zip"
+          Copy-Item "screenbridge-windows-unsigned.zip" "staging/$name" -Force
+          $hash = (Get-FileHash "staging/$name" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Set-Content "staging/SHA256SUMS-windows.txt"
+          Get-ChildItem staging | Select-Object Name, Length
+
+      - name: Upload unsigned artifact
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-unsigned
+          path: screenbridge-windows-unsigned.zip
+          retention-days: 1
+
+      # SignPath is configured via repository variables/secrets:
+      #   vars.SIGNPATH_ORGANIZATION_ID
+      #   vars.SIGNPATH_PROJECT_SLUG
+      #   vars.SIGNPATH_POLICY_SLUG
+      #   secrets.SIGNPATH_API_TOKEN
+      # If these are not set yet, the workflow still builds an unsigned zip.
+      - name: Submit signing request
+        id: signpath
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+          wait-for-completion: 'true'
+          wait-for-completion-timeout-in-seconds: '1800'
+
+      - name: Upload signed artifact
+        if: ${{ steps.signpath.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-signed
+          path: signed/**
+          retention-days: 7
+
+      - name: Attach signed zip to GitHub Release
+        if: ${{ steps.signpath.outcome == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem -Path "signed" -Recurse -File -Filter "*.zip"
+          if ($files.Count -eq 0) {
+            Write-Host "No signed zip found; skipping attachment"
+            exit 0
+          }
+          gh release upload "${{ github.ref_name }}" $files.FullName --clobber
+
+      # Without SignPath configured, still publish a usable (unsigned)
+      # release. The Android job attaches its APK to the same release.
+      - name: Publish unsigned release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && steps.signpath.outcome != 'success' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = @"
+          ScreenBridge $tag — Android + Windows
+
+          - 手机截图 / 录屏 / 源流录制，电视端零安装
+          - 首次免责声明 + 分设备 ADB 开启指南
+          - 自动浅水印、全屏查看、系统分享
+          - 主机密钥持久化，电视不再反复要授权
+          - 电脑端独立配对
+
+          Windows 需本机 JDK 21；exe 未签名，首次运行点「更多信息 → 仍要运行」。
+          "@
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag staging/* --clobber
+          } else {
+            gh release create $tag staging/* --title $tag --notes $notes
+          }
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sed -i "s/^version: .*/version: $v/" apps/mobile/pubspec.yaml
+          printf '/// 应用版本号。CI 发版时由 git tag 自动生成，请勿手改。\nconst String appVersion = %s;\n' "'$v'" > apps/mobile/lib/core/version.dart
+          echo "version stamped: $v"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+
+      - name: Restore Android signing key
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then
+            echo "ANDROID_KEYSTORE_B64 not set; APK will use debug signing"
+            exit 0
+          fi
+          mkdir -p apps/mobile/signing
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > apps/mobile/signing/screenbridge.jks
+          echo "$ANDROID_KEY_PROPERTIES" > apps/mobile/key.properties
+          echo "signing key restored"
+
+      # Same libmpv pre-download as before (media_kit's own downloader is
+      # single-shot and often throttled on hosted runners).
+      - name: Pre-download libmpv native libs (retry)
+        run: |
+          dir="apps/mobile/build/media_kit_libs_android_video/v1.1.7"
+          mkdir -p "$dir"
+          base="https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.7"
+          fetch() {
+            for attempt in 1 2 3; do
+              curl -sS -L --retry 3 --retry-delay 3 -m 180 -o "$dir/$1" "$base/$1"
+              actual=$(md5sum "$dir/$1" | cut -d' ' -f1)
+              if [ "$actual" = "$2" ]; then echo "$1 OK md5=$actual"; return 0; fi
+              echo "$1 md5 mismatch (got $actual), attempt $attempt"
+              sleep 5
+            done
+            echo "Failed to fetch $1 after 3 attempts"; return 1
+          }
+          fetch default-arm64-v8a.jar  83df25b61193af8fa815e373143ac9af
+          fetch default-armeabi-v7a.jar 22e21526fefc0a2b8f17adbec9f57590
+          fetch default-x86_64.jar     6fa26bf0459b11f1c0b0dbc29e5b940d
+          fetch default-x86.jar        0d742b756dc9d1fcd84ea271d8b68f32
+
+      - name: Flutter pub get
+        working-directory: apps/mobile
+        run: flutter pub get
+
+      - name: Build Android APK
+        working-directory: apps/mobile
+        # arm64 only: covers virtually all TVs/boxes/phones
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Stage APK + checksum
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p staging
+          name="screenbridge-android-${GITHUB_REF_NAME}.apk"
+          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk "staging/$name"
+          (cd staging && sha256sum "$name" > SHA256SUMS-android.txt)
+          ls -la staging
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" staging/* --clobber
+          else
+            gh release create "$tag" staging/* --title "$tag" \
+              --notes "ScreenBridge $tag — Android + Windows（Windows 包由另一构建任务随后附上）"
+          fi

@@ -1,0 +1,9 @@
+# winget 版本清单模板。首次提交时把 <VERSION> 换成实际版本号（如 0.15.0），
+# 三个文件一起放到 microsoft/winget-pkgs 的
+# manifests/p/purecafe2020/ScreenBridge/<VERSION>/ 目录下。
+# 详见本目录 README.md。
+PackageIdentifier: purecafe2020.ScreenBridge
+PackageVersion: <VERSION>
+DefaultLocale: zh-CN
+ManifestType: version
+ManifestVersion: 1.6.0
