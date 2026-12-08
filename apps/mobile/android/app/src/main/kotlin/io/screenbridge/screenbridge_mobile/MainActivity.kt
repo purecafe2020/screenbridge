@@ -5,6 +5,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.screenbridge.screenbridge_mobile.adb.AdbBridge
+import io.screenbridge.screenbridge_mobile.media.MediaBridge
 import io.screenbridge.screenbridge_mobile.storage.StorageBridge
 
 class MainActivity : FlutterActivity() {
@@ -22,6 +23,9 @@ class MainActivity : FlutterActivity() {
         storageBridge = sb
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, StorageBridge.CHANNEL)
             .setMethodCallHandler(sb)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MediaBridge.CHANNEL)
+            .setMethodCallHandler(MediaBridge())
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

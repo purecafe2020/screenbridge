@@ -15,11 +15,13 @@ import '../core/save_location.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
 import '../core/url_history.dart';
+import '../core/video_trim.dart';
 import '../core/watermark.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'share_flow.dart';
+import 'video_trim_page.dart';
 import '../core/l10n.dart';
 
 /// 单窗口的两种状态：播放实时画面 / 查看刚存下的结果。
@@ -654,6 +656,29 @@ class _StreamPageState extends State<StreamPage> {
                         ),
                       ),
                     ),
+                    if (_previewIsVideo && VideoTrimmer.isSupported) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final trimmed = await VideoTrimPage.show(
+                                context, _resultPath!);
+                            if (trimmed == null || !mounted) return;
+                            ShareFlow.show(
+                              context,
+                              path: trimmed.path,
+                              bytes: trimmed.coverBytes ?? _previewBytes,
+                              isVideo: true,
+                              source: S.tr('源流'),
+                            );
+                          },
+                          icon: const Icon(Icons.content_cut,
+                              size: 18, color: Colors.white),
+                          label: Text(S.tr('剪辑'),
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                      ),
+                    ],
                     if (!_previewIsVideo && _previewBytes != null) ...[
                       const SizedBox(width: 8),
                       Expanded(

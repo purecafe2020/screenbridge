@@ -9,9 +9,11 @@ import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import '../core/license.dart';
 import '../core/save_location.dart';
+import '../core/video_trim.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'share_flow.dart';
+import 'video_trim_page.dart';
 import 'guide_page.dart';
 import '../core/l10n.dart';
 
@@ -375,6 +377,27 @@ class _DevicePageState extends State<DevicePage> {
                             }
                           },
                         ),
+                        if (_mediaKind == 'video' && VideoTrimmer.isSupported) ...[
+                          const SizedBox(width: 8),
+                          _overlayButton(
+                            icon: Icons.content_cut,
+                            label: S.tr('剪辑'),
+                            onTap: () async {
+                              final p = _lastPath;
+                              if (p == null || p.isEmpty) return;
+                              final trimmed =
+                                  await VideoTrimPage.show(context, p);
+                              if (trimmed == null || !mounted) return;
+                              ShareFlow.show(
+                                context,
+                                path: trimmed.path,
+                                bytes: trimmed.coverBytes ?? _previewBytes,
+                                isVideo: true,
+                                source: S.tr('直连大屏'),
+                              );
+                            },
+                          ),
+                        ],
                         if (_mediaKind != 'video' && _previewBytes != null) ...[
                           const SizedBox(width: 8),
                           _overlayButton(
