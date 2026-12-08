@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -47,6 +48,11 @@ class License {
   // 正式公钥；当前是测试密钥，私钥未用于任何生产发卡。
   static const String _publicKeyB64 =
       'VItbwt76VfvWvlAmvdvz0r72otZreb3A/sB/Q6GZvZk=';
+
+  /// 测试专用：临时替换验签公钥（让单测继续用测试密钥签的码），
+  /// 生产代码不要赋值。
+  @visibleForTesting
+  static String? publicKeyOverride;
   // v1 旧码全面停用时间（UTC）。此前仅允许联网服务端激活。
   static final int _legacySunsetUtc =
       DateTime.utc(2027, 6, 1).millisecondsSinceEpoch ~/ 1000;
@@ -238,7 +244,7 @@ class License {
     try {
       final algo = Ed25519();
       final publicKey = SimplePublicKey(
-        base64.decode(_publicKeyB64),
+        base64.decode(publicKeyOverride ?? _publicKeyB64),
         type: KeyPairType.ed25519,
       );
       final ok = await algo.verify(

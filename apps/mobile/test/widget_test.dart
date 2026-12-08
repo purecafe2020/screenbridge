@@ -162,8 +162,16 @@ low.m3u8
   });
 
   group('注册码生成↔验证闭环', () {
-    // 以下 v2 码由 tools/gen_license.py 用测试密钥产出（测试公钥已内嵌在
-    // license.dart），验证 Python 发卡与 Dart Ed25519 验签跨实现一致。
+    // 以下 v2 码由 tools/gen_license.py 用测试密钥产出；正式公钥替换进
+    // license.dart 后，本组用例通过 publicKeyOverride 继续用测试公钥验签，
+    // 验证 Python 发卡与 Dart Ed25519 验签跨实现一致。
+    setUp(() {
+      License.publicKeyOverride =
+          'VItbwt76VfvWvlAmvdvz0r72otZreb3A/sB/Q6GZvZk=';
+    });
+    tearDown(() {
+      License.publicKeyOverride = null;
+    });
     test('Python 生成的有效 v2 码能被 App 接受', () async {
       const code = 'SBPRO2-eyJleHAiOjE4MjgyNjY3NTYsImp0aSI6ImNkOGVkNjZhNDBlOCIsIm5vdGUiOiJjcm9zcy10ZXN0In0.h9BSWB2RncmQ6UtKCWU-atQAgGqAaHScUn74a3UTC3FuzCp15qNiXkSjyrQQg7qsaG_jfzhuEhyCGpd-yD2_DQ';
       expect(await License.verify(code), isTrue);
