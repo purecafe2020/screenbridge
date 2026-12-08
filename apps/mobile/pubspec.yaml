@@ -12,6 +12,8 @@ dependencies:
 
   gal: ^2.3.0
   http: ^1.2.0
+  # Ed25519 verification for SBPRO2 license keys (pure Dart, no native code).
+  cryptography: ^2.7.0
   image_picker: ^1.2.4
   path_provider: ^2.1.0
 

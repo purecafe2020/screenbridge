@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -14,13 +15,15 @@ enum LicenseResult { ok, invalid, offline, limit, offlineActivated }
 
 /// 授权码：个人免费 + 注册版（国内码 + Gumroad 码并存）。
 ///
-/// - `SBPRO-...`：国内码（tools/gen_license.py 生成）。首次激活必须联网，
-///   走服务端绑定设备（一码限 2 台）；验证通过后本地存凭证，断网也能用。
+/// - `SBPRO2-...`：现行国内码（tools/gen_license.py 生成，Ed25519 签名）。
+///   私钥只存在于发卡机本地，App 与服务端只内嵌公钥验签，无法伪造。
+///   首次激活联网走服务端绑定设备（一码限 2 台）；验签是真密码学验证，
+///   因此断网时允许离线激活兜底。
+/// - `SBPRO-...`：v1 旧码（过渡期）。其共享密钥曾随源码公开，已视为泄露：
+///   App 不再内置密钥、不做本地验签、更不允许离线激活，只能联网由服务端
+///   验签 + 设备计数放行；2027-06-01 起全面停用（_legacySunsetUtc）。
 /// - Gumroad 码：国外全自动，联网调 Gumroad 验证接口，成功后本地缓存。
 ///
-/// 诚实说明：
-/// - 国内码的签名算法内置在 App，可被逆向——它是"划清边界 + 设备计数"的
-///   诚实系统，不是密码学防伪。真正防转发靠服务端计数 + 发卡平台一码一卖。
 /// - 设备标识存本地（卸载重装会变，算新设备）；如需释放名额，服务端 KV 可清。
 class License {
   License._();
@@ -37,8 +40,16 @@ class License {
   static bool sourceNeedsPro(int sourceIndex) => sourceIndex >= 1;
 
   // —— 国内码 ——
-  static const String _prefix = 'SBPRO-';
-  static const String _secret = 'screenbridge-commercial-2026';
+  static const String _prefixV2 = 'SBPRO2-';
+  static const String _prefixV1 = 'SBPRO-';
+  // Ed25519 公钥（raw 32 字节，base64）。只能验签、不能签发，公开无妨。
+  // TODO(发卡人): 上线前替换为 tools/gen_license.py --gen-keypair 生成的
+  // 正式公钥；当前是测试密钥，私钥未用于任何生产发卡。
+  static const String _publicKeyB64 =
+      'VItbwt76VfvWvlAmvdvz0r72otZreb3A/sB/Q6GZvZk=';
+  // v1 旧码全面停用时间（UTC）。此前仅允许联网服务端激活。
+  static final int _legacySunsetUtc =
+      DateTime.utc(2027, 6, 1).millisecondsSinceEpoch ~/ 1000;
   static const String _activationUrl =
       'https://screenbridge-license.weidongpei.workers.dev/activate';
   static const String _serverMark = 'SBSRV|'; // 服务端验证通过的本地凭证
@@ -59,11 +70,20 @@ class License {
       if (raw.startsWith(_gumroadMark)) {
         current = pro; // Gumroad 已联网验证过的缓存
       } else if (raw.startsWith(_serverMark)) {
-        // 服务端验证过的凭证：本地再验签一次（防凭证被改/过期），断网也放行
-        if (verify(raw.substring(_serverMark.length))) current = pro;
+        // 服务端验证过的凭证：v2 本地再验签一次（防凭证被改/过期），断网也放行；
+        // v1 凭证的完整性在激活时已由服务端确立，本地只查格式与过期（且受日落约束）
+        final code = raw.substring(_serverMark.length);
+        if (await verify(code)) {
+          current = pro;
+        } else if (isLegacy(code) &&
+            !_legacySunsetPassed() &&
+            _payloadNotExpired(code)) {
+          current = pro;
+        }
       } else if (raw.startsWith(_offlineMark)) {
-        // 离线激活凭证：本地验签通过即放行（国内连不上服务器时的兜底）
-        if (verify(raw.substring(_offlineMark.length))) current = pro;
+        // 离线激活凭证：只有 v2（真 Ed25519 验签）才放行；
+        // v1 离线凭证曾可伪造，一律作废，需联网重新激活
+        if (await verify(raw.substring(_offlineMark.length))) current = pro;
       }
     } catch (_) {}
   }
@@ -73,9 +93,12 @@ class License {
     final cleaned = code.trim();
     if (cleaned.isEmpty) return LicenseResult.invalid;
 
-    if (cleaned.startsWith(_prefix)) {
-      // 国内码：先本地验签（快速拒绝伪造/过期，省一次联网），再服务端绑定设备
-      if (!verify(cleaned)) return LicenseResult.invalid;
+    if (cleaned.startsWith(_prefixV2) || cleaned.startsWith(_prefixV1)) {
+      final legacy = isLegacy(cleaned);
+      if (legacy && _legacySunsetPassed()) return LicenseResult.invalid;
+      // v2：先本地验签（快速拒绝伪造/过期，省一次联网），再服务端绑定设备。
+      // v1：本地无法可信验签（密钥已泄露），直接交服务端裁决。
+      if (!legacy && !await verify(cleaned)) return LicenseResult.invalid;
       final devId = await _deviceId();
       try {
         final res = await http
@@ -86,6 +109,8 @@ class License {
             )
             .timeout(const Duration(seconds: 8));
         if (res.statusCode >= 500) {
+          // 服务端故障：v2 已通过真验签，可降级离线激活；v1 不行
+          if (legacy) return LicenseResult.offline;
           await _save('$_offlineMark$cleaned');
           current = pro;
           return LicenseResult.offlineActivated;
@@ -99,15 +124,18 @@ class License {
         if (body['reason'] == 'limit') return LicenseResult.limit;
         return LicenseResult.invalid;
       } on TimeoutException {
-        // 国内网络连不上服务器：本地验签已通过，降级为离线激活，不挡用户
+        if (legacy) return LicenseResult.offline;
+        // v2 本地验签已通过，降级为离线激活，不挡用户
         await _save('$_offlineMark$cleaned');
         current = pro;
         return LicenseResult.offlineActivated;
       } on SocketException {
+        if (legacy) return LicenseResult.offline;
         await _save('$_offlineMark$cleaned');
         current = pro;
         return LicenseResult.offlineActivated;
       } catch (_) {
+        if (legacy) return LicenseResult.offline;
         await _save('$_offlineMark$cleaned');
         current = pro;
         return LicenseResult.offlineActivated;
@@ -154,17 +182,21 @@ class License {
     }
   }
 
-  /// 本地验签（供单测与生成工具对照；服务端用同一算法）。
-  static bool verify(String code) {
-    if (!code.startsWith(_prefix)) return false;
-    final body = code.substring(_prefix.length);
-    final dot = body.lastIndexOf('.');
-    if (dot <= 0) return false;
-    final payload = body.substring(0, dot);
-    final sig = body.substring(dot + 1);
-    if (sig != _sign(payload)) return false;
+  /// 是否是 v1 旧码（SBPRO- 前缀但不是 SBPRO2-）。
+  static bool isLegacy(String code) =>
+      code.startsWith(_prefixV1) && !code.startsWith(_prefixV2);
+
+  static bool _legacySunsetPassed() =>
+      DateTime.now().millisecondsSinceEpoch ~/ 1000 > _legacySunsetUtc;
+
+  /// 解码任一版本码的 payload 并检查过期（不验签，供 v1 凭证本地完整性检查）。
+  static bool _payloadNotExpired(String code) {
     try {
-      var padded = payload;
+      final body = code.substring(
+          code.startsWith(_prefixV2) ? _prefixV2.length : _prefixV1.length);
+      final dot = body.lastIndexOf('.');
+      if (dot <= 0) return false;
+      var padded = body.substring(0, dot);
       while (padded.length % 4 != 0) {
         padded += '=';
       }
@@ -175,21 +207,49 @@ class License {
           DateTime.now().millisecondsSinceEpoch ~/ 1000 > exp) {
         return false;
       }
+      return true;
     } catch (_) {
       return false;
     }
-    return true;
   }
 
-  static String signForGenerate(String payloadBase64) => _sign(payloadBase64);
-
-  static String _sign(String input) {
-    var h = 5381;
-    final s = '$input$_secret';
-    for (final c in s.codeUnits) {
-      h = ((h << 5) + h + c) & 0x7fffffff;
+  static List<int>? _b64UrlDecode(String s) {
+    try {
+      var padded = s;
+      while (padded.length % 4 != 0) {
+        padded += '=';
+      }
+      return base64Url.decode(padded);
+    } catch (_) {
+      return null;
     }
-    return h.toRadixString(36);
+  }
+
+  /// 本地验签：仅 v2（Ed25519）可在本地可信验证；v1 一律返回 false，
+  /// 其裁决权在服务端（见 activate 的 legacy 分支）。
+  static Future<bool> verify(String code) async {
+    if (!code.startsWith(_prefixV2)) return false;
+    final body = code.substring(_prefixV2.length);
+    final dot = body.lastIndexOf('.');
+    if (dot <= 0) return false;
+    final payload = body.substring(0, dot);
+    final sigBytes = _b64UrlDecode(body.substring(dot + 1));
+    if (sigBytes == null || sigBytes.length != 64) return false;
+    try {
+      final algo = Ed25519();
+      final publicKey = SimplePublicKey(
+        base64.decode(_publicKeyB64),
+        type: KeyPairType.ed25519,
+      );
+      final ok = await algo.verify(
+        utf8.encode(payload),
+        signature: Signature(sigBytes, publicKey: publicKey),
+      );
+      if (!ok) return false;
+    } catch (_) {
+      return false;
+    }
+    return _payloadNotExpired(code);
   }
 
   /// 设备标识：优先用原生 ANDROID_ID（卸载重装不变，正好绑定手机+平板两台）；

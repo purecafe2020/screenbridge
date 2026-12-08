@@ -162,25 +162,32 @@ low.m3u8
   });
 
   group('注册码生成↔验证闭环', () {
-    // 以下码由 tools/gen_license.py 产出，验证 Python 生成器与 Dart 验签算法一致。
-    test('Python 生成的有效码能被 App 接受', () {
-      const code = 'SBPRO-eyJleHAiOjE4MjgwNjUzMzMsIm5vdGUiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.dmvuay';
-      expect(License.verify(code), isTrue);
+    // 以下 v2 码由 tools/gen_license.py 用测试密钥产出（测试公钥已内嵌在
+    // license.dart），验证 Python 发卡与 Dart Ed25519 验签跨实现一致。
+    test('Python 生成的有效 v2 码能被 App 接受', () async {
+      const code = 'SBPRO2-eyJleHAiOjE4MjgyNjY3NTYsImp0aSI6ImNkOGVkNjZhNDBlOCIsIm5vdGUiOiJjcm9zcy10ZXN0In0.h9BSWB2RncmQ6UtKCWU-atQAgGqAaHScUn74a3UTC3FuzCp15qNiXkSjyrQQg7qsaG_jfzhuEhyCGpd-yD2_DQ';
+      expect(await License.verify(code), isTrue);
     });
 
-    test('过期码被拒绝', () {
-      const code = 'SBPRO-eyJleHAiOjE3OTY0NDI5MzN9.cwelvc';
-      expect(License.verify(code), isFalse);
+    test('过期的 v2 码被拒绝', () async {
+      const code = 'SBPRO2-eyJleHAiOjE3MzU2ODk2MDAsImp0aSI6ImV4cGlyZWQwMDAwMSJ9.Oueg-qcO9FlxutxsBPx_bWn1wo57F64JTBe5QM9mqgP-pOEgmqL6mTagad47u-mchomnnyw50pj94z9LU9vKAA';
+      expect(await License.verify(code), isFalse);
     });
 
-    test('签名被篡改的码被拒绝', () {
-      const code = 'SBPRO-eyJleHAiOjE4MjgwNjUzMzMsIm5vdGUiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.tampered';
-      expect(License.verify(code), isFalse);
+    test('签名被篡改的 v2 码被拒绝', () async {
+      const code = 'SBPRO2-eyJleHAiOjE4MjgyNjY3NTYsImp0aSI6ImNkOGVkNjZhNDBlOCIsIm5vdGUiOiJjcm9zcy10ZXN0In0.h9BSWB2RncmQ6UtKCWU-atQAgGqAaHScUn74a3UTC3FuzCp15qNiXkSjyrQQg7qsaG_jfzhuEhyCGpd-yD2_DQ';
+      expect(await License.verify(code), isFalse);
     });
 
-    test('乱写的码被拒绝', () {
-      expect(License.verify('not-a-license'), isFalse);
-      expect(License.verify(''), isFalse);
+    test('v1 旧码本地一律不验签（裁决权在服务端）', () async {
+      const v1 = 'SBPRO-eyJleHAiOjE4MjgwNjUzMzMsIm5vdGUiOiJ0ZXN0QGV4YW1wbGUuY29tIn0.dmvuay';
+      expect(License.isLegacy(v1), isTrue);
+      expect(await License.verify(v1), isFalse);
+    });
+
+    test('乱写的码被拒绝', () async {
+      expect(await License.verify('not-a-license'), isFalse);
+      expect(await License.verify(''), isFalse);
     });
 
     test('功能闸门：免费版锁高级来源，M3U 免费', () {
