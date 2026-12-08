@@ -1,5 +1,17 @@
 import 'package:flutter/material.dart';
 
+/// 话题在文案里的写法，按平台惯例分三种。
+enum CaptionStyle {
+  /// 纯文本：话题直接跟在正文后（微信/QQ/X/YouTube 等）。
+  plain,
+
+  /// #话题（抖音/小红书/Instagram 等）。
+  hashTag,
+
+  /// #话题#（微博）。
+  hashPair,
+}
+
 /// 分发渠道定义。
 ///
 /// 诚实边界（写进界面）：国内平台与多数海外平台都不向第三方开放"直接发布"接口，
@@ -17,6 +29,9 @@ class ShareChannel {
     this.webUrl,
     this.noteZh = '',
     this.noteEn = '',
+    this.captionStyle = CaptionStyle.plain,
+    this.imageAspect,
+    this.videoAspect,
   });
 
   final String id;
@@ -29,6 +44,16 @@ class ShareChannel {
   final String? webUrl; // PC 端 / App 未装时打开网页版发布页
   final String noteZh;
   final String noteEn;
+
+  /// 文案里话题的写法（按平台惯例）。
+  final CaptionStyle captionStyle;
+
+  /// 该平台推荐的图片比例（宽/高），null = 不挑比例、用原图。
+  /// 是「推荐」而非平台硬性限制，界面上要如实标注；一键分发据此生成变体。
+  final double? imageAspect;
+
+  /// 该平台推荐的视频比例（宽/高），null = 不挑比例。
+  final double? videoAspect;
 
   String name(String lang) => lang == 'zh' ? nameZh : nameEn;
   String note(String lang) => lang == 'zh' ? noteZh : noteEn;
@@ -76,6 +101,7 @@ const List<ShareChannel> shareChannels = [
     domestic: true,
     androidPackage: 'com.sina.weibo',
     webUrl: 'https://weibo.com',
+    captionStyle: CaptionStyle.hashPair,
   ),
   ShareChannel(
     id: 'xhs',
@@ -86,6 +112,8 @@ const List<ShareChannel> shareChannels = [
     domestic: true,
     androidPackage: 'com.xingin.xhs',
     webUrl: 'https://creator.xiaohongshu.com',
+    captionStyle: CaptionStyle.hashTag,
+    imageAspect: 3 / 4,
   ),
   ShareChannel(
     id: 'douyin',
@@ -96,6 +124,8 @@ const List<ShareChannel> shareChannels = [
     domestic: true,
     androidPackage: 'com.ss.android.ugc.aweme',
     webUrl: 'https://creator.douyin.com',
+    captionStyle: CaptionStyle.hashTag,
+    videoAspect: 9 / 16,
   ),
   ShareChannel(
     id: 'bilibili',
@@ -106,6 +136,7 @@ const List<ShareChannel> shareChannels = [
     domestic: true,
     androidPackage: 'tv.danmaku.bili',
     webUrl: 'https://member.bilibili.com/platform/upload',
+    videoAspect: 16 / 9,
   ),
   // —— 海外 ——
   ShareChannel(
@@ -137,6 +168,8 @@ const List<ShareChannel> shareChannels = [
     domestic: false,
     androidPackage: 'com.instagram.android',
     webUrl: 'https://www.instagram.com',
+    captionStyle: CaptionStyle.hashTag,
+    imageAspect: 4 / 5,
   ),
   ShareChannel(
     id: 'threads',
@@ -157,6 +190,7 @@ const List<ShareChannel> shareChannels = [
     domestic: false,
     androidPackage: 'com.google.android.youtube',
     webUrl: 'https://studio.youtube.com',
+    videoAspect: 16 / 9,
     noteZh: '视频更适合 YouTube',
     noteEn: 'Video fits YouTube better',
   ),

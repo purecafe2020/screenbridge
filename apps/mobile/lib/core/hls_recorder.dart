@@ -5,54 +5,105 @@ import 'package:http/http.dart' as http;
 import '../core/l10n.dart';
 import 'hls_playlist.dart';
 
-/// 从 M3U 播放列表里解析出的一个频道。
+/// 从播放列表里解析出的一个频道。
 class StreamChannel {
-  const StreamChannel({required this.name, required this.url, this.group = ''});
+  const StreamChannel({
+    required this.name,
+    required this.url,
+    this.group = '',
+    this.logo = '',
+    this.tvgId = '',
+  });
 
   final String name;
   final String url;
   final String group;
+
+  /// 台标地址（EXTINF 的 tvg-logo），可空。
+  final String logo;
+
+  /// EPG 关联 id（EXTINF 的 tvg-id），可空。
+  final String tvgId;
 }
 
-/// 解析 M3U/M3U8 文本。
+/// parseM3uFull 的结果：频道列表 + 列表头声明的 EPG 地址（x-tvg-url）。
+class M3uParseResult {
+  const M3uParseResult(this.channels, {this.epgUrl});
+  final List<StreamChannel> channels;
+  final String? epgUrl;
+}
+
+/// 把 #EXTINF 行的「属性段」与「显示名」分开：显示名从第一个不在
+/// 引号内的逗号之后开始（属性值里可以带逗号，旧实现用 lastIndexOf
+/// 会在频道名或属性值含逗号时切错）。返回 (属性原文, 显示名)。
+(String, String) _splitExtinf(String rest) {
+  var inQuotes = false;
+  for (var i = 0; i < rest.length; i++) {
+    final ch = rest[i];
+    if (ch == '"') inQuotes = !inQuotes;
+    if (ch == ',' && !inQuotes) {
+      return (rest.substring(0, i), rest.substring(i + 1).trim());
+    }
+  }
+  return (rest, '');
+}
+
+/// 解析 M3U/M3U8 文本（完整版）：频道（含 tvg-logo / tvg-id / 分组）
+/// + 列表头声明的 EPG 地址。
 ///
 /// 支持两种形态：
 /// 1. #EXTINF 频道列表（IPTV 服务商给的播放列表）
 /// 2. #EXT-X-STREAM-INF master playlist（单个视频的多码率清单）
-List<StreamChannel> parseM3u(String body, String baseUrl) {
+M3uParseResult parseM3uFull(String body, String baseUrl) {
   final lines = body
       .split(RegExp(r'\r?\n'))
       .map((e) => e.trim())
       .where((e) => e.isNotEmpty)
       .toList(growable: false);
 
+  String? epgUrl;
   final channels = <StreamChannel>[];
   String? pendingName;
-  String? pendingGroup;
+  var pendingGroup = '';
+  var pendingLogo = '';
+  var pendingTvgId = '';
+  var pendingExtGrp = '';
 
-  for (var i = 0; i < lines.length; i++) {
-    final line = lines[i];
-    if (line.startsWith('#EXTINF:')) {
-      var rest = line.substring('#EXTINF:'.length);
-      // #EXTINF:-1 tvg-name="xxx" group-title="yyy",频道名
-      final comma = rest.lastIndexOf(',');
-      if (comma >= 0) rest = rest.substring(comma + 1);
-      pendingName = rest.trim();
-      final g = RegExp(r'group-title="([^"]*)"').firstMatch(line);
-      pendingGroup = g?.group(1) ?? '';
+  for (final line in lines) {
+    if (line.startsWith('#EXTM3U')) {
+      final attrs = parseTagAttributes(line.substring('#EXTM3U'.length));
+      epgUrl = attrs['x-tvg-url'] ?? attrs['url-tvg'];
       continue;
     }
-
+    if (line.startsWith('#EXTINF:')) {
+      final rest = line.substring('#EXTINF:'.length);
+      final (attrText, name) = _splitExtinf(rest);
+      final attrs = parseTagAttributes(attrText);
+      pendingName = name.isNotEmpty ? name : (attrs['tvg-name'] ?? '');
+      pendingGroup = attrs['group-title'] ?? '';
+      pendingLogo = attrs['tvg-logo'] ?? '';
+      pendingTvgId = attrs['tvg-id'] ?? '';
+      continue;
+    }
+    if (line.startsWith('#EXTGRP:')) {
+      pendingExtGrp = line.substring('#EXTGRP:'.length).trim();
+      continue;
+    }
     if (line.startsWith('#')) continue;
     if (pendingName == null) continue;
 
     channels.add(StreamChannel(
       name: pendingName,
       url: resolveUrl(baseUrl, line),
-      group: pendingGroup ?? '',
+      group: pendingGroup.isNotEmpty ? pendingGroup : pendingExtGrp,
+      logo: pendingLogo.isEmpty ? '' : resolveUrl(baseUrl, pendingLogo),
+      tvgId: pendingTvgId,
     ));
     pendingName = null;
-    pendingGroup = null;
+    pendingGroup = '';
+    pendingLogo = '';
+    pendingTvgId = '';
+    pendingExtGrp = '';
   }
 
   if (channels.isEmpty && lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
@@ -60,7 +111,109 @@ List<StreamChannel> parseM3u(String body, String baseUrl) {
     channels.add(StreamChannel(name: S.tr('主视频'), url: ''));
   }
 
+  return M3uParseResult(channels, epgUrl: epgUrl);
+}
+
+/// 解析 M3U/M3U8 文本（兼容旧签名，只取频道列表）。
+List<StreamChannel> parseM3u(String body, String baseUrl) =>
+    parseM3uFull(body, baseUrl).channels;
+
+/// 解析国内 IPTV 圈通用的 TXT 播单：
+///   分组名,#genre#
+///   频道名,http://...
+/// 也兼容无分组的「名称,地址」逐行列表。逗号取第一个（名称不含逗号，
+/// 地址整体保留，因为地址里可能带逗号参数）。
+List<StreamChannel> parseTxtPlaylist(String body, String baseUrl) {
+  final channels = <StreamChannel>[];
+  var group = '';
+  for (final raw in body.split(RegExp(r'\r?\n'))) {
+    final line = raw.trim();
+    if (line.isEmpty || line.startsWith('#EXT')) continue;
+    if (line.endsWith(',#genre#')) {
+      group = line.substring(0, line.length - ',#genre#'.length).trim();
+      continue;
+    }
+    final comma = line.indexOf(',');
+    if (comma <= 0) continue;
+    final name = line.substring(0, comma).trim();
+    final url = line.substring(comma + 1).trim();
+    if (name.isEmpty || !_looksLikeStreamUrl(url)) continue;
+    channels.add(StreamChannel(
+      name: name,
+      url: resolveUrl(baseUrl, url),
+      group: group,
+    ));
+  }
   return channels;
+}
+
+bool _looksLikeStreamUrl(String url) {
+  final lower = url.toLowerCase();
+  return lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('rtmp://') ||
+      lower.startsWith('rtsp://') ||
+      lower.startsWith('udp://') ||
+      lower.startsWith('rtp://');
+}
+
+/// 按内容嗅探播单格式：以 #EXTM3U/#EXTINF 开头走 M3U，否则试 TXT。
+/// 返回空列表表示两种格式都不像。
+List<StreamChannel> parseAnyPlaylist(String body, String baseUrl) {
+  final head = body.trimLeft();
+  if (head.startsWith('#EXTM3U') || head.startsWith('#EXTINF')) {
+    return parseM3u(body, baseUrl);
+  }
+  final txt = parseTxtPlaylist(body, baseUrl);
+  if (txt.isNotEmpty) return txt;
+  return parseM3u(body, baseUrl);
+}
+
+/// 批量探测频道可用性与延迟（健康检查）：返回 url → 延迟毫秒，
+/// 不可用为 null。只发 HEAD（个别服务器拒绝 HEAD 时回退到 GET 只读响应头），
+/// 并发 [concurrency] 路，单路超时 [timeout]。不下载媒体内容。
+Future<Map<String, int?>> probeChannels(
+  List<StreamChannel> channels, {
+  int concurrency = 6,
+  Duration timeout = const Duration(seconds: 6),
+  http.Client? client,
+}) async {
+  final own = client ?? http.Client();
+  final result = <String, int?>{};
+  final queue = channels.where((c) => c.url.isNotEmpty).toList();
+  var index = 0;
+
+  Future<void> worker() async {
+    while (index < queue.length) {
+      final ch = queue[index++];
+      result[ch.url] = await _probeOne(own, ch.url, timeout);
+    }
+  }
+
+  await Future.wait(List.generate(
+    concurrency.clamp(1, 16),
+    (_) => worker(),
+  ));
+  if (client == null) own.close();
+  return result;
+}
+
+Future<int?> _probeOne(http.Client client, String url, Duration timeout) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  final sw = Stopwatch()..start();
+  try {
+    final head = await client.head(uri).timeout(timeout);
+    if (head.statusCode < 400) return sw.elapsedMilliseconds;
+    if (head.statusCode == 405 || head.statusCode == 501) {
+      final get = await client
+          .get(uri, headers: {'Range': 'bytes=0-0'}).timeout(timeout);
+      return get.statusCode < 400 ? sw.elapsedMilliseconds : null;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
 }
 
 /// 从 master playlist 中选出带宽最高的变体。

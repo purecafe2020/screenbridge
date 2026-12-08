@@ -56,7 +56,7 @@ class MediaPlaylist {
 /// METHOD=AES-128,URI="https://...",IV=0x1234
 Map<String, String> parseTagAttributes(String text) {
   final out = <String, String>{};
-  final re = RegExp(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)');
+  final re = RegExp(r'([A-Za-z0-9-]+)=("[^"]*"|[^,]*)');
   for (final m in re.allMatches(text)) {
     var v = m.group(2)!;
     if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
@@ -208,4 +208,109 @@ Future<Uint8List> decryptAes128Segment(
     secretKey: SecretKey(keyBytes),
   );
   return Uint8List.fromList(clear);
+}
+
+/// master playlist 的一个视频变体。
+class VariantInfo {
+  const VariantInfo({
+    required this.url,
+    required this.bandwidth,
+    this.width = 0,
+    this.height = 0,
+    this.codecs = '',
+    this.audioGroup = '',
+    this.subtitlesGroup = '',
+  });
+
+  final String url;
+  final int bandwidth;
+  final int width;
+  final int height;
+  final String codecs;
+  final String audioGroup;
+  final String subtitlesGroup;
+}
+
+/// master playlist 的一条附加轨道（音频或字幕）。
+class MediaRendition {
+  const MediaRendition({
+    required this.type,
+    required this.groupId,
+    required this.name,
+    this.language = '',
+    this.isDefault = false,
+    this.url = '',
+  });
+
+  final String type; // AUDIO / SUBTITLES
+  final String groupId;
+  final String name;
+  final String language;
+  final bool isDefault;
+  final String url; // 字幕/音频自身的播单地址，可空（内嵌）
+}
+
+/// master playlist 全貌：变体 + 音轨 + 字幕轨。
+/// 旧逻辑只会「选最高码率」，多音轨/多字幕的源选不了——解析层先补齐，
+/// 播放与录制随后就能按用户的选择走（见路线图方向一）。
+class MasterPlaylistInfo {
+  const MasterPlaylistInfo({
+    required this.variants,
+    required this.audio,
+    required this.subtitles,
+  });
+
+  final List<VariantInfo> variants;
+  final List<MediaRendition> audio;
+  final List<MediaRendition> subtitles;
+
+  bool get isMaster => variants.isNotEmpty;
+}
+
+MasterPlaylistInfo parseMasterPlaylist(String body, String baseUrl) {
+  final variants = <VariantInfo>[];
+  final audio = <MediaRendition>[];
+  final subtitles = <MediaRendition>[];
+  Map<String, String>? pendingVariant;
+
+  for (final raw in body.split(RegExp(r'\r?\n'))) {
+    final line = raw.trim();
+    if (line.startsWith('#EXT-X-MEDIA:')) {
+      final attrs = parseTagAttributes(line.substring('#EXT-X-MEDIA:'.length));
+      final type = attrs['TYPE'] ?? '';
+      if (type != 'AUDIO' && type != 'SUBTITLES') continue;
+      final r = MediaRendition(
+        type: type,
+        groupId: attrs['GROUP-ID'] ?? '',
+        name: attrs['NAME'] ?? '',
+        language: attrs['LANGUAGE'] ?? '',
+        isDefault: attrs['DEFAULT'] == 'YES',
+        url: (attrs['URI'] ?? '').isEmpty
+            ? ''
+            : resolveUrl(baseUrl, attrs['URI']!),
+      );
+      (type == 'AUDIO' ? audio : subtitles).add(r);
+      continue;
+    }
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      pendingVariant =
+          parseTagAttributes(line.substring('#EXT-X-STREAM-INF:'.length));
+      continue;
+    }
+    if (line.startsWith('#') || line.isEmpty) continue;
+    if (pendingVariant != null) {
+      final res = (pendingVariant['RESOLUTION'] ?? '').split('x');
+      variants.add(VariantInfo(
+        url: resolveUrl(baseUrl, line),
+        bandwidth: int.tryParse(pendingVariant['BANDWIDTH'] ?? '') ?? 0,
+        width: res.length == 2 ? int.tryParse(res[0]) ?? 0 : 0,
+        height: res.length == 2 ? int.tryParse(res[1]) ?? 0 : 0,
+        codecs: pendingVariant['CODECS'] ?? '',
+        audioGroup: pendingVariant['AUDIO'] ?? '',
+        subtitlesGroup: pendingVariant['SUBTITLES'] ?? '',
+      ));
+      pendingVariant = null;
+    }
+  }
+  return MasterPlaylistInfo(variants: variants, audio: audio, subtitles: subtitles);
 }
