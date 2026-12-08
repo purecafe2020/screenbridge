@@ -19,7 +19,9 @@ class StreamPlayer {
   }
 
   /// 打开一个流地址并开始播放。master playlist 由 libmpv 自己选码率。
-  Future<void> open(String url) => player.open(Media(url));
+  /// [headers] 透传给 libmpv（如 B 站 CDN 要求的 Referer 防盗链头）。
+  Future<void> open(String url, {Map<String, String>? headers}) =>
+      player.open(Media(url, httpHeaders: headers));
 
   Future<void> play() => player.play();
   Future<void> pause() => player.pause();

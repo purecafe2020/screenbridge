@@ -243,7 +243,7 @@ class _StreamPageState extends State<StreamPage> {
       _status = S.tr('正在连接「{name}」…', {'name': c.name});
     });
     try {
-      await player.open(url);
+      await player.open(url, headers: c.headers.isEmpty ? null : c.headers);
       await player.play();
       if (!mounted) return;
       setState(() {

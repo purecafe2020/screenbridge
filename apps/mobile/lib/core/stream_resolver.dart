@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'bilibili_resolver.dart';
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
@@ -308,10 +309,12 @@ class StreamResolvers {
   static const m3u = M3uStreamResolver();
   static const platform = PlatformStreamResolver();
   static const cloudDisk = CloudDiskStreamResolver();
+  static const bilibili = BilibiliResolver();
   static const remote = RemoteParserResolver();
 
-  /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → 解析服务（配置后才认领分享页）
-  static const all = <StreamResolver>[m3u, platform, cloudDisk, remote];
+  /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站（App 内直解，
+  /// 优先于解析服务：本机能解的就不发去任何第三方）→ 解析服务
+  static const all = <StreamResolver>[m3u, platform, cloudDisk, bilibili, remote];
 
   /// 按分段索引取解析器（0=M3U 1=流媒体 2=网盘）。
   static StreamResolver byIndex(int index) {

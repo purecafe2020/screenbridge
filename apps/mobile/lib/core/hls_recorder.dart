@@ -13,11 +13,16 @@ class StreamChannel {
     this.group = '',
     this.logo = '',
     this.tvgId = '',
+    this.headers = const {},
   });
 
   final String name;
   final String url;
   final String group;
+
+  /// 播放该频道时要附带的 HTTP 头（如防盗链 Referer）。
+  /// 由解析器按来源填写，播放器透传；不含任何用户凭据。
+  final Map<String, String> headers;
 
   /// 台标地址（EXTINF 的 tvg-logo），可空。
   final String logo;

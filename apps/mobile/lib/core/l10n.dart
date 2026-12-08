@@ -567,6 +567,26 @@ class S {
     '剪辑失败：{e}': 'Trim failed: {e}',
     '无重编码剪辑：切点按关键帧对齐，实际起点可能比所选时间略早 1~2 秒；TS 录像导出时自动转成 MP4。':
         'No re-encoding: cuts align to keyframes, so the actual start may be 1-2s earlier than selected. TS recordings are converted to MP4 on export.',
+    // —— B 站解析 ——
+    '贴 B 站视频链接或 BV 号': 'Paste a Bilibili video link or BV id',
+    '没有在这条链接里找到 BV 号，请贴完整的 B 站视频链接。':
+        'No BV id found in this link. Paste a full Bilibili video link.',
+    '这个视频不存在或不可见，可能已被删除或设为私密。':
+        'This video does not exist or is not visible; it may be deleted or private.',
+    'B 站拒绝了这次访问（-403），请稍后再试。':
+        'Bilibili refused this request (-403). Try again later.',
+    'B 站接口返回错误（代码 {c}）。': 'Bilibili API error (code {c}).',
+    '没有读到这个视频的分集信息，解析停止。':
+        'Could not read this video’s episode info; parsing stopped.',
+    'B 站没有给出播放地址（代码 {c}）。':
+        'Bilibili returned no playback URL (code {c}).',
+    '这个视频没有可直接播放的单文件流：可能需要登录、大会员或属于付费/地区限定内容。本工具不绕过权限，请用你有权限的官方方式观看。':
+        'This video has no directly playable single-file stream: it may need sign-in, a premium membership, or be paid/region-locked. This tool does not bypass access controls; please watch it through official means you are entitled to.',
+    'B 站返回的播放地址为空，解析停止。':
+        'Bilibili returned an empty playback URL; parsing stopped.',
+    'B 站接口请求失败：HTTP {c}。': 'Bilibili API request failed: HTTP {c}.',
+    '没有拿到 B 站的签名密钥，解析停止。':
+        'Could not obtain Bilibili’s signing key; parsing stopped.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
