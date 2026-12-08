@@ -18,6 +18,7 @@ import '../core/url_history.dart';
 import '../core/watermark.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
+import 'image_editor_page.dart';
 import 'share_flow.dart';
 import '../core/l10n.dart';
 
@@ -653,6 +654,29 @@ class _StreamPageState extends State<StreamPage> {
                         ),
                       ),
                     ),
+                    if (!_previewIsVideo && _previewBytes != null) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final edited = await ImageEditorPage.show(
+                                context, _previewBytes!);
+                            if (edited == null || !mounted) return;
+                            ShareFlow.show(
+                              context,
+                              path: edited.path,
+                              bytes: edited.bytes,
+                              isVideo: false,
+                              source: S.tr('源流'),
+                            );
+                          },
+                          icon: const Icon(Icons.edit_outlined,
+                              size: 18, color: Colors.white),
+                          label: Text(S.tr('编辑'),
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 8),
                     Expanded(
                       child: FilledButton.icon(

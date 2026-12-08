@@ -10,6 +10,7 @@ import '../core/disclaimer.dart';
 import '../core/license.dart';
 import '../core/save_location.dart';
 import 'fullscreen_viewer.dart';
+import 'image_editor_page.dart';
 import 'share_flow.dart';
 import 'guide_page.dart';
 import '../core/l10n.dart';
@@ -374,6 +375,25 @@ class _DevicePageState extends State<DevicePage> {
                             }
                           },
                         ),
+                        if (_mediaKind != 'video' && _previewBytes != null) ...[
+                          const SizedBox(width: 8),
+                          _overlayButton(
+                            icon: Icons.edit_outlined,
+                            label: S.tr('编辑'),
+                            onTap: () async {
+                              final edited = await ImageEditorPage.show(
+                                  context, _previewBytes!);
+                              if (edited == null || !mounted) return;
+                              ShareFlow.show(
+                                context,
+                                path: edited.path,
+                                bytes: edited.bytes,
+                                isVideo: false,
+                                source: S.tr('直连大屏'),
+                              );
+                            },
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         _overlayButton(
                           icon: Icons.share_outlined,
