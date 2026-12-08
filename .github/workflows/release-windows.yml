@@ -52,6 +52,8 @@ jobs:
             New-Item -ItemType Directory -Path "$release/bridge" | Out-Null
           }
           Copy-Item "desktop/bridge/out/*" "$release/bridge/" -Recurse -Force
+          # 把升级说明放进包里，用户解压即可看到
+          Copy-Item "desktop/WINDOWS_README.txt" "$release/" -Force
           Write-Host "Bridge bundled:"
           Get-ChildItem "$release/bridge" | Select-Object Name, Length
 
@@ -64,11 +66,11 @@ jobs:
 
       # Upload the Windows zip as a standalone artifact immediately, so it is
       # available even if the later Android build step fails.
-      - name: Upload Windows artifact (early)
+      - name: Upload Windows artifact (early, single-layer)
         uses: actions/upload-artifact@v4
         with:
           name: screenbridge-windows-standalone
-          path: screenbridge-windows-unsigned.zip
+          path: apps/mobile/build/windows/x64/runner/Release
           retention-days: 7
 
       - name: Restore Android signing key
