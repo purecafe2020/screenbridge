@@ -175,7 +175,8 @@ low.m3u8
     });
 
     test('签名被篡改的 v2 码被拒绝', () async {
-      const code = 'SBPRO2-eyJleHAiOjE4MjgyNjY3NTYsImp0aSI6ImNkOGVkNjZhNDBlOCIsIm5vdGUiOiJjcm9zcy10ZXN0In0.h9BSWB2RncmQ6UtKCWU-atQAgGqAaHScUn74a3UTC3FuzCp15qNiXkSjyrQQg7qsaG_jfzhuEhyCGpd-yD2_DQ';
+      // 与有效码只差签名首字符（h -> a），验签必须失败
+      const code = 'SBPRO2-eyJleHAiOjE4MjgyNjY3NTYsImp0aSI6ImNkOGVkNjZhNDBlOCIsIm5vdGUiOiJjcm9zcy10ZXN0In0.a9BSWB2RncmQ6UtKCWU-atQAgGqAaHScUn74a3UTC3FuzCp15qNiXkSjyrQQg7qsaG_jfzhuEhyCGpd-yD2_DQ';
       expect(await License.verify(code), isFalse);
     });
 

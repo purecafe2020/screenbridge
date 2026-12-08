@@ -246,7 +246,7 @@ class HlsRecorder {
       );
       for (var i = 0; i < batch.length; i++) {
         final seg = batch[i];
-        var bytes = await files[i].readAsBytes();
+        List<int> bytes = await files[i].readAsBytes();
         if (seg.key != null) {
           bytes = await _decrypt(seg, bytes);
         }

@@ -116,7 +116,12 @@ class Updater {
       }
     }
     if (expected == null) return false;
-    final digest = await Sha256().hashStream(file.openRead());
+    final sink = Sha256().newHashSink();
+    await for (final chunk in file.openRead()) {
+      sink.add(chunk);
+    }
+    sink.close();
+    final digest = await sink.hash();
     final actual = digest.bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join();

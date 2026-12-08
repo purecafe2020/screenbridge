@@ -197,7 +197,7 @@ Future<Uint8List> decryptAes128Segment(
   }
   final algo = AesCbc.with128bits(
     macAlgorithm: MacAlgorithm.empty,
-    padding: PaddingAlgorithm.pkcs7,
+    paddingAlgorithm: PaddingAlgorithm.pkcs7,
   );
   final clear = await algo.decrypt(
     SecretBox(
