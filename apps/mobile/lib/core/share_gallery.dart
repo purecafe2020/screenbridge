@@ -54,6 +54,7 @@ class ShareGallery {
     required Uint8List thumbSource,
     required String source,
     required bool isVideo,
+    String channel = '',
   }) async {
     try {
       final thumb = await _tinyThumb(thumbSource);
@@ -63,6 +64,7 @@ class ShareGallery {
       final entry = <String, dynamic>{
         'thumb': name,
         'source': source,
+        'channel': channel,
         'video': isVideo,
         'time': DateTime.now().millisecondsSinceEpoch,
       };

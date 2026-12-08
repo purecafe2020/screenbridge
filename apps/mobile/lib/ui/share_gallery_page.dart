@@ -73,7 +73,8 @@ class _ShareGalleryPageState extends State<ShareGalleryPage> {
                             (e['video'] == true ? ' · ${S.tr('录像')}' : ' · ${S.tr('截图')}'),
                       ),
                       subtitle: Text(
-                        '${time.month}/${time.day} ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+                        '${time.month}/${time.day} ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}'
+                        '${(e['channel'] as String? ?? '').isEmpty ? '' : '  →  ${e['channel']}'}',
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.close, size: 18),

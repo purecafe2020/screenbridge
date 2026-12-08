@@ -263,6 +263,44 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
                 }
             }
 
+            "shareToApp" -> {
+                val path = call.argument<String>("path")
+                val text = call.argument<String>("text")
+                val pkg = call.argument<String>("package")
+                if (path.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "文件路径为空", null)
+                } else {
+                    try {
+                        shareToApp(path, text, pkg)
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error(
+                            "ADB_ERROR",
+                            "${t.javaClass.simpleName}: ${t.message}",
+                            null,
+                        )
+                    }
+                }
+            }
+
+            "openUrl" -> {
+                val url = call.argument<String>("url")
+                if (url.isNullOrEmpty()) {
+                    result.error("ADB_ERROR", "网址为空", null)
+                } else {
+                    try {
+                        openUrl(url)
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error(
+                            "ADB_ERROR",
+                            "${t.javaClass.simpleName}: ${t.message}",
+                            null,
+                        )
+                    }
+                }
+            }
+
             "installApk" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrEmpty()) {
@@ -746,6 +784,11 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
     }
 
     private fun shareFile(path: String, text: String? = null) {
+        shareToApp(path, text, null)
+    }
+
+    /// 分享到指定包名的 App；未安装或拉起失败则回退到通用分享面板。
+    private fun shareToApp(path: String, text: String? = null, pkg: String? = null) {
         val file = java.io.File(path)
         if (!file.exists()) throw IllegalStateException("文件不存在")
 
@@ -762,7 +805,7 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             else -> "*/*"
         }
 
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        val base = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
             type = mime
             putExtra(android.content.Intent.EXTRA_STREAM, uri)
             if (!text.isNullOrEmpty()) {
@@ -771,11 +814,36 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(
-            android.content.Intent.createChooser(intent, "分享到").apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        )
+
+        var launched = false
+        if (!pkg.isNullOrEmpty()) {
+            try {
+                val targeted = android.content.Intent(base).apply { setPackage(pkg) }
+                // 确认该包确实能处理，避免 ActivityNotFound
+                val resolve = context.packageManager.queryIntentActivities(
+                    targeted, 0
+                )
+                if (resolve.isNotEmpty()) {
+                    context.startActivity(targeted)
+                    launched = true
+                }
+            } catch (_: Throwable) {}
+        }
+        if (!launched) {
+            context.startActivity(
+                android.content.Intent.createChooser(base, "分享到").apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+    }
+
+    private fun openUrl(url: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            data = android.net.Uri.parse(url)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 
     // -------------------------------------------------------------------------

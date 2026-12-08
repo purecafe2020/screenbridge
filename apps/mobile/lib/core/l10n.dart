@@ -420,6 +420,21 @@ class S {
     '选一张图，加水印拼卡片': 'Pick an image; watermark + card',
     '分享视频': 'Share video',
     '选一段视频，带文案分享': 'Pick a video; share with a caption',
+    // —— 分发渠道网格 ——
+    '分发到': 'Distribute to',
+    '下一步：选平台': 'Next: pick a platform',
+    '分发到哪个平台？': 'Which platform?',
+    '点平台会把卡片交给它，最后一步在平台里完成。':
+        'Tapping a platform hands the card over; finish the last step there',
+    '下一步选择平台；发布完成后回来确认，才会清理本地文件。':
+        'Pick a platform next; local files are cleared only after you confirm publishing',
+    '发布到{ch}了吗？': 'Published to {ch}?',
+    '请确认已在 {ch} 里发布成功。只有你确认后，才会把这条记入作品墙并按设置处理本地文件。':
+        'Please confirm it was published in {ch}. Only then will it be added to your wall and local files handled per settings',
+    '还没，保留文件': 'Not yet, keep files',
+    '已发布，归档': 'Published, archive',
+    '已归档，本地文件已保留': 'Archived, local files kept',
+    '已归档，本地文件已清理': 'Archived, local files cleared',
     // —— 保存位置 / 地址历史 / 录屏分档 ——
     '保存位置': 'Save location',
     '自定义保存目录是注册版功能': 'Custom save folder is a Pro feature',
