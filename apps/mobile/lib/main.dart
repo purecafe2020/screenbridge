@@ -17,6 +17,7 @@ import 'ui/home_page.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   S.initFromPlatform(); // 根据系统语言初始化中/英
+  await S.loadPersistedLang(); // 用户手动选过的语言优先（重启保留）
 
   // Headless bridge check: screenbridge_mobile.exe --bridge-selftest
   // Used to verify the Windows build without a GUI.

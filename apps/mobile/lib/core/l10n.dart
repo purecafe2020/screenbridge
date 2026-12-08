@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// 轻量多语言：中文原文作 key，英文环境查表翻译。
 ///
@@ -16,10 +17,38 @@ class S {
   /// 语言变化通知：MaterialApp 监听它触发整树重建。
   static final ValueNotifier<String> langNotifier = ValueNotifier<String>('zh');
 
-  /// 切换语言并通知重建。
+  /// 已支持的语言：中文（原文）+ 下表中的每种语言。
+  /// 新增语言只需在 [_tables] 注册一张词表，UI 选择器随后跟上。
+  static List<String> get supportedLangs => ['zh', ..._tables.keys];
+
+  /// 切换语言并通知重建，同时把选择存到本地（重启后保留）。
   static void setLang(String value) {
+    if (value != 'zh' && !_tables.containsKey(value)) return;
     lang = value;
     langNotifier.value = value;
+    _persistLang(value);
+  }
+
+  static Future<void> _persistLang(String value) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await File('${dir.path}${Platform.pathSeparator}.sb_lang')
+          .writeAsString(value);
+    } catch (_) {}
+  }
+
+  /// 启动时恢复用户上次手动选的语言（没有记录则保持系统语言推断）。
+  static Future<void> loadPersistedLang() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}${Platform.pathSeparator}.sb_lang');
+      if (!f.existsSync()) return;
+      final v = f.readAsStringSync().trim();
+      if (v == 'zh' || _tables.containsKey(v)) {
+        lang = v;
+        langNotifier.value = v;
+      }
+    } catch (_) {}
   }
 
   /// 英文词条表：key 是中文原文，value 是英文。
@@ -503,12 +532,52 @@ class S {
     '当前：已关闭': 'Current: off',
     '本工具仅供个人学习研究使用。\n\n· 仅用于你拥有版权或已获得授权的内容；\n· 个人免费使用，禁止任何商业用途（商用需另行授权）；\n· 请遵守当地法律法规与平台服务条款；\n· 不得用于侵犯他人隐私、盗录或传播受保护内容；\n· 受 DRM / HDCP 保护的内容系统层面无法截取，本工具不会也不能绕过；\n· 使用 ADB 调试会赋予本机较高权限，用完请关闭电视的无线调试；\n· 播放器基于 media_kit / libmpv 等开源组件，解析能力由用户提供的流地址驱动，本项目不含任何破解或绕过手段。\n\n点击「我已了解并同意」表示你已阅读并接受以上约定。':
         'For personal study and research only.\n\n· Only for content you own or are authorized to use;\n· Free for personal use, commercial use prohibited (requires a separate license);\n· Follow local laws and platform terms;\n· No privacy invasion, piracy, or sharing protected content;\n· DRM / HDCP protected content cannot be captured at system level and this tool does not bypass it;\n· ADB debugging grants high privileges—turn off TV wireless debugging when done;\n· Playback is powered by open-source media_kit / libmpv; resolution is driven by stream URLs you provide. No cracking or bypassing is included.\n\nTap "I understand and agree" to accept the above.',
+    // —— v0.16 编辑 / 剪辑 ——
+    '编辑图片': 'Edit image',
+    '编辑': 'Edit',
+    '裁剪': 'Crop',
+    '标注': 'Annotate',
+    '马赛克': 'Mosaic',
+    '旋转': 'Rotate',
+    '翻转': 'Flip',
+    '自由': 'Free',
+    '撤销': 'Undo',
+    '继续': 'Continue',
+    '画笔': 'Pen',
+    '方框': 'Rectangle',
+    '箭头': 'Arrow',
+    '文字': 'Text',
+    '涂抹': 'Brush',
+    '框选': 'Box select',
+    '添加文字': 'Add text',
+    '输入要标注的文字': 'Enter annotation text',
+    '添加': 'Add',
+    '涂抹或框选要遮挡的人脸、账号、聊天记录等隐私区域':
+        'Brush or box-select private areas to cover: faces, accounts, chats',
+    '{a}会清除已做的标注和马赛克，继续吗？':
+        '{a} will clear your annotations and mosaics. Continue?',
+    '修改裁剪': 'Changing the crop',
+    '剪辑': 'Trim',
+    '剪辑视频': 'Trim video',
+    '导出': 'Export',
+    '设为封面': 'Set as cover',
+    '已把当前画面设为封面': 'Current frame set as cover',
+    '预览选段': 'Preview selection',
+    '选段 {a} - {b}（{c}）': 'Selection {a} - {b} ({c})',
+    '剪辑失败：{e}': 'Trim failed: {e}',
+    '无重编码剪辑：切点按关键帧对齐，实际起点可能比所选时间略早 1~2 秒；TS 录像导出时自动转成 MP4。':
+        'No re-encoding: cuts align to keyframes, so the actual start may be 1-2s earlier than selected. TS recordings are converted to MP4 on export.',
   };
 
-  /// 翻译入口：英文环境下查表，否则返回中文原文。
+  /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
+  /// 中文是原文，不需要词表。加新语言 = 加一张表 + 在此注册。
+  static final Map<String, Map<String, String>> _tables = {'en': _en};
+
+  /// 翻译入口：当前语言有词表就查表（缺条目回退中文原文），否则返回中文原文。
   /// named 参数用于替换 {placeholder}。
   static String tr(String key, [Map<String, String>? named]) {
-    var text = (lang == 'en') ? (_en[key] ?? key) : key;
+    final table = _tables[lang];
+    var text = table == null ? key : (table[key] ?? key);
     if (named != null) {
       named.forEach((k, v) => text = text.replaceAll('{$k}', v));
     }
