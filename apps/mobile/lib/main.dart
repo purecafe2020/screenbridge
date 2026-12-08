@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/channel_fav.dart';
 import 'core/desktop_bridge.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/save_location.dart';
+import 'core/share_gallery.dart';
 import 'core/url_history.dart';
 import 'core/watermark.dart';
 import 'ui/home_page.dart';
@@ -42,6 +44,8 @@ Future<void> main(List<String> args) async {
   await Watermark.load(); // 加载水印偏好（仅注册版生效）
   await SaveLocation.load(); // 加载保存位置偏好
   await UrlHistory.load(); // 加载源流地址历史
+  await ShareGallery.load(); // 加载作品墙索引 + 分享后本地处理设置
+  await ChannelFav.load(); // 加载频道收藏
 
   runApp(const ScreenBridgeApp());
 }

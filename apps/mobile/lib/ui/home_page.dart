@@ -1,15 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import '../core/updater.dart';
+import '../core/watermark.dart';
 import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
 import 'settings_page.dart';
+import 'share_flow.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
 
@@ -481,6 +485,37 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              S.tr('分发工作台'),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: _modeCard(
+                  icon: Icons.image_outlined,
+                  color: Colors.orange,
+                  title: S.tr('分享图片'),
+                  subtitle: S.tr('选一张图，加水印拼卡片'),
+                  onTap: () => _onPick(isVideo: false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _modeCard(
+                  icon: Icons.video_library_outlined,
+                  color: Colors.teal,
+                  title: S.tr('分享视频'),
+                  subtitle: S.tr('选一段视频，带文案分享'),
+                  onTap: () => _onPick(isVideo: true),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -518,6 +553,53 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
+  }
+
+  /// 分发工作台：选图或选视频分开走，各自调用明确的 API（稳妥优先）。
+  /// 所有来源（电视/源流/系统截屏）最终都在相册，这里统一收口分发。
+  Future<void> _onPick({required bool isVideo}) async {
+    try {
+      final picker = ImagePicker();
+      final XFile? picked = isVideo
+          ? await picker.pickVideo(source: ImageSource.gallery)
+          : await picker.pickImage(source: ImageSource.gallery, imageQuality: 100);
+      if (picked == null) return;
+      final path = picked.path;
+
+      Uint8List? thumbBytes;
+      String sharePath = path;
+
+      if (isVideo) {
+        // 视频：取首帧做作品墙缩略图（Windows 上没有解码桥，留空）
+        if (Platform.isAndroid) {
+          try {
+            final frame = await _api.decodeVideoFrame(path);
+            if (frame.isNotEmpty) thumbBytes = await File(frame).readAsBytes();
+          } catch (_) {}
+        }
+      } else {
+        // 图片：打水印，另存文件用于分发
+        final raw = await File(path).readAsBytes();
+        thumbBytes = await Watermark.apply(raw);
+        final out = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}'
+          'sb_share_${DateTime.now().millisecondsSinceEpoch}.png',
+        );
+        await out.writeAsBytes(thumbBytes);
+        sharePath = out.path;
+      }
+
+      if (!mounted) return;
+      ShareFlow.show(
+        context,
+        path: sharePath,
+        bytes: thumbBytes,
+        isVideo: isVideo,
+        source: S.tr('相册'),
+      );
+    } catch (e) {
+      _toast(S.tr('读取失败：{e}', {'e': '$e'}));
+    }
   }
 
   /// 点「截图/录屏」卡片：有已保存设备就直接连，否则引导扫描

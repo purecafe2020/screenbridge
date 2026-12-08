@@ -4,8 +4,10 @@ import 'package:flutter/services.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
 import '../core/save_location.dart';
+import '../core/share_gallery.dart';
 import '../core/support.dart';
 import '../core/watermark.dart';
+import 'share_gallery_page.dart';
 
 /// 设置页：语言、授权、水印、客服统一在这里。
 /// About 页只做应用信息与发展历程展示。
@@ -236,6 +238,37 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? const Icon(Icons.chevron_right)
                   : const Icon(Icons.lock_outline, size: 18),
               onTap: _enterSaveLocation,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 作品墙入口
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(S.tr('我的分享')),
+              subtitle: Text(S.tr('回看分享过的画面，只留小图不占空间')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const ShareGalleryPage(),
+              )),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 分享后本地处理
+          Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.delete_outline),
+              title: Text(S.tr('分享后保留本地文件')),
+              subtitle: Text(S.tr(
+                ShareGallery.keepLocal
+                    ? '已开启：分享后原文件保留在本机'
+                    : '默认：分享后清理本地原文件，不占空间',
+              )),
+              value: ShareGallery.keepLocal,
+              onChanged: (v) async {
+                await ShareGallery.setKeepLocal(v);
+                if (mounted) setState(() {});
+              },
             ),
           ),
           const SizedBox(height: 16),

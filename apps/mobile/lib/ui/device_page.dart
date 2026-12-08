@@ -10,6 +10,7 @@ import '../core/disclaimer.dart';
 import '../core/license.dart';
 import '../core/save_location.dart';
 import 'fullscreen_viewer.dart';
+import 'share_flow.dart';
 import 'guide_page.dart';
 import '../core/l10n.dart';
 
@@ -377,7 +378,17 @@ class _DevicePageState extends State<DevicePage> {
                         _overlayButton(
                           icon: Icons.share_outlined,
                           label: S.tr('分享'),
-                          onTap: () => shareLocalFile(context, _lastPath ?? ''),
+                          onTap: () {
+                            final p = _lastPath;
+                            if (p == null || p.isEmpty) return;
+                            ShareFlow.show(
+                              context,
+                              path: p,
+                              bytes: _previewBytes,
+                              isVideo: _mediaKind == 'video',
+                              source: S.tr('直连大屏'),
+                            );
+                          },
                         ),
                       ],
                     ),

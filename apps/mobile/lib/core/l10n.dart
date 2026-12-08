@@ -364,6 +364,62 @@ class S {
     '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
     '付款或激活遇到问题？': 'Payment or activation issue?',
     '客服邮箱已复制': 'Support email copied',
+    // —— 分发 / 作品墙 ——
+    '生成分享卡片': 'Create share card',
+    '写一句文案（可选）': 'Write a caption (optional)',
+    '记下这一刻…': 'Capture this moment…',
+    '将分享视频文件与这段文字，分享后按设置处理本地文件。':
+        'Shares the video file with this text; local file handled per settings after sharing.',
+    '将生成一张竖版卡片（含画面与这段文字），分享后按设置处理本地文件。':
+        'Creates a portrait card (image + text); local file handled per settings after sharing.',
+    '处理中…': 'Working…',
+    '已分享，本地文件已保留': 'Shared. Local file kept.',
+    '已分享，本地文件已清理': 'Shared. Local file cleaned up.',
+    '分享后保留本地文件': 'Keep local file after sharing',
+    '已开启：分享后原文件保留在本机': 'On: original file is kept on this device after sharing',
+    '默认：分享后清理本地原文件，不占空间':
+        'Default: clean up the original after sharing to save space',
+    '我的分享': 'My shares',
+    '回看分享过的画面，只留小图不占空间':
+        'Review what you shared; tiny thumbnails only, no big files',
+    '还没有分享记录。分享过的截图/录像会出现在这里（只留小图，不占空间）。':
+        'No shares yet. Shared captures/recordings appear here (tiny thumbnails only).',
+    '直连大屏': 'Direct TV connection',
+    '源流': 'Stream',
+    // —— 定时录制 / 频道管理 / 本机截屏 ——
+    '定时录制是注册版功能': 'Scheduled recording is a Pro feature',
+    '已有录制任务在进行': 'A recording task is already in progress',
+    '定时录制': 'Scheduled recording',
+    '到期自动开始录制，录满时长自动停止。请保持 App 在前台。':
+        'Starts recording at the set time and stops after the duration. Keep the app in the foreground.',
+    '多久后开始': 'Start after',
+    '录制时长': 'Recording length',
+    '开始定时': 'Schedule',
+    '分钟': 'min',
+    '已设定：{m} 分钟后开始录制': 'Scheduled: recording starts in {m} min',
+    '定时录制时长已到，自动停止': 'Scheduled recording duration reached; stopped',
+    '定时录制倒计时：{s} 秒后开始，录 {m} 分钟':
+        'Scheduled: starts in {s}s, records {m} min',
+    '搜索频道': 'Search channels',
+    '只看收藏': 'Favorites only',
+    '还没有收藏的频道': 'No favorite channels yet',
+    '没有匹配的频道': 'No matching channels',
+    '取消收藏': 'Remove favorite',
+    '收藏频道': 'Favorite channel',
+    '本机截屏': 'Capture this screen',
+    '本机截屏仅支持 Android': 'Local screen capture is Android-only',
+    '请在系统弹窗中确认截屏授权…': 'Confirm the capture permission in the system dialog…',
+    '已取消截屏': 'Capture cancelled',
+    '截取当前手机屏幕，加水印后分享': 'Capture the current phone screen, add watermark, then share',
+    '截屏失败：{e}': 'Capture failed: {e}',
+    '分发工作台': 'Distribution desk',
+    '从相册选图或视频，加水印、拼卡片、一键分享':
+        'Pick a photo or video from the gallery; add watermark, make a card, share in one tap',
+    '相册': 'Gallery',
+    '分享图片': 'Share image',
+    '选一张图，加水印拼卡片': 'Pick an image; watermark + card',
+    '分享视频': 'Share video',
+    '选一段视频，带文案分享': 'Pick a video; share with a caption',
     // —— 保存位置 / 地址历史 / 录屏分档 ——
     '保存位置': 'Save location',
     '自定义保存目录是注册版功能': 'Custom save folder is a Pro feature',

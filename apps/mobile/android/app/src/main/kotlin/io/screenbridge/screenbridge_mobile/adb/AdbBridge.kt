@@ -246,11 +246,12 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
             "shareFile" -> {
                 val path = call.argument<String>("path")
+                val text = call.argument<String>("text")
                 if (path.isNullOrEmpty()) {
                     result.error("ADB_ERROR", "文件路径为空", null)
                 } else {
                     try {
-                        shareFile(path)
+                        shareFile(path, text)
                         result.success(true)
                     } catch (t: Throwable) {
                         result.error(
@@ -744,7 +745,7 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
         context.startActivity(intent)
     }
 
-    private fun shareFile(path: String) {
+    private fun shareFile(path: String, text: String? = null) {
         val file = java.io.File(path)
         if (!file.exists()) throw IllegalStateException("文件不存在")
 
@@ -764,6 +765,9 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
             type = mime
             putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            if (!text.isNullOrEmpty()) {
+                putExtra(android.content.Intent.EXTRA_TEXT, text)
+            }
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         }

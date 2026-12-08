@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/save_location.dart';
@@ -17,6 +18,7 @@ import '../core/url_history.dart';
 import '../core/watermark.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
+import 'share_flow.dart';
 import '../core/l10n.dart';
 
 /// 单窗口的两种状态：播放实时画面 / 查看刚存下的结果。
@@ -36,6 +38,9 @@ class _StreamPageState extends State<StreamPage> {
   VideoController? _controller;
   HlsRecorder? _recorder;
   Timer? _recordLimitTimer; // 免费版录像 30 秒自动停
+  Timer? _scheduleTimer; // 定时录制倒计时
+  int _scheduleRemain = 0; // 距开始录制剩余秒
+  int _scheduleLength = 0; // 本次定时计划录制秒数（0=不限时）
 
   List<StreamChannel> _channels = const [];
   StreamChannel? _selected;
@@ -49,6 +54,8 @@ class _StreamPageState extends State<StreamPage> {
   int _autoKind = 0; // 自动识别出的来源类型：0=M3U 1=流媒体平台 2=网盘
   int _page = 0; // 频道列表当前页（每页 20 条）
   static const int _pageSize = 20;
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _showFavOnly = false; // 只看收藏
 
   // 结果预览：截图字节（已打水印）或录像首帧
   Uint8List? _previewBytes;
@@ -73,9 +80,11 @@ class _StreamPageState extends State<StreamPage> {
   @override
   void dispose() {
     _recordLimitTimer?.cancel();
+    _scheduleTimer?.cancel();
     _recorder?.stop();
     _player?.dispose();
     _urlCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -364,6 +373,108 @@ class _StreamPageState extends State<StreamPage> {
     if (mounted) setState(() => _status = S.tr('正在收尾…'));
   }
 
+  /// 定时录制：注册版功能。选延迟+时长，到点自动开录、录满自动停。
+  void _showScheduleDialog() {
+    if (!License.canScheduleRecord) {
+      _toast(S.tr('定时录制是注册版功能'));
+      return;
+    }
+    if (_selected == null) {
+      _toast(S.tr('先点一个频道'));
+      return;
+    }
+    if (_scheduleRemain > 0 || _recording) {
+      _toast(S.tr('已有录制任务在进行'));
+      return;
+    }
+    int delayMin = 1;
+    int lengthMin = 5;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('定时录制')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(S.tr('到期自动开始录制，录满时长自动停止。请保持 App 在前台。')),
+            const SizedBox(height: 12),
+            _schedulePicker(
+              S.tr('多久后开始'),
+              [1, 5, 10, 30],
+              delayMin,
+              (v) => delayMin = v,
+            ),
+            const SizedBox(height: 8),
+            _schedulePicker(
+              S.tr('录制时长'),
+              [1, 5, 15, 30],
+              lengthMin,
+              (v) => lengthMin = v,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _beginSchedule(delayMin * 60, lengthMin * 60);
+            },
+            child: Text(S.tr('开始定时')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _schedulePicker(String label, List<int> opts, int initial, ValueChanged<int> onPick) {
+    int sel = initial;
+    return StatefulBuilder(
+      builder: (ctx, setS) => Row(
+        children: [
+          Text(label),
+          const Spacer(),
+          DropdownButton<int>(
+            value: sel,
+            items: opts
+                .map((m) => DropdownMenuItem(value: m, child: Text('$m ${S.tr('分钟')}')))
+                .toList(),
+            onChanged: (v) {
+              if (v == null) return;
+              setS(() => sel = v);
+              onPick(v);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _beginSchedule(int delaySec, int lengthSec) {
+    _scheduleRemain = delaySec;
+    _scheduleLength = lengthSec;
+    _toast(S.tr('已设定：{m} 分钟后开始录制', {'m': '${delaySec ~/ 60}'}));
+    _scheduleTimer?.cancel();
+    _scheduleTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      _scheduleRemain--;
+      if (_scheduleRemain <= 0) {
+        t.cancel();
+        _scheduleTimer = null;
+        _scheduleRemain = 0;
+        if (!mounted) return;
+        // 定时到点：设置录制时长后开录（注册版不会被 _startRecording 重置为 30 秒）
+        _recordLimitTimer?.cancel();
+        _recordLimitTimer = Timer(Duration(seconds: _scheduleLength), () {
+          if (mounted) _toast(S.tr('定时录制时长已到，自动停止'));
+          _stopRecording();
+        });
+        _startRecording();
+      } else if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
   Future<void> _saveToGallery(File file) async {
     try {
       if (!await Gal.hasAccess()) await Gal.requestAccess();
@@ -528,7 +639,13 @@ class _StreamPageState extends State<StreamPage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => shareLocalFile(context, _resultPath!),
+                        onPressed: () => ShareFlow.show(
+                          context,
+                          path: _resultPath!,
+                          bytes: _previewBytes,
+                          isVideo: _previewIsVideo,
+                          source: S.tr('源流'),
+                        ),
                         icon: const Icon(Icons.share_outlined, size: 18, color: Colors.white),
                         label: Text(
                           _previewIsVideo ? S.tr('分享录像') : S.tr('分享截图'),
@@ -568,6 +685,11 @@ class _StreamPageState extends State<StreamPage> {
                         size: 28,
                       ),
                     ),
+                    IconButton(
+                      tooltip: S.tr('定时录制'),
+                      onPressed: _showScheduleDialog,
+                      icon: const Icon(Icons.alarm_add_outlined, color: Colors.white, size: 22),
+                    ),
                     const SizedBox(width: 2),
                     Expanded(
                       child: FilledButton.icon(
@@ -601,15 +723,64 @@ class _StreamPageState extends State<StreamPage> {
 
   /// 频道列表分页：每页 20 条，超一页才显示翻页条。
   Widget _buildChannelPage() {
-    final totalPages = (_channels.length / _pageSize).ceil();
+    // 过滤：搜索关键字 + 只看收藏
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = _channels.where((c) {
+      if (_showFavOnly && !ChannelFav.has(c)) return false;
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) || c.group.toLowerCase().contains(q);
+    }).toList();
+
+    final totalPages = (filtered.length / _pageSize).ceil();
+    if (totalPages == 0) {
+      return Padding(
+        padding: const EdgeInsets.all(32),
+        child: Text(
+          S.tr(_showFavOnly ? '还没有收藏的频道' : '没有匹配的频道'),
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      );
+    }
     if (_page >= totalPages) _page = totalPages - 1;
     final start = _page * _pageSize;
-    final end = (start + _pageSize).clamp(0, _channels.length);
-    final pageItems = _channels.sublist(start, end);
+    final end = (start + _pageSize).clamp(0, filtered.length);
+    final pageItems = filtered.sublist(start, end);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 搜索 + 收藏过滤
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  decoration: InputDecoration(
+                    labelText: S.tr('搜索频道'),
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    isDense: true,
+                  ),
+                  onChanged: (_) => setState(() => _page = 0),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: S.tr('只看收藏'),
+                icon: Icon(
+                  _showFavOnly ? Icons.star : Icons.star_border,
+                  color: _showFavOnly ? Colors.amber : null,
+                ),
+                onPressed: () => setState(() {
+                  _showFavOnly = !_showFavOnly;
+                  _page = 0;
+                }),
+              ),
+            ],
+          ),
+        ),
         ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -618,6 +789,7 @@ class _StreamPageState extends State<StreamPage> {
           itemBuilder: (_, i) {
             final c = pageItems[i];
             final active = _selected == c;
+            final fav = ChannelFav.has(c);
             return ListTile(
               leading: Icon(
                 active ? Icons.radio_button_checked : Icons.live_tv,
@@ -627,6 +799,15 @@ class _StreamPageState extends State<StreamPage> {
               subtitle: c.group.isEmpty
                   ? Text(S.tr('点一下播放，再用画面里的按钮控制'))
                   : Text(c.group),
+              trailing: IconButton(
+                icon: Icon(fav ? Icons.star : Icons.star_border,
+                    color: fav ? Colors.amber : null),
+                tooltip: S.tr(fav ? '取消收藏' : '收藏频道'),
+                onPressed: () async {
+                  await ChannelFav.toggle(c);
+                  if (mounted) setState(() {});
+                },
+              ),
               onTap: _recording ? null : () => _selectChannel(c),
             );
           },
@@ -763,6 +944,33 @@ class _StreamPageState extends State<StreamPage> {
                     label: Text(_parsing ? S.tr('读取中…') : S.tr('解析频道')),
                     style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                   ),
+                  if (_scheduleRemain > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.alarm, size: 16, color: Theme.of(context).colorScheme.primary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              S.tr('定时录制倒计时：{s} 秒后开始，录 {m} 分钟', {
+                                's': '$_scheduleRemain',
+                                'm': '${_scheduleLength ~/ 60}',
+                              }),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              _scheduleTimer?.cancel();
+                              _scheduleTimer = null;
+                              setState(() => _scheduleRemain = 0);
+                            },
+                            child: Text(S.tr('取消')),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (_status.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
