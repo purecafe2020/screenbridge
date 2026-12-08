@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/l10n.dart';
 import '../core/license.dart';
+import '../core/parse_backend.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/support.dart';
@@ -155,6 +156,59 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// 解析服务（可选）：配置后贴分享链接可自动换直链；留空 = 仅引导模式。
+  Future<void> _enterParseBackend() async {
+    final ctrl = TextEditingController(text: ParseBackend.url);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('解析服务')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: S.tr('服务根地址'),
+                hintText: 'https://your-parser.example.com',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              S.tr('兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final nav = Navigator.of(ctx);
+              await ParseBackend.save('');
+              if (mounted) setState(() {});
+              nav.pop();
+              _snack(S.tr('解析服务已清除'));
+            },
+            child: Text(S.tr('清除')),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+          FilledButton(
+            onPressed: () async {
+              final nav = Navigator.of(ctx);
+              await ParseBackend.save(ctrl.text);
+              if (mounted) setState(() {});
+              nav.pop();
+              _snack(S.tr('解析服务已保存'));
+            },
+            child: Text(S.tr('保存')),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -238,6 +292,19 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? const Icon(Icons.chevron_right)
                   : const Icon(Icons.lock_outline, size: 18),
               onTap: _enterSaveLocation,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 解析服务（可选）：贴分享链接自动换直链的后端
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.link_outlined),
+              title: Text(S.tr('解析服务（可选）')),
+              subtitle: Text(ParseBackend.configured
+                  ? S.tr('已配置：{u}', {'u': ParseBackend.url})
+                  : S.tr('未配置：贴分享链接时仅显示获取直链的引导')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _enterParseBackend,
             ),
           ),
           const SizedBox(height: 16),

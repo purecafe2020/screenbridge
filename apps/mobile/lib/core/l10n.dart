@@ -188,8 +188,8 @@ class S {
     '请输入 http:// 或 https:// 开头的 M3U 地址': 'Enter an M3U URL starting with http:// or https://',
     '这不是可播放直链。请在平台自己的下载/导出功能里拿到 m3u8 或 mp4 地址再粘贴；分享页链接无法直接播放。':
         'Not a playable direct link. Get an m3u8 or mp4 URL from the platform\'s own download/export feature; share-page links cannot be played directly.',
-    '这不是可播放直链。请在网盘里对文件获取 m3u8 / mp4 直链再粘贴；普通分享页链接需要先转成直链。':
-        'Not a playable direct link. Get an m3u8 / mp4 direct link from your cloud drive first; share pages must be converted.',
+    '这不是可播放直链。可在网盘里对文件获取 m3u8 / mp4 直链再粘贴；或在「设置 → 解析服务」里配置解析服务后，直接贴分享链接自动换直链。':
+        'Not a playable direct link. Get an m3u8 / mp4 direct link from your cloud drive, or set up a Parser service in Settings and paste the share link directly.',
 
     // —— 关于页 ——
     '应用介绍': 'About this app',
@@ -364,6 +364,27 @@ class S {
     '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
     '付款或激活遇到问题？': 'Payment or activation issue?',
     '客服邮箱已复制': 'Support email copied',
+    // —— 解析服务（可选后端）/ 分发失败反馈 ——
+    '未能直接打开 {ch}，可改从相册选图/视频、粘贴文案手动发布。':
+        'Could not open {ch}. Pick the image/video from the album and paste the caption to publish manually.',
+    '解析服务': 'Parser service',
+    '解析服务（可选）': 'Parser service (optional)',
+    '服务根地址': 'Service base URL',
+    '兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。':
+        'Works with /parser?url= APIs (netdisk-fast-download and compatible sites). Pasted share links are sent to this service for a direct link—only use services you trust. Leave empty for guidance-only mode.',
+    '已配置：{u}': 'Configured: {u}',
+    '未配置：贴分享链接时仅显示获取直链的引导':
+        'Not set up: share links only show guidance for getting a direct link',
+    '解析服务已保存': 'Parser service saved',
+    '解析服务已清除': 'Parser service cleared',
+    '清除': 'Clear',
+    '贴分享链接，交给解析服务换直链':
+        'Paste a share link; the parser service converts it to a direct link',
+    '解析直链': 'Parsed direct link',
+    '连不上解析服务：{e}。请检查服务地址或网络，也可在设置里更换解析服务。':
+        'Cannot reach the parser service: {e}. Check the URL or network, or switch services in Settings.',
+    '解析服务没有返回可用直链（HTTP {c}）。这个链接可能不被支持；可稍后重试或在设置里更换解析服务。':
+        'Parser service returned no usable direct link (HTTP {c}). This link may be unsupported; retry later or switch services in Settings.',
     // —— 分发 / 作品墙 ——
     '生成分享卡片': 'Create share card',
     '写一句文案（可选）': 'Write a caption (optional)',
@@ -435,6 +456,20 @@ class S {
     '已发布，归档': 'Published, archive',
     '已归档，本地文件已保留': 'Archived, local files kept',
     '已归档，本地文件已清理': 'Archived, local files cleared',
+    // —— 素材就绪（剪贴板+相册）——
+    '下一步选平台；我们会把文案放进剪贴板、图片存进相册，你再去粘贴发布。':
+        'Pick a platform next; we copy the caption to clipboard and save the image to your gallery, then you paste and publish',
+    '选好后会把素材备齐，你去目标 App 粘贴发布。':
+        'We will prepare the materials; paste and publish in the target app',
+    '素材已备好': 'Materials ready',
+    '视频已存入相册 ScreenBridge，文案已复制。去 {ch} 从相册选这段视频、粘贴文案发布。':
+        'Video saved to ScreenBridge album and caption copied. In {ch}, pick the video from gallery, paste the caption and publish',
+    '图片已存入相册 ScreenBridge，文案已复制。去 {ch} 从相册选这张图、粘贴文案发布。':
+        'Image saved to ScreenBridge album and caption copied. In {ch}, pick the image from gallery, paste the caption and publish',
+    '文案已复制': 'Caption copied',
+    '打开 {ch}': 'Open {ch}',
+    '发完回来点「已发布」，才会归档并按需清理本地文件。':
+        'After publishing, come back and tap "Published" to archive and clear local files per settings',
     // —— 保存位置 / 地址历史 / 录屏分档 ——
     '保存位置': 'Save location',
     '自定义保存目录是注册版功能': 'Custom save folder is a Pro feature',

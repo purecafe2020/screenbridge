@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
+import 'parse_backend.dart';
 
 /// 一条链接解析后的结果：可播放地址 + 可选频道列表。
 ///
@@ -126,13 +129,13 @@ class CloudDiskStreamResolver implements StreamResolver {
   String get inputHint => S.tr('粘贴网盘里拿到的 m3u8 / mp4 直链');
 
   @override
-  bool canHandle(String url) => isDirectMediaUrl(url);
+  bool canHandle(String url) => isDirectMediaUrl(url) || looksLikeCloudShare(url);
 
   @override
   Future<ResolvedStream> resolve(String url) async {
     if (!isDirectMediaUrl(url)) {
       throw StreamSourceException(
-        S.tr('这不是可播放直链。请在网盘里对文件获取 m3u8 / mp4 直链再粘贴；普通分享页链接需要先转成直链。')
+        S.tr('这不是可播放直链。可在网盘里对文件获取 m3u8 / mp4 直链再粘贴；或在「设置 → 解析服务」里配置解析服务后，直接贴分享链接自动换直链。')
       );
     }
     return ResolvedStream(
@@ -142,13 +145,157 @@ class CloudDiskStreamResolver implements StreamResolver {
   }
 }
 
+/// 网盘域名启发：仅用于两件事——①把网盘分享页路由给网盘解析器给引导；
+/// ②把解析服务来源归入「网盘」类（注册版门控分类）。不参与实际解析。
+const List<String> cloudDiskHostHints = <String>[
+  'lanzou', 'lanzn', 'lanos', // 蓝奏系
+  'quark.cn', 'uc.cn', // 夸克 / UC
+  'pan.baidu.com', 'weiyun.com', '115.com', 'caiyun.139.com', 'xunlei.com',
+  'aliyundrive', 'alipan.com', // 阿里系
+  '123pan', '123684.com', '123865.com', '123912.com',
+  'ctfile.com', 'cowtransfer.com', // 城通 / 奶牛
+];
+
+bool looksLikeCloudShare(String url) {
+  final u = url.toLowerCase();
+  return cloudDiskHostHints.any(u.contains);
+}
+
+/// 解析服务（可选后端）：把分享链接交给用户配置的解析服务
+/// （NFD 风格 /parser?url= 接口）换直链后直接播放。
+///
+/// 合规与隐私边界：
+/// - App 内不含任何破解逻辑，只是把用户贴的链接发给他自己配置的服务；
+/// - 登录态 / Cookie 永远不出本机（要 Cookie 的内容请自建服务并在服务侧配置）；
+/// - 解析不出直链时如实报错，不做二次猜测、不假装支持。
+class RemoteParserResolver implements StreamResolver {
+  const RemoteParserResolver();
+
+  @override
+  String get label => S.tr('解析服务');
+
+  @override
+  String get inputHint => S.tr('贴分享链接，交给解析服务换直链');
+
+  @override
+  bool canHandle(String url) {
+    // 未配置后端时不认领，交回平台/网盘解析器走「取直链引导」
+    if (!ParseBackend.configured) return false;
+    final u = url.toLowerCase();
+    if (u.contains('#extm3u') || isDirectMediaUrl(url)) return false;
+    // Vimeo 分享页继续走官方引导，不进解析服务
+    if (u.contains('vimeo.com')) return false;
+    return u.startsWith('http');
+  }
+
+  @override
+  Future<ResolvedStream> resolve(String url) async {
+    final base = ParseBackend.url;
+    final joiner = base.endsWith('/') ? '' : '/';
+    final endpoint = Uri.parse('$base${joiner}parser?url=${Uri.encodeComponent(url)}');
+
+    // 手动跟随跳转：NFD 风格的服务对 /parser 返回 302 → 直链。
+    // 不自动跟随到直链本身（那会整包下载），跳转目标已是直链时就地采用。
+    Uri current = endpoint;
+    http.Response res = await _fetchNoFollow(current);
+    var hops = 0;
+    while (true) {
+      final loc = res.headers['location'];
+      if (res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          loc != null &&
+          loc.isNotEmpty) {
+        final next = current.resolve(loc);
+        if (isDirectMediaUrl(next.toString())) return _single(next.toString());
+        if (++hops >= 4) break;
+        current = next;
+        res = await _fetchNoFollow(current);
+        continue;
+      }
+      // 已是最终响应：若直接回的是媒体内容，地址本身就是直链
+      final ct = (res.headers['content-type'] ?? '').toLowerCase();
+      if (ct.contains('video/') || ct.contains('audio/')) {
+        return _single(current.toString());
+      }
+      break;
+    }
+
+    // JSON / 文本响应兼容：{code:200,data:{url:...}} / {url:...} / 纯文本直链
+    final candidate = _extractUrl(res.body);
+    if (candidate != null) return _single(candidate);
+
+    throw StreamSourceException(S.tr(
+      '解析服务没有返回可用直链（HTTP {c}）。这个链接可能不被支持；可稍后重试或在设置里更换解析服务。',
+      {'c': '${res.statusCode}'},
+    ));
+  }
+
+  /// GET 但不跟随重定向；网络错误统一转成带指引的 StreamSourceException。
+  Future<http.Response> _fetchNoFollow(Uri target) async {
+    try {
+      final req = http.Request('GET', target)..followRedirects = false;
+      return await http.Response.fromStream(
+        await req.send().timeout(const Duration(seconds: 25)),
+      );
+    } catch (e) {
+      throw StreamSourceException(S.tr(
+        '连不上解析服务：{e}。请检查服务地址或网络，也可在设置里更换解析服务。',
+        {'e': '$e'},
+      ));
+    }
+  }
+
+  ResolvedStream _single(String url) => ResolvedStream(
+        channels: [StreamChannel(name: S.tr('解析直链'), url: url)],
+        sourceUrl: url,
+      );
+
+  /// 从响应里提取直链：优先 JSON 里的 url/data 等字符串字段（含嵌套），
+  /// 其次是纯文本响应。都没有就返回 null（由调用方如实报错）。
+  String? _extractUrl(String body) {
+    final text = body.trim();
+    if (text.isEmpty) return null;
+    if (isDirectMediaUrl(text)) return text;
+    try {
+      final obj = jsonDecode(text);
+      final found = <String>[];
+      void walk(dynamic node) {
+        if (node is Map) {
+          for (final v in node.values) {
+            walk(v);
+          }
+        } else if (node is List) {
+          for (final v in node) {
+            walk(v);
+          }
+        } else if (node is String) {
+          final s = node.trim();
+          if (s.startsWith('http')) found.add(s);
+        }
+      }
+
+      walk(obj);
+      if (found.isEmpty) return null;
+      // 优先直链；都没有就取第一个 http 值（交给播放器，播不了会如实报错）
+      for (final s in found) {
+        if (isDirectMediaUrl(s)) return s;
+      }
+      return found.first;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// 解析器注册表：UI 只依赖这里，不认识具体实现类。
 class StreamResolvers {
   static const m3u = M3uStreamResolver();
   static const platform = PlatformStreamResolver();
   static const cloudDisk = CloudDiskStreamResolver();
+  static const remote = RemoteParserResolver();
 
-  static const all = <StreamResolver>[m3u, platform, cloudDisk];
+  /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → 解析服务（配置后才认领分享页）
+  static const all = <StreamResolver>[m3u, platform, cloudDisk, remote];
 
   /// 按分段索引取解析器（0=M3U 1=流媒体 2=网盘）。
   static StreamResolver byIndex(int index) {

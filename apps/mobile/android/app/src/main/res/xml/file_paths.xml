@@ -2,4 +2,12 @@
 <paths>
     <!-- 更新包下载到应用缓存目录 -->
     <cache-path name="updates" path="." />
+    <!-- 分发分享：卡片/截图/录像可能落在缓存、应用私有目录（documents）或外部存储；
+         FileProvider 路径必须覆盖，否则 getUriForFile 直接抛异常、分享静默失败。 -->
+    <files-path name="files" path="." />
+    <external-files-path name="ext_files" path="." />
+    <external-path name="external_storage" path="." />
+    <!-- 兜底：覆盖其余应用私有路径（如 path_provider 的 documents 目录）。
+         provider 未导出（exported=false），只有显式授权的目标 App 能读，不构成泄露面。 -->
+    <root-path name="root" path="." />
 </paths>
