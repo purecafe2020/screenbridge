@@ -43,11 +43,11 @@ class License {
   // —— 国内码 ——
   static const String _prefixV2 = 'SBPRO2-';
   static const String _prefixV1 = 'SBPRO-';
-  // Ed25519 公钥（raw 32 字节，base64）。只能验签、不能签发，公开无妨。
-  // TODO(发卡人): 上线前替换为 tools/gen_license.py --gen-keypair 生成的
-  // 正式公钥；当前是测试密钥，私钥未用于任何生产发卡。
+  // Ed25519 正式公钥（raw 32 字节，base64）。只能验签、不能签发，公开无妨。
+  // 2026-12-09 由发卡人在本地用 tools/gen_license.py --gen-keypair 生成；
+  // 对应私钥只存在于发卡人的机器上（tools/.sb_license_privkey.pem）。
   static const String _publicKeyB64 =
-      'VItbwt76VfvWvlAmvdvz0r72otZreb3A/sB/Q6GZvZk=';
+      '1aFhWvLT+JzOB3ngxAVHN4aUKeuBn4QSRALFn6pSG2U=';
 
   /// 测试专用：临时替换验签公钥（让单测继续用测试密钥签的码），
   /// 生产代码不要赋值。
