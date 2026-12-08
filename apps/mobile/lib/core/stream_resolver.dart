@@ -161,6 +161,20 @@ bool looksLikeCloudShare(String url) {
   return cloudDiskHostHints.any(u.contains);
 }
 
+/// 社交/视频平台分享页域名启发：解析服务只认领这些明确的分享页。
+/// 其余链接——尤其是没有扩展名的 IPTV 播放列表（常内嵌用户凭据）——
+/// 不进解析服务：它们本来就该交给 M3U 解析器，也不该发去第三方。
+const List<String> socialShareHostHints = <String>[
+  'douyin.com', 'kuaishou.com', 'bilibili.com', 'b23.tv',
+  'xiaohongshu.com', 'xhslink.com', 'weibo.com', 'weibo.cn',
+  'ixigua.com', 'toutiao.com', 'pipix.com',
+];
+
+bool looksLikeSocialShare(String url) {
+  final u = url.toLowerCase();
+  return socialShareHostHints.any(u.contains);
+}
+
 /// 解析服务（可选后端）：把分享链接交给用户配置的解析服务
 /// （NFD 风格 /parser?url= 接口）换直链后直接播放。
 ///
@@ -185,7 +199,9 @@ class RemoteParserResolver implements StreamResolver {
     if (u.contains('#extm3u') || isDirectMediaUrl(url)) return false;
     // Vimeo 分享页继续走官方引导，不进解析服务
     if (u.contains('vimeo.com')) return false;
-    return u.startsWith('http');
+    // 只认领明确的分享页（网盘/社交视频平台），其余交回 M3U/播放器——
+    // 避免把无扩展名的播放列表（常带凭据）误送去第三方解析（v0.14.0 回归修复）
+    return looksLikeCloudShare(url) || looksLikeSocialShare(url);
   }
 
   @override

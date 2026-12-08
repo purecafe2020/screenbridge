@@ -376,8 +376,9 @@ class ShareFlow {
     }
   }
 
-  /// 拉起渠道：Android 指定包名（manifest queries 已声明目标包，包可见性修复后可直达），
-  /// PC 打开资源管理器选中文件 + 复制文案 + 开网页版。
+  /// 拉起渠道：Android 指定包名（manifest queries 已声明目标包，包可见性修复后可直达）；
+  /// PC 把成品放进剪贴板（图片=位图，聊天框 Ctrl+V 即发）+ 资源管理器选中文件
+  /// + 已装微信时拉起客户端 + 开网页版发布页。
   /// 返回是否成功拉起；失败时调用方给出明确提示——素材仍在相册/剪贴板，可手动发布。
   static Future<bool> _launch(
       ShareChannel ch, String path, String caption) async {
@@ -390,12 +391,38 @@ class ShareFlow {
         return true;
       }
       if (Platform.isWindows) {
-        await Process.start('explorer', ['/select,', path]);
-        if (caption.isNotEmpty) {
+        // 成品进剪贴板：图片 = 直接放图片（微信/QQ 聊天框 Ctrl+V 即发）；
+        // 视频 = 放文案（视频仍需在聊天里选文件发送）。
+        final isImage = path.endsWith('.png') ||
+            path.endsWith('.jpg') ||
+            path.endsWith('.jpeg') ||
+            path.endsWith('.webp');
+        var clipboardReady = false;
+        if (isImage) {
+          try {
+            // PowerShell Set-Clipboard 把图片文件作为位图放进剪贴板
+            final r = await Process.run('powershell', [
+              '-NoProfile', '-Command', 'Set-Clipboard -Path "$path"',
+            ]);
+            clipboardReady = r.exitCode == 0;
+          } catch (_) {}
+        }
+        if (!clipboardReady && caption.isNotEmpty) {
           await Clipboard.setData(ClipboardData(text: caption));
         }
+        // 资源管理器选中原文件，方便拖拽发送
+        await Process.start('explorer', ['/select,', path]);
+        // 已装微信桌面版时直接拉起客户端（协议缺失则静默跳过，素材已就绪）
+        if (ch.androidPackage == 'com.tencent.mm') {
+          try {
+            final reg = await Process.run('reg', ['query', r'HKCR\weixin']);
+            if (reg.exitCode == 0) {
+              await Process.run('cmd', ['/c', 'start', '', 'weixin://']);
+            }
+          } catch (_) {}
+        }
         if (ch.webUrl != null) {
-          await Process.start('cmd', ['/c', 'start', '', ch.webUrl!]);
+          await Process.run('cmd', ['/c', 'start', '', ch.webUrl!]);
         }
         return true;
       }
