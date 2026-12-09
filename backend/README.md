@@ -1,0 +1,75 @@
+# ScreenBridge 自建解析后端（三件套）部署说明
+
+把这套服务跑在**你自己的**电脑 / NAS / 小主机上，ScreenBridge App 里
+贴的分享链接就发给它换直链播放。四个组件：
+
+| 组件 | 作用 | 对外端口 |
+|---|---|---|
+| gateway（本仓库自带） | 统一入口，实现 App 的 `/parser?url=` 接口，按来源路由 | 8080 |
+| yt-dlp（网关内置） | 通用引擎：YouTube、X、Instagram、快手、小红书、微博等 1500+ 站点 | — |
+| Douyin_TikTok_Download_API v4 | 抖音 / TikTok 专用引擎（网关优先用它，失败退回 yt-dlp） | 仅内网 |
+| OpenList | 网盘聚合：挂载你自己的阿里/百度/夸克/UC/迅雷/115/123 等网盘 | 5244 |
+
+## 快速开始
+
+前置：一台能长期开机的机器（Windows / macOS / Linux / NAS 均可），
+装好 Docker 与 Docker Compose。
+
+```bash
+cd backend
+mkdir -p config openlist-data
+# 1) 先单独把抖音引擎的配置拷出来（第一次需要）：
+docker run --rm evil0ctal/douyin_tiktok_download_api:V4.1.2 \
+  cat /app/crawlers/douyin/web/config.yaml > douyin-web.yaml
+# 2) 编辑 douyin-web.yaml，把里面的 Cookie 换成你自己浏览器里的抖音 Cookie
+#    （这是你自己的账号、只存在你自己的服务器上；不换的话抖音解析会失败，
+#     网关会自动退回 yt-dlp，但成功率低一些）
+# 3) 启动全部：
+docker compose up -d --build
+# 4) 自检：
+curl http://localhost:8080/health
+curl "http://localhost:8080/parser?url=<一条分享链接>"
+```
+
+## App 里怎么填
+
+手机与这台机器连同一个局域网（或同一组网），在 App 的
+「设置 → 解析服务」里填：`http://<机器的局域网IP>:8080`，保存。
+之后贴抖音、快手、小红书、微博、YouTube、X 等分享链接即可解析播放；
+B 站和 YouTube 公开视频 App 内已能直解，不经过后端。
+
+## OpenList 怎么用（网盘）
+
+1. 浏览器打开 `http://<局域网IP>:5244`，初始密码在容器日志里
+   （`docker logs sb-openlist`）。
+2. 在「存储」里逐个添加你自己的网盘账号（阿里、百度、夸克等）。
+3. 找到要看的视频文件，复制它的直链（或用 WebDAV 地址），
+   粘贴到 App 的源流页播放。
+
+网盘**分享链接**（别人发你的那种）请先在对应网盘 App 里转存到
+你自己的空间，再回 OpenList 取直链——网关不会猜测网盘直链，
+这是有意保留的合规边界。
+
+## 需要登录态的站点（可选）
+
+个别站点（如部分抖音、Instagram 内容）需要 Cookie 才能提取。
+把**你自己**的 cookies.txt（浏览器扩展导出的 Netscape 格式）放到
+`backend/config/cookies.txt`，网关会自动带上。Cookie 只存在你
+自己的服务器上，不经过 App、不经过任何第三方。
+
+## 安全须知（重要）
+
+- 这套服务**只应在家庭局域网或你自己的组网（如 Tailscale）内使用**，
+  不要把 8080 / 5244 端口转发到公网：网关没有账号鉴权，
+  暴露公网等于替全网开解析服务，还有被滥用的法律风险。
+- 抖音 Cookie、网盘账号都只配在你自己的服务器上，定期更换；
+  建议用不常用的账号，不要用主力账号。
+- 平台接口变化时解析会阶段性失效：先 `docker compose pull` 与
+  `docker compose up -d --build` 升级各组件，再看对应开源项目的
+  issue 区，这是这类工具的常态维护成本。
+
+## 合规口径
+
+与 App 内 `docs/parsing-compliance.md` 一致：解析对象是使用者自己
+提供的链接与自己账号里的内容；后端由使用者自建自营，ScreenBridge
+不运营公共解析服务、不内置任何平台凭据、不碰 DRM 与付费墙。

@@ -33,3 +33,5 @@ ScreenBridge 的源流解析遵循以下边界，代码与产品行为均可核�
 | 本机能解的不外送 | detect 优先级：B 站、YouTube App 内直解排在解析服务之前，本机直连官方公开接口 |
 | 解析失败如实报错 | 全部解析路径以 StreamSourceException 呈现真实原因，不伪造结果、不静默降级到可疑来源 |
 | 后端用户自建自营 | 解析服务地址由用户在设置中填写；App 不内置任何公共解析服务地址，不运营解析后端 |
+| 后端网关只做提取不做转存 | backend/gateway 只返回直链与播放头，不下载/不保存媒体；网盘域名如实返回 OpenList 指引，不猜测直链 |
+| 后端凭据只在用户自己服务器 | 抖音 Cookie / yt-dlp cookies.txt / OpenList 网盘账号都在使用者自建环境；App 与网关代码不内置任何凭据；backend/.gitignore 拦截凭据文件入库 |

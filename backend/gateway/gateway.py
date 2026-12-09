@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""ScreenBridge 自建解析网关。
+
+职责：给 ScreenBridge App 提供它已经会说的 /parser?url= 接口，
+把不同来源的分享链接路由到合适的开源引擎，再把结果统一成
+{"code":200,"data":{"url":..., "title":..., "headers":{...}}}：
+
+- 抖音 / TikTok：优先交给同 Compose 里的 Douyin_TikTok_Download_API
+  （v4 同步接口），失败再退回 yt-dlp；
+- 其余站点：yt-dlp（1500+ 站点）；
+- 网盘分享链接不在这里猜：网盘走 OpenList（用户挂载自己账号后拿直链），
+  网关对网盘域名如实返回「请用 OpenList」提示，不假装能解。
+
+合规与安全：
+- 只部署在使用者自己的机器 / 局域网里，不内置任何账号与 Cookie；
+  需要登录态的站点，Cookie 由使用者放在自己服务器的 cookies.txt。
+- 只做「链接 → 可播放地址」的提取，不下载、不转存媒体文件。
+- 默认只应监听局域网；切勿把端口直接暴露到公网。
+"""
+
+import json
+import os
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DOUYIN_API_BASE = os.environ.get("DOUYIN_API_BASE", "").rstrip("/")
+COOKIES_FILE = os.environ.get("YTDLP_COOKIES", "")
+PORT = int(os.environ.get("GATEWAY_PORT", "8080"))
+
+DOUYIN_HOSTS = ("douyin.com", "tiktok.com", "iesdouyin.com")
+CLOUD_HOSTS = (
+    "pan.baidu.com", "aliyundrive.com", "alipan.com", "quark.cn", "uc.cn",
+    "115.com", "123pan.com", "123684.com", "xunlei.com", "weiyun.com",
+    "lanzou", "ctfile.com", "cowtransfer.com", "caiyun.139.com",
+)
+
+
+def route_for(url: str) -> str:
+    """按域名决定路由：'douyin' / 'cloud' / 'ytdlp'。纯函数，可单测。"""
+    u = url.lower()
+    if any(h in u for h in DOUYIN_HOSTS):
+        return "douyin"
+    if any(h in u for h in CLOUD_HOSTS):
+        return "cloud"
+    return "ytdlp"
+
+
+def extract_douyin_url(obj) -> str | None:
+    """从 Douyin API 的 hybrid 响应里挑可播放地址。纯函数，可单测。
+
+    优先无水印字段（nwm_video_url*），其次任意 play_addr / download_addr
+    里的 http 地址；都没有返回 None（调用方如实报错）。
+    """
+    found: dict[str, str] = {}
+
+    def walk(node, key_hint=""):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, k)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, key_hint)
+        elif isinstance(node, str):
+            s = node.strip()
+            if s.startswith("http"):
+                found.setdefault(key_hint, s)
+
+    walk(obj)
+    for key in ("nwm_video_url_HQ", "nwm_video_url", "nwm_video_url_ HQ"):
+        if key in found:
+            return found[key]
+    for key, val in found.items():
+        if "play" in key or "download" in key:
+            return val
+    return next(iter(found.values()), None)
+
+
+def pick_ytdlp_stream(info: dict) -> tuple[str, dict] | None:
+    """从 yt-dlp extract_info 结果里挑「音画合一」的最佳格式。纯函数，可单测。
+
+    只取同时带音视频轨的单个文件（App 播放器直接能播），优先 mp4、
+    同容器取最高分辨率；只有分离流时返回 None（不硬拼）。
+    返回 (url, headers)。
+    """
+    headers = dict(info.get("http_headers") or {})
+    formats = info.get("formats") or []
+    muxed = [
+        f for f in formats
+        if f.get("url")
+        and f.get("vcodec") not in (None, "none")
+        and f.get("acodec") not in (None, "none")
+    ]
+    if muxed:
+        def score(f):
+            return (
+                1 if f.get("ext") == "mp4" else 0,
+                f.get("height") or 0,
+                f.get("tbr") or 0,
+            )
+
+        best = max(muxed, key=score)
+        merged = dict(headers)
+        merged.update(best.get("http_headers") or {})
+        return best["url"], merged
+    # 单格式结果（info 本身就是一条流）
+    if info.get("url") and info.get("vcodec") not in (None, "none"):
+        return info["url"], headers
+    return None
+
+
+def resolve_via_douyin_api(url: str) -> tuple[str, dict, str]:
+    endpoint = (
+        f"{DOUYIN_API_BASE}/api/hybrid/video_data"
+        f"?url={urllib.parse.quote(url, safe='')}&minimal=false"
+    )
+    req = urllib.request.Request(endpoint, headers={"User-Agent": "ScreenBridge-Gateway"})
+    with urllib.request.urlopen(req, timeout=30) as res:
+        obj = json.loads(res.read().decode("utf-8", "replace"))
+    direct = extract_douyin_url(obj)
+    if not direct:
+        raise RuntimeError("Douyin API 没有返回可播放地址")
+    title = ""
+    data = obj.get("data") if isinstance(obj, dict) else None
+    if isinstance(data, dict):
+        title = str(data.get("desc") or data.get("title") or "")
+    return direct, {"Referer": "https://www.douyin.com"}, title
+
+
+def resolve_via_ytdlp(url: str) -> tuple[str, dict, str]:
+    import yt_dlp  # 延迟导入：单测纯函数时不需要装 yt-dlp
+
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    if COOKIES_FILE and os.path.exists(COOKIES_FILE):
+        opts["cookiefile"] = COOKIES_FILE
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    picked = pick_ytdlp_stream(info or {})
+    if not picked:
+        raise RuntimeError("yt-dlp 只拿到分离流或没有可用格式，未做合成")
+    direct, headers = picked
+    return direct, headers, str(info.get("title") or "")
+
+
+def resolve(url: str) -> dict:
+    route = route_for(url)
+    if route == "cloud":
+        raise RuntimeError(
+            "网盘分享链接请先在 OpenList 里转存/挂载你自己账号中的文件，"
+            "再把文件直链粘贴到 App 播放；网关不猜测网盘直链。"
+        )
+    errors = []
+    if route == "douyin" and DOUYIN_API_BASE:
+        try:
+            direct, headers, title = resolve_via_douyin_api(url)
+            return {"url": direct, "headers": headers, "title": title, "via": "douyin-api"}
+        except Exception as e:  # 抖音引擎失败 → 退回 yt-dlp 再试一次
+            errors.append(f"douyin-api: {e}")
+    try:
+        direct, headers, title = resolve_via_ytdlp(url)
+        return {"url": direct, "headers": headers, "title": title, "via": "yt-dlp"}
+    except Exception as e:
+        errors.append(f"yt-dlp: {e}")
+    raise RuntimeError("；".join(errors) or "解析失败")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):  # 只打状态行，不记录查询参数（链接可能含隐私）
+        pass
+
+    def _json(self, status: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/health":
+            self._json(200, {"ok": True, "service": "screenbridge-gateway"})
+            return
+        if parsed.path != "/parser":
+            self._json(404, {"code": 404, "msg": "not found"})
+            return
+        qs = urllib.parse.parse_qs(parsed.query)
+        url = (qs.get("url") or [""])[0].strip()
+        if not url.startswith("http"):
+            self._json(400, {"code": 400, "msg": "missing or invalid url"})
+            return
+        try:
+            data = resolve(url)
+            self._json(200, {"code": 200, "data": data})
+        except Exception as e:
+            self._json(502, {"code": 502, "msg": str(e)})
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"screenbridge-gateway listening on :{PORT}", flush=True)
+    server.serve_forever()

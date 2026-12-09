@@ -240,7 +240,10 @@ class RemoteParserResolver implements StreamResolver {
 
     // JSON / 文本响应兼容：{code:200,data:{url:...}} / {url:...} / 纯文本直链
     final candidate = _extractUrl(res.body);
-    if (candidate != null) return _single(candidate);
+    if (candidate != null) {
+      // 服务可附带播放头（如防盗链 Referer），透传给播放器
+      return _single(candidate, headers: extractParserHeaders(res.body));
+    }
 
     throw StreamSourceException(S.tr(
       '解析服务没有返回可用直链（HTTP {c}）。这个链接可能不被支持；可稍后重试或在设置里更换解析服务。',
@@ -263,8 +266,11 @@ class RemoteParserResolver implements StreamResolver {
     }
   }
 
-  ResolvedStream _single(String url) => ResolvedStream(
-        channels: [StreamChannel(name: S.tr('解析直链'), url: url)],
+  ResolvedStream _single(String url, {Map<String, String> headers = const {}}) =>
+      ResolvedStream(
+        channels: [
+          StreamChannel(name: S.tr('解析直链'), url: url, headers: headers),
+        ],
         sourceUrl: url,
       );
 
@@ -302,6 +308,31 @@ class RemoteParserResolver implements StreamResolver {
     } catch (_) {
       return null;
     }
+  }
+}
+
+/// 从解析服务 JSON 响应里提取播放头（顶层或 data 下的 "headers" 对象）。
+/// 只收字符串键值对；没有就返回空表。纯函数，可单测。
+Map<String, String> extractParserHeaders(String body) {
+  try {
+    final obj = jsonDecode(body);
+    Map<dynamic, dynamic>? node;
+    if (obj is Map) {
+      final h = obj['headers'];
+      final d = obj['data'];
+      if (h is Map) node = h;
+      if (node == null && d is Map && d['headers'] is Map) {
+        node = d['headers'] as Map;
+      }
+    }
+    if (node == null) return const {};
+    final out = <String, String>{};
+    node.forEach((k, v) {
+      if (v is String && v.isNotEmpty) out['$k'] = v;
+    });
+    return out;
+  } catch (_) {
+    return const {};
   }
 }
 

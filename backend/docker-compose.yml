@@ -1,0 +1,51 @@
+# ScreenBridge 自建解析后端（三件套 + 网关）
+#
+# App 只需要连网关：设置 → 解析服务 里填 http://<这台机器的局域网IP>:8080
+# 其余三件套都是网关/用户在局域网内使用的组件。
+#
+# 安全：默认全部只建议在家庭局域网或自有组网（如 Tailscale）内访问，
+# 不要把 8080 / 5244 端口直接映射到公网。
+
+services:
+  # 统一网关：实现 App 已支持的 /parser?url= 接口，内部路由到下面的引擎。
+  gateway:
+    build: ./gateway
+    container_name: sb-gateway
+    restart: unless-stopped
+    environment:
+      # 抖音引擎在 Compose 内部的地址（服务名直达，不对外暴露）
+      DOUYIN_API_BASE: "http://douyin-api:80"
+      # 需要登录态的站点：把你自己的 cookies.txt 放到 ./config/ 下（见 README）
+      YTDLP_COOKIES: "/config/cookies.txt"
+    volumes:
+      - ./config:/config:ro
+    ports:
+      - "8080:8080"
+
+  # 抖音 / TikTok 引擎：Douyin_TikTok_Download_API v4（同步接口，Apache-2.0）。
+  # v5 是带数据库的重型全家桶，个人解析场景用 v4 更合适；v4 需要你自己的
+  # 抖音 Cookie：按 README 的步骤把 config 拷出来改好后放到 ./douyin-web.yaml。
+  douyin-api:
+    image: evil0ctal/douyin_tiktok_download_api:V4.1.2
+    container_name: sb-douyin-api
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./douyin-web.yaml:/app/crawlers/douyin/web/config.yaml
+    # 默认不对外暴露端口（网关在内网直连）；调试时可临时打开下一行：
+    # ports:
+    #   - "8081:80"
+
+  # 网盘聚合：OpenList（AList 社区分叉，AGPL-3.0）。
+  # 在 http://<局域网IP>:5244 里添加你自己的各网盘账号，文件直链复制到 App 播放。
+  openlist:
+    image: openlistteam/openlist:latest
+    container_name: sb-openlist
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./openlist-data:/opt/openlist/data
+    ports:
+      - "5244:5244"

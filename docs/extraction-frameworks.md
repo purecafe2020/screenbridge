@@ -63,10 +63,13 @@ App 侧对接点现成：解析服务接口已支持 /parser?url= 风格后端�
 
 1. **App 内**：YouTube（接库）+ B站（自研 WBI 解析器 + 单测）。
    覆盖双市场各一个最大头，零后端、零新增账号风险。
-2. **后端包**：docs 里给出一份 Docker Compose（yt-dlp API /
-   Douyin_TikTok_Download_API / OpenList 三件套）+ 部署说明；
-   App 设置里加「解析服务预设」一键填入。抖音/快手/小红书/微博与
-   网盘分享链接走这条路，用户用自己的环境与账号。
+2. **后端包**：✅ 已落地（backend/ 目录）：Docker Compose
+   （自研统一网关 + yt-dlp 内置 + Douyin_TikTok_Download_API v4
+   + OpenList）+ 部署说明 backend/README.md。网关实现 App 已有的
+   /parser?url= 接口并回传播放头（App 侧已透传）。抖音选 v4 而非
+   v5：v5 是带 PostgreSQL/Redis 的重型全家桶，个人解析场景过重；
+   v4 同步接口够用，代价是使用者要在自己服务器上配自己的抖音
+   Cookie。网盘分享链接网关不猜直链，如实指引 OpenList 转存路径。
 3. **二期**：OpenList 文件浏览对接（网盘当媒体库逛）、YouTube
    高清音视频分离合成、B站 DASH 多清晰度选择 UI。
 
