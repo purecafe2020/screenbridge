@@ -630,6 +630,9 @@ class S {
     '已发布 {a} 个 · 跳过 {b} 个': '{a} published · {b} skipped',
     '平台推荐比例与素材不一致，未做适配（改比例需重编码）':
         'The platform’s recommended aspect differs from this media; not adapted (changing aspect needs re-encoding).',
+    '问题修复与稳定性改进': 'Bug fixes & stability improvements',
+    '播放列表解析兼容更多格式，频道可用性探测更准；语言选择会被记住，重启不重置；分享流程细节修复。':
+        'Playlist parsing accepts more formats and channel probing is more accurate; your language choice is now remembered across restarts; share-flow fixes.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
