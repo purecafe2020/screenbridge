@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'core/channel_fav.dart';
 import 'core/desktop_bridge.dart';
+import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/parse_backend.dart';
@@ -49,6 +51,8 @@ Future<void> main(List<String> args) async {
   await UrlHistory.load(); // 加载源流地址历史
   await ShareGallery.load(); // 加载作品墙索引 + 分享后本地处理设置
   await ChannelFav.load(); // 加载频道收藏
+  await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
+  unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());
 }

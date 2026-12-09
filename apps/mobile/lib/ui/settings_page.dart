@@ -2,12 +2,15 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/l10n.dart';
 import '../core/license.dart';
 import '../core/parse_backend.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
+import '../core/growth.dart';
 import '../core/support.dart';
 import '../core/updater.dart';
 import '../core/watermark.dart';
@@ -23,6 +26,16 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  /// 分享推广：系统分享面板；不可用时退化为复制文案。
+  Future<void> _shareApp() async {
+    try {
+      await SharePlus.instance.share(ShareParams(text: Growth.promoText));
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: Growth.promoText));
+      if (mounted) _snack(S.tr('推广文案已复制，去粘贴分享吧'));
+    }
+  }
+
   /// 弹出授权码输入框。
   Future<void> _enterLicense() async {
     final ctrl = TextEditingController();
@@ -284,6 +297,48 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
+          // 推广入口（早期阶段性工具）：Star 达封存线后推广两行自动隐藏；
+          // Pro 入口只对未开通者显示（解析是核心卖点，给它一个直达入口）
+          if (!Growth.sealed || !License.isPro) ...[
+            Card(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!Growth.sealed) ...[
+                    ListTile(
+                      leading: const Icon(Icons.star_outline),
+                      title: Text(S.tr('给项目点个 Star')),
+                      subtitle:
+                          Text(S.tr('在 GitHub 上鼓励一下，帮更多人发现 ScreenBridge')),
+                      trailing: const Icon(Icons.open_in_new, size: 18),
+                      onTap: () async {
+                        await launchUrl(
+                          Uri.parse(Growth.repoUrl),
+                          mode: LaunchMode.externalApplication,
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.campaign_outlined),
+                      title: Text(S.tr('把 ScreenBridge 推荐给朋友')),
+                      subtitle: Text(S.tr('电视截图、源流解析、一键分发，分享给用得上的人')),
+                      trailing: const Icon(Icons.share_outlined, size: 18),
+                      onTap: _shareApp,
+                    ),
+                  ],
+                  if (!License.isPro)
+                    ListTile(
+                      leading: const Icon(Icons.workspace_premium_outlined),
+                      title: Text(S.tr('开通解析会员（Pro）')),
+                      subtitle: Text(S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _enterLicense,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           // 保存位置
           Card(
             child: ListTile(

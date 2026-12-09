@@ -653,6 +653,17 @@ class S {
     '下载失败：HTTP {c}': 'Download failed: HTTP {c}',
     '下载失败：服务器没有返回内容': 'Download failed: the server returned no content',
     '下载失败：{e}': 'Download failed: {e}',
+    // —— 推广入口（可封存） ——
+    '给项目点个 Star': 'Star the project',
+    '在 GitHub 上鼓励一下，帮更多人发现 ScreenBridge':
+        'Give it a star on GitHub and help more people discover ScreenBridge',
+    '把 ScreenBridge 推荐给朋友': 'Recommend ScreenBridge to friends',
+    '电视截图、源流解析、一键分发，分享给用得上的人':
+        'TV capture, stream parsing and one-tap distribution — share it with people who need it',
+    '开通解析会员（Pro）': 'Unlock Parsing Pro',
+    '解锁平台/网盘解析、整文件下载与全部注册版功能':
+        'Unlock platform & cloud-drive parsing, full-file downloads and all Pro features',
+    '推广文案已复制，去粘贴分享吧': 'Promo text copied — paste it anywhere to share',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
