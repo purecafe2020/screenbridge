@@ -61,3 +61,4 @@ server/%SystemDrive%/
 # ---- License issuing (NEVER commit: private key + issued key lists) ----
 tools/.sb_license_privkey.pem
 tools/keys*.txt
+__pycache__/
