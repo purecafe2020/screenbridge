@@ -1,83 +1,197 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
-/// 分享卡片：把截图 + 一句文案拼成竖版卡片（适配朋友圈/小红书/微博）。
-///
-/// 画面完整显示、不裁切（用户明确偏好）：按画面原始比例缩放进卡片上半部，
-/// 下半部留一条文案区。截图本身已带浅水印，这里不再重复打水印。
+/// 分享卡模板风格。设计原则：内容是主角，署名是用户自己的名字，
+/// 不再默认打产品大名——用户愿意分享的是自己的内容，不是广告。
+enum ShareCardStyle {
+  /// 极简白：白底、深色字，干净清爽（默认）。
+  light,
+
+  /// 幻影：用截图自身的高斯模糊做背景，画面浮在上面，氛围感强。
+  blur,
+
+  /// 经典黑：原来的深色风格，收敛后的版本。
+  dark,
+}
+
+/// 模板选择会被记住（存应用私有目录）。
+class ShareCardPrefs {
+  ShareCardPrefs._();
+
+  static const String _file = '.sb_card_style';
+  static ShareCardStyle style = ShareCardStyle.light;
+
+  static Future<File> _f() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}${Platform.pathSeparator}$_file');
+  }
+
+  static Future<void> load() async {
+    try {
+      final f = await _f();
+      if (!f.existsSync()) return;
+      final name = (await f.readAsString()).trim();
+      for (final v in ShareCardStyle.values) {
+        if (v.name == name) style = v;
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> save(ShareCardStyle s) async {
+    style = s;
+    try {
+      await (await _f()).writeAsString(s.name);
+    } catch (_) {}
+  }
+}
+
+/// 分享卡片：截图 + 文案 + 用户署名，拼成竖版卡片。
+/// 画面完整显示、不裁切（既定偏好）；截图本身已带浅水印，卡片不重复打。
 class ShareCard {
   ShareCard._();
 
-  /// [imageBytes] 是已打水印的截图；[caption] 是用户可编辑的文案。
-  /// 返回卡片的 PNG 字节。
+  static String _today() {
+    final n = DateTime.now();
+    String p(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}-${p(n.month)}-${p(n.day)}';
+  }
+
+  /// [author]/[signature] 来自个人资料（「我的」里可改）；都为空时
+  /// 页脚只显示日期，不出现任何产品名。
   static Future<Uint8List> build(
     Uint8List imageBytes,
     String caption, {
-    String brand = 'ScreenBridge',
+    ShareCardStyle style = ShareCardStyle.light,
+    String author = '',
+    String signature = '',
+    String? date,
   }) async {
     final codec = await ui.instantiateImageCodec(imageBytes);
     final frame = await codec.getNextFrame();
     final img = frame.image;
 
     const cardWidth = 1080.0;
-    const captionAreaH = 360.0;
     const pad = 48.0;
-
-    // 画面按比例缩放进卡片上半部，完整显示不裁切
     const availW = cardWidth - pad * 2;
     final scale = availW / img.width;
     final drawW = img.width * scale;
     final drawH = img.height * scale;
-    final imageAreaH = drawH + pad; // 画面 + 上下留白
-    final cardHeight = imageAreaH + captionAreaH;
+
+    final dark = style == ShareCardStyle.dark;
+    final onDark = dark || style == ShareCardStyle.blur;
+    final captionColor =
+        onDark ? const Color(0xFFF5F5F5) : const Color(0xFF1F1F1F);
+    final authorColor = onDark ? Colors.white : const Color(0xFF111111);
+    final dateColor =
+        onDark ? const Color(0xFF9E9E9E) : const Color(0xFFB0B0B0);
+    final bgColor = dark
+        ? const Color(0xFF121212)
+        : (style == ShareCardStyle.light
+            ? Colors.white
+            : const Color(0xFF1A1A1A));
+
+    final captionPainter = TextPainter(
+      text: TextSpan(
+        text: caption.trim().isEmpty ? ' ' : caption.trim(),
+        style: TextStyle(
+          color: captionColor,
+          fontSize: 46,
+          height: 1.35,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      maxLines: 4,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: availW);
+
+    final datePainter = TextPainter(
+      text: TextSpan(
+        text: date ?? _today(),
+        style: TextStyle(color: dateColor, fontSize: 26),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final footerLeft = [
+      author.trim(),
+      signature.trim(),
+    ].where((s) => s.isNotEmpty).join('  ·  ');
+    final footerPainter = TextPainter(
+      text: TextSpan(
+        text: footerLeft,
+        style: TextStyle(
+          color: authorColor,
+          fontSize: 31,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      maxLines: 1,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: availW - datePainter.width - 24);
+
+    const gap = 36.0;
+    const footerH = 44.0;
+    final imageAreaH = pad + drawH;
+    final cardHeight =
+        imageAreaH + gap + captionPainter.height + 20 + footerH + pad;
 
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
 
     // 背景
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, cardWidth, cardHeight),
-      Paint()..color = const Color(0xFF121212),
-    );
+    if (style == ShareCardStyle.blur) {
+      // 截图自身放大铺满 + 高斯模糊 + 压暗，画面本体浮在上面不裁切
+      final coverScale = (cardWidth / img.width) > (cardHeight / img.height)
+          ? cardWidth / img.width
+          : cardHeight / img.height;
+      final cw = img.width * coverScale;
+      final ch = img.height * coverScale;
+      canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        Rect.fromLTWH((cardWidth - cw) / 2, (cardHeight - ch) / 2, cw, ch),
+        Paint()
+          ..filterQuality = FilterQuality.low
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: 55, sigmaY: 55),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, cardWidth, cardHeight),
+        Paint()..color = Colors.black.withValues(alpha: 0.38),
+      );
+    } else {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, cardWidth, cardHeight),
+        Paint()..color = bgColor,
+      );
+    }
 
-    // 画面（居中、完整、不裁切）
+    // 画面本体（居中、完整、不裁切）
     canvas.drawImageRect(
       img,
       Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-      Rect.fromLTWH((cardWidth - drawW) / 2, pad / 2, drawW, drawH),
+      Rect.fromLTWH((cardWidth - drawW) / 2, pad, drawW, drawH),
       Paint()..filterQuality = FilterQuality.high,
     );
 
-    // 文案区
-    const textStyle = TextStyle(
-      color: Colors.white,
-      fontSize: 46,
-      height: 1.35,
-      fontWeight: FontWeight.w500,
-    );
-    const brandStyle = TextStyle(
-      color: Color(0xFF3DDC97),
-      fontSize: 30,
-      fontWeight: FontWeight.w600,
-    );
-    final captionPainter = TextPainter(
-      text: TextSpan(text: caption.trim().isEmpty ? ' ' : caption.trim(), style: textStyle),
-      maxLines: 5,
-      ellipsis: '…',
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: availW);
-
-    final brandPainter = TextPainter(
-      text: TextSpan(text: brand, style: brandStyle),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    var y = imageAreaH + 16;
+    // 文案
+    var y = imageAreaH + gap;
     captionPainter.paint(canvas, Offset(pad, y));
-    y += captionPainter.height + 24;
-    brandPainter.paint(canvas, Offset(pad, y));
+    y += captionPainter.height + 20;
+
+    // 页脚：左署名（用户自己的名字/签名），右日期
+    if (footerLeft.isNotEmpty) {
+      footerPainter.paint(canvas, Offset(pad, y + 4));
+    }
+    datePainter.paint(
+      canvas,
+      Offset(cardWidth - pad - datePainter.width, y + 8),
+    );
 
     final picture = recorder.endRecording();
     final out = await picture.toImage(cardWidth.toInt(), cardHeight.toInt());

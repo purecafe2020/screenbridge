@@ -672,6 +672,27 @@ class S {
     '今日已完成 {c} 个文件、约 {gb} GB。为防止批量滥用，整文件下载设有每日安全上限（对所有人一致，与付费无关），明天自动恢复。':
         'You have completed {c} files today, about {gb} GB. To prevent bulk abuse, full-file downloads have a daily safety limit (the same for everyone, unrelated to payment). It resets tomorrow.',
     '知道了': 'Got it',
+    // —— 黑屏帧引导 / 分享卡模板 / 我的 ——
+    '这段内容受保护，只能截到黑屏': 'This content is protected; only a black frame can be captured',
+    '这段内容截不到图': 'This content cannot be captured',
+    '电视正在播放的内容受版权保护（DRM/安全窗口），系统截图只能得到黑屏，本工具不会绕过保护。\n\n换个路子：如果这段内容来自视频平台或直播源，到「源流」页贴上链接解析播放，解析到的画面可以截图、录制和下载。':
+        'What the TV is playing is protected (DRM / secure window), so system capture only gets a black frame, and this tool does not bypass that protection.\n\nAnother route: if the content comes from a video platform or a live stream, paste its link on the Streams page and play it there — parsed playback can be captured, recorded and downloaded.',
+    '去源流解析': 'Parse it instead',
+    '卡片模板': 'Card style',
+    '极简白': 'Clean white',
+    '幻影': 'Phantom blur',
+    '经典黑': 'Classic black',
+    '我的': 'Me',
+    '还没设置昵称': 'No nickname yet',
+    '点右侧编辑，分享卡片会署上你的名字': 'Tap edit — share cards will carry your name',
+    '编辑个人资料': 'Edit profile',
+    '昵称': 'Nickname',
+    '分享卡片上署你的名字': 'Your name on share cards',
+    '签名': 'Signature',
+    '一句话介绍自己（可选）': 'One line about you (optional)',
+    '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
+    '关于 ScreenBridge': 'About ScreenBridge',
+    '版本与发展历程': 'Version & milestones',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

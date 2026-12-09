@@ -10,7 +10,9 @@ import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/parse_backend.dart';
+import 'core/profile.dart';
 import 'core/save_location.dart';
+import 'core/share_card.dart';
 import 'core/stream_download.dart';
 import 'core/share_gallery.dart';
 import 'core/url_history.dart';
@@ -55,6 +57,8 @@ Future<void> main(List<String> args) async {
   await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
   await DownloadGuard.load(); // 加载整文件下载的首次合规确认状态
   await DownloadQuota.load(); // 加载整文件下载的每日量计数
+  await Profile.load(); // 加载个人资料（分享卡署名）
+  await ShareCardPrefs.load(); // 加载分享卡模板偏好
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());

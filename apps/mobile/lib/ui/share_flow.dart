@@ -6,6 +6,7 @@ import 'package:gal/gal.dart';
 
 import '../core/distribution.dart';
 import '../core/l10n.dart';
+import '../core/profile.dart';
 import '../core/share_card.dart';
 import '../core/share_channels.dart';
 import '../core/share_gallery.dart';
@@ -62,7 +63,13 @@ class ShareFlow {
     // 图片 → 竖版卡片；视频 → 原文件
     try {
       if (!isVideo && bytes != null) {
-        final cardBytes = await ShareCard.build(bytes, caption);
+        final cardBytes = await ShareCard.build(
+          bytes,
+          caption,
+          style: ShareCardPrefs.style,
+          author: Profile.displayName,
+          signature: Profile.signature,
+        );
         final dir = await Directory.systemTemp.createTemp('sb_card_');
         sharePath = '${dir.path}${Platform.pathSeparator}card.png';
         await File(sharePath).writeAsBytes(cardBytes);
@@ -459,6 +466,7 @@ class _ShareSheetState extends State<_ShareSheet> {
   final _captionCtrl = TextEditingController();
   final _ordered = channelsFirst(S.lang);
   final _selected = <String>{};
+  ShareCardStyle _cardStyle = ShareCardPrefs.style;
 
   @override
   void dispose() {
@@ -543,6 +551,31 @@ class _ShareSheetState extends State<_ShareSheet> {
             S.tr('可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。'),
             style: Theme.of(ctx).textTheme.bodySmall,
           ),
+          if (!widget.isVideo && widget.bytes != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(S.tr('卡片模板'),
+                    style: Theme.of(ctx).textTheme.bodyMedium),
+                const SizedBox(width: 10),
+                for (final s in ShareCardStyle.values) ...[
+                  ChoiceChip(
+                    label: Text(s == ShareCardStyle.light
+                        ? S.tr('极简白')
+                        : (s == ShareCardStyle.blur
+                            ? S.tr('幻影')
+                            : S.tr('经典黑'))),
+                    selected: _cardStyle == s,
+                    onSelected: (_) async {
+                      setState(() => _cardStyle = s);
+                      await ShareCardPrefs.save(s);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           Flexible(
             child: GridView.builder(

@@ -12,6 +12,7 @@ import '../core/watermark.dart';
 import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
+import 'profile_page.dart';
 import 'settings_page.dart';
 import 'share_flow.dart';
 import 'stream_page.dart';
@@ -376,6 +377,15 @@ class _HomePageState extends State<HomePage> {
             tooltip: S.tr('重新扫描'),
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: S.tr('我的'),
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const ProfilePage(),
+              ));
+            },
+            icon: const Icon(Icons.account_circle_outlined),
           ),
           IconButton(
             tooltip: S.tr('设置'),

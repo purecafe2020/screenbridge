@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/capture_health.dart';
 import '../core/disclaimer.dart';
 import '../core/license.dart';
 import '../core/media_save.dart';
@@ -14,6 +15,7 @@ import '../core/video_trim.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'share_flow.dart';
+import 'stream_page.dart';
 import 'video_trim_page.dart';
 import 'guide_page.dart';
 import '../core/l10n.dart';
@@ -100,19 +102,68 @@ class _DevicePageState extends State<DevicePage> {
   // 截图 / 录屏
   // -------------------------------------------------------------------------
 
+  /// 截图带一次自动重试：部分电视/投影的截图服务偶发失败，重试一次
+  /// 能救回相当一部分「截不到」的情况。
+  Future<AdbCapture> _captureWithRetry() async {
+    try {
+      return await _api.capture();
+    } on AdbException {
+      await Future.delayed(const Duration(milliseconds: 700));
+      return _api.capture();
+    }
+  }
+
+  /// 黑屏帧说明：受保护内容截不到图，如实讲清原因并给出替代路径。
+  void _showBlackFrameGuide() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('这段内容截不到图')),
+        content: Text(S.tr(
+          '电视正在播放的内容受版权保护（DRM/安全窗口），系统截图只能得到黑屏，本工具不会绕过保护。\n\n换个路子：如果这段内容来自视频平台或直播源，到「源流」页贴上链接解析播放，解析到的画面可以截图、录制和下载。',
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('知道了')),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const StreamPage()),
+              );
+            },
+            child: Text(S.tr('去源流解析')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _capture() async {
     setState(() {
       _capturing = true;
       _toastText = null;
     });
     try {
-      final shot = await _api.capture();
+      final shot = await _captureWithRetry();
       final bytes = await File(shot.path).readAsBytes();
       if (!mounted) return;
       setState(() {
         _previewBytes = bytes;
         _lastPath = shot.path;
         _mediaKind = 'image';
+      });
+      // 黑屏帧检测：受保护内容只能截到黑屏——不存相册、不当成功交付，
+      // 如实说明原因并引导走源流解析这条替代路
+      if (await CaptureHealth.isBlackPng(bytes)) {
+        if (!mounted) return;
+        setState(() => _toastText = S.tr('这段内容受保护，只能截到黑屏'));
+        _showBlackFrameGuide();
+        return;
+      }
+      setState(() {
         _toastText = shot.warning.isNotEmpty
             ? shot.warning
             : S.tr('已保存 · {kb} KB（已加默认水印）', {'kb': '${(shot.bytes / 1024).round()}'});
