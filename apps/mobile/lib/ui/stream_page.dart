@@ -11,6 +11,7 @@ import '../core/adb_bridge.dart';
 import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
+import '../core/media_save.dart';
 import '../core/save_location.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
@@ -688,6 +689,26 @@ class _StreamPageState extends State<StreamPage> {
                           _previewIsVideo ? S.tr('分享录像') : S.tr('分享截图'),
                           style: const TextStyle(color: Colors.white),
                         ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final ok = await MediaSave.toAlbum(
+                            path: _resultPath!,
+                            bytes: _previewIsVideo ? null : _previewBytes,
+                            isVideo: _previewIsVideo,
+                          );
+                          if (!mounted) return;
+                          _toast(ok
+                              ? S.tr('已保存到相册「ScreenBridge」')
+                              : S.tr('保存失败，请重试'));
+                        },
+                        icon: const Icon(Icons.save_alt_outlined,
+                            size: 18, color: Colors.white),
+                        label: Text(S.tr('保存'),
+                            style: const TextStyle(color: Colors.white)),
                       ),
                     ),
                     if (_previewIsVideo && VideoTrimmer.isSupported) ...[

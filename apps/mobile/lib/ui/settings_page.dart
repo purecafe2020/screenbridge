@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +9,7 @@ import '../core/parse_backend.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/support.dart';
+import '../core/updater.dart';
 import '../core/watermark.dart';
 import 'share_gallery_page.dart';
 
@@ -305,6 +308,38 @@ class _SettingsPageState extends State<SettingsPage> {
                   : S.tr('未配置：贴分享链接时仅显示获取直链的引导')),
               trailing: const Icon(Icons.chevron_right),
               onTap: _enterParseBackend,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 更新包保存位置：把固定下载目录亮出来，桌面端可直接打开文件夹
+          Card(
+            child: FutureBuilder<String>(
+              future: Updater.updateDirPath(),
+              builder: (ctx, snap) {
+                final dirPath = snap.data ?? '';
+                return ListTile(
+                  leading: const Icon(Icons.system_update_outlined),
+                  title: Text(S.tr('更新包保存位置')),
+                  subtitle: Text(
+                    dirPath.isEmpty ? S.tr('更新包会下载到这个文件夹') : dirPath,
+                  ),
+                  trailing: Icon(
+                    Platform.isWindows
+                        ? Icons.folder_open_outlined
+                        : Icons.copy_outlined,
+                    size: 18,
+                  ),
+                  onTap: () async {
+                    if (dirPath.isEmpty) return;
+                    if (Platform.isWindows) {
+                      await Process.start('explorer', [dirPath]);
+                    } else {
+                      await Clipboard.setData(ClipboardData(text: dirPath));
+                      if (mounted) _snack(S.tr('路径已复制'));
+                    }
+                  },
+                );
+              },
             ),
           ),
           const SizedBox(height: 16),

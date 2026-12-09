@@ -633,6 +633,14 @@ class S {
     '问题修复与稳定性改进': 'Bug fixes & stability improvements',
     '播放列表解析兼容更多格式，频道可用性探测更准；语言选择会被记住，重启不重置；分享流程细节修复。':
         'Playlist parsing accepts more formats and channel probing is more accurate; your language choice is now remembered across restarts; share-flow fixes.',
+    // —— 保存到相册 / 更新包位置 ——
+    '已保存到相册「ScreenBridge」': 'Saved to the ScreenBridge album',
+    '保存失败，请重试': 'Save failed, please try again',
+    '更新包保存位置': 'Update download folder',
+    '更新包会下载到这个文件夹': 'Update packages download to this folder',
+    '路径已复制': 'Path copied',
+    '更新包已下载到 {p}，请按提示完成安装':
+        'Update downloaded to {p}; follow the prompts to install',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

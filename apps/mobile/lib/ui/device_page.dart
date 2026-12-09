@@ -8,6 +8,7 @@ import 'package:gal/gal.dart';
 import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
 import '../core/license.dart';
+import '../core/media_save.dart';
 import '../core/save_location.dart';
 import '../core/video_trim.dart';
 import 'fullscreen_viewer.dart';
@@ -417,6 +418,29 @@ class _DevicePageState extends State<DevicePage> {
                             },
                           ),
                         ],
+                        const SizedBox(width: 8),
+                        _overlayButton(
+                          icon: Icons.save_alt_outlined,
+                          label: S.tr('保存'),
+                          onTap: () async {
+                            final p = _lastPath;
+                            if (p == null || p.isEmpty) return;
+                            final ok = await MediaSave.toAlbum(
+                              path: p,
+                              bytes:
+                                  _mediaKind == 'video' ? null : _previewBytes,
+                              isVideo: _mediaKind == 'video',
+                            );
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(ok
+                                    ? S.tr('已保存到相册「ScreenBridge」')
+                                    : S.tr('保存失败，请重试')),
+                              ),
+                            );
+                          },
+                        ),
                         const SizedBox(width: 8),
                         _overlayButton(
                           icon: Icons.share_outlined,

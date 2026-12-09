@@ -128,6 +128,20 @@ class Updater {
     return actual == expected;
   }
 
+  /// 更新包的固定保存目录：应用文档目录下的 updates/。
+  /// 以前下到临时目录（文件名还是统一的 screenbridge-update.apk），
+  /// 用户根本找不到；现在目录固定、文件名就是 Release 里的原始包名，
+  /// 设置页也把这个路径亮出来（见「更新包保存位置」）。
+  static Future<Directory> updateDir() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir =
+        Directory('${docs.path}${Platform.pathSeparator}updates');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  static Future<String> updateDirPath() async => (await updateDir()).path;
+
   static Future<void> checkAndPrompt(BuildContext context) async {
     final info = await check();
     if (info == null) return;
@@ -188,8 +202,10 @@ class Updater {
     );
 
     try {
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/screenbridge-update.apk');
+      final dir = await updateDir();
+      final fileName =
+          info.assetName.isNotEmpty ? info.assetName : 'screenbridge-update.apk';
+      final file = File('${dir.path}${Platform.pathSeparator}$fileName');
 
       final request = http.Request('GET', Uri.parse(info.url));
       final response = await http.Client().send(request).timeout(
@@ -230,7 +246,13 @@ class Updater {
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(S.tr('更新包已下载，请按提示完成安装'))),
+          SnackBar(
+            content: Text(S.tr(
+              '更新包已下载到 {p}，请按提示完成安装',
+              {'p': file.path},
+            )),
+            duration: const Duration(seconds: 8),
+          ),
         );
       }
     } catch (e) {
