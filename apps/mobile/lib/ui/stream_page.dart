@@ -556,6 +556,30 @@ class _StreamPageState extends State<StreamPage> {
       await DownloadGuard.grant();
     }
     if (!mounted) return;
+    // 每日量上限（安全向，对所有人一致）：到顶如实说明，明天恢复
+    if (DownloadQuota.exhausted) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.tr('今日下载量已达安全上限')),
+          content: Text(S.tr(
+            '今日已完成 {c} 个文件、约 {gb} GB。为防止批量滥用，整文件下载设有每日安全上限（对所有人一致，与付费无关），明天自动恢复。',
+            {
+              'c': '${DownloadQuota.countToday}',
+              'gb': (DownloadQuota.bytesToday / 1073741824)
+                  .toStringAsFixed(1),
+            },
+          )),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(S.tr('知道了')),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     final progress = ValueNotifier<double>(-1);
     final client = http.Client();
     _dlCancelled = false;
@@ -607,6 +631,8 @@ class _StreamPageState extends State<StreamPage> {
         dialogOpen = false;
         Navigator.of(context).pop();
       }
+      // 完整下载成功才记账（取消/失败不占额度）
+      await DownloadQuota.record(await file.length());
       await _finishDownload(file);
       if (!mounted) return;
       // 下载完直接进结果态：可继续全屏/分享/剪辑，用的是原始文件

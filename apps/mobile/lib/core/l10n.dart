@@ -668,6 +668,10 @@ class S {
     '整文件下载会把解析到的原始文件完整存到本机。请只下载你有权保存的内容（自己账号的、公开授权的，或供个人时移观看的），不要批量下载、传播或用于商业用途。\n\n会员、付费与 DRM 保护的内容，解析器不会提供下载，本工具也不会绕过。':
         'Full-file download saves the original parsed file to this device. Only download content you have the right to keep (your own account, openly licensed, or for personal time-shifting). Do not bulk-download, redistribute, or use commercially.\n\nMember-only, paid and DRM-protected content is never offered for download, and this tool does not bypass those protections.',
     '确认并下载': 'Confirm & download',
+    '今日下载量已达安全上限': "Today's download safety limit reached",
+    '今日已完成 {c} 个文件、约 {gb} GB。为防止批量滥用，整文件下载设有每日安全上限（对所有人一致，与付费无关），明天自动恢复。':
+        'You have completed {c} files today, about {gb} GB. To prevent bulk abuse, full-file downloads have a daily safety limit (the same for everyone, unrelated to payment). It resets tomorrow.',
+    '知道了': 'Got it',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

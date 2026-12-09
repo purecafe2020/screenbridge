@@ -42,6 +42,95 @@ class DownloadGuard {
   }
 }
 
+/// 每日下载量状态（纯逻辑，可测）：按本地自然日统计「已完成」下载的
+/// 文件数与总字节，跨日自动清零；取消/失败不计（不惩罚网络问题）。
+class QuotaState {
+  const QuotaState({this.day = '', this.count = 0, this.bytes = 0});
+
+  final String day;
+  final int count;
+  final int bytes;
+
+  /// 跨到新的一天就清零（day 不变则原样返回）。
+  QuotaState rolled(String today) =>
+      day == today ? this : QuotaState(day: today);
+
+  /// 文件数或总字节任一到顶即视为用完。
+  bool get exhausted =>
+      count >= DownloadQuota.dailyMaxFiles ||
+      bytes >= DownloadQuota.dailyMaxBytes;
+
+  QuotaState afterDownload(String today, int size) {
+    final r = rolled(today);
+    return QuotaState(day: today, count: r.count + 1, bytes: r.bytes + size);
+  }
+
+  String encode() => '$day|$count|$bytes';
+
+  static QuotaState decode(String s) {
+    final parts = s.trim().split('|');
+    if (parts.length != 3) return const QuotaState();
+    return QuotaState(
+      day: parts[0],
+      count: int.tryParse(parts[1]) ?? 0,
+      bytes: int.tryParse(parts[2]) ?? 0,
+    );
+  }
+}
+
+/// 每日下载量上限：防批量滥用的最后一道闸（安全向，对所有人一致）。
+///
+/// 定值思路：个人时移保存一天存五六集剧或一两部大片绰绰有余
+/// （20 个文件 / 10 GiB），但批量搬运是几十上百个文件、几十 GB 起步，
+/// 到顶即停、明天恢复。录制不计入：录制是实时进行的（播多久录多久），
+/// 天然限速，滥用潜力与直链下载不是一个量级。
+/// 说明白：这是客户端限制，本质是「明确的态度 + 摩擦成本」，不是
+/// 无法绕过的强制执行——真正的防线是产品形态（无批量入口）。
+class DownloadQuota {
+  DownloadQuota._();
+
+  static const int dailyMaxFiles = 20;
+  static const int dailyMaxBytes = 10 * 1024 * 1024 * 1024; // 10 GiB
+
+  static const String _quotaFile = '.sb_dl_quota';
+  static QuotaState _state = const QuotaState();
+
+  static String todayKey() {
+    final n = DateTime.now();
+    String p(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}-${p(n.month)}-${p(n.day)}';
+  }
+
+  static bool get exhausted {
+    _state = _state.rolled(todayKey());
+    return _state.exhausted;
+  }
+
+  static int get countToday => _state.rolled(todayKey()).count;
+  static int get bytesToday => _state.rolled(todayKey()).bytes;
+
+  static Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}${Platform.pathSeparator}$_quotaFile');
+  }
+
+  static Future<void> load() async {
+    try {
+      final f = await _file();
+      if (!f.existsSync()) return;
+      _state = QuotaState.decode(await f.readAsString()).rolled(todayKey());
+    } catch (_) {}
+  }
+
+  /// 一个下载完整成功后记账并落盘。
+  static Future<void> record(int size) async {
+    _state = _state.afterDownload(todayKey(), size);
+    try {
+      await (await _file()).writeAsString(_state.encode());
+    } catch (_) {}
+  }
+}
+
 /// 解析结果整文件下载：把解析器拿到的直链文件完整下载到本机，
 /// 不经过截图/录屏，所见即所得的原始文件，供用户自行使用。
 ///

@@ -54,6 +54,7 @@ Future<void> main(List<String> args) async {
   await ChannelFav.load(); // 加载频道收藏
   await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
   await DownloadGuard.load(); // 加载整文件下载的首次合规确认状态
+  await DownloadQuota.load(); // 加载整文件下载的每日量计数
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());

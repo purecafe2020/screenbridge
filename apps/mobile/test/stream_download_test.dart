@@ -120,4 +120,45 @@ group('DownloadGuard 安全限制判定', () {
     expect(DownloadGuard.needsConsent(true), isFalse);
   });
 });
+
+group('DownloadQuota 每日量上限（纯逻辑）', () {
+  test('跨日自动清零，同日保持', () {
+    const s = QuotaState(day: '2026-12-08', count: 20, bytes: 999);
+    final rolled = s.rolled('2026-12-09');
+    expect(rolled.count, 0);
+    expect(rolled.bytes, 0);
+    expect(rolled.day, '2026-12-09');
+    expect(s.rolled('2026-12-08').count, 20);
+  });
+  test('文件数到顶即用完', () {
+    const s = QuotaState(
+        day: '2026-12-09', count: DownloadQuota.dailyMaxFiles, bytes: 0);
+    expect(s.exhausted, isTrue);
+    const s2 = QuotaState(
+        day: '2026-12-09', count: DownloadQuota.dailyMaxFiles - 1, bytes: 0);
+    expect(s2.exhausted, isFalse);
+  });
+  test('总字节到顶即用完', () {
+    const s = QuotaState(
+        day: '2026-12-09', count: 0, bytes: DownloadQuota.dailyMaxBytes);
+    expect(s.exhausted, isTrue);
+  });
+  test('记账：计数与字节累加，跨日先清零', () {
+    const s = QuotaState(day: '2026-12-09', count: 1, bytes: 100);
+    final s2 = s.afterDownload('2026-12-09', 50);
+    expect(s2.count, 2);
+    expect(s2.bytes, 150);
+    final s3 = s.afterDownload('2026-12-10', 50);
+    expect(s3.count, 1);
+    expect(s3.bytes, 50);
+  });
+  test('编解码往返；坏数据回落空状态', () {
+    const s = QuotaState(day: '2026-12-09', count: 3, bytes: 42);
+    final back = QuotaState.decode(s.encode());
+    expect(back.day, '2026-12-09');
+    expect(back.count, 3);
+    expect(back.bytes, 42);
+    expect(QuotaState.decode('garbage').count, 0);
+  });
+});
 }
