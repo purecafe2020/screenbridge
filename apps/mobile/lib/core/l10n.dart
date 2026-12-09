@@ -693,6 +693,9 @@ class S {
     '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
     '关于 ScreenBridge': 'About ScreenBridge',
     '版本与发展历程': 'Version & milestones',
+    '解析下载与分享卡升级': 'Parsed-file downloads & new share cards',
+    '源流频道可整文件下载到本机（带防滥用安全限制）；分享卡三套新模板、署名改用自己的昵称；新增「我的」个人页；截图黑屏检测并引导改走解析；更新包下载位置明确并有设置入口。':
+        'Stream channels can now be downloaded in full (with anti-abuse safety limits); three new share-card templates signed with your own nickname; a new Me page; black-frame detection with a route to parsing instead; update downloads land in a named folder shown in Settings.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
