@@ -641,6 +641,18 @@ class S {
     '路径已复制': 'Path copied',
     '更新包已下载到 {p}，请按提示完成安装':
         'Update downloaded to {p}; follow the prompts to install',
+    // —— 解析结果整文件下载 ——
+    '下载文件': 'Download file',
+    '这个频道没有可下载的地址': 'This channel has no downloadable address',
+    '这是流媒体（HLS），已为你选中，点「录像」即可完整保存':
+        "This is an HLS stream and is now selected; use Record to save it in full",
+    '正在下载「{name}」': 'Downloading "{name}"',
+    '下载完成': 'Download complete',
+    '已完整保存到相册 ScreenBridge': 'Saved in full to the ScreenBridge album',
+    '文件已保存到 {p}': 'File saved to {p}',
+    '下载失败：HTTP {c}': 'Download failed: HTTP {c}',
+    '下载失败：服务器没有返回内容': 'Download failed: the server returned no content',
+    '下载失败：{e}': 'Download failed: {e}',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

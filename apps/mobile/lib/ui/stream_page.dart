@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
+import 'package:http/http.dart' as http;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -13,6 +14,7 @@ import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/media_save.dart';
 import '../core/save_location.dart';
+import '../core/stream_download.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
 import '../core/url_history.dart';
@@ -55,6 +57,8 @@ class _StreamPageState extends State<StreamPage> {
   bool _playing = false; // 已打开频道、有画面可截图
   bool _isPlaying = false; // 播放器当前是否在播放（决定播放/暂停图标）
   bool _recording = false;
+  bool _downloading = false;
+  bool _dlCancelled = false;
   _MediaState _mediaState = _MediaState.player; // 单窗口当前显示态
   int _autoKind = 0; // 自动识别出的来源类型：0=M3U 1=流媒体平台 2=网盘
   int _page = 0; // 频道列表当前页（每页 20 条）
@@ -513,6 +517,118 @@ class _StreamPageState extends State<StreamPage> {
     });
   }
 
+  /// 解析结果整文件下载：直链文件直接完整下载到本机（不截图不录屏）；
+  /// HLS 播放列表不是文件，如实引导走录像（同一条完整保存管线）。
+  Future<void> _downloadChannel(StreamChannel c) async {
+    if (_downloading || _recording) return;
+    if (c.url.isEmpty) {
+      _toast(S.tr('这个频道没有可下载的地址'));
+      return;
+    }
+    if (StreamDownloader.isPlaylistUrl(c.url)) {
+      if (_selected != c) await _selectChannel(c);
+      _toast(S.tr('这是流媒体（HLS），已为你选中，点「录像」即可完整保存'));
+      return;
+    }
+    final progress = ValueNotifier<double>(-1);
+    final client = http.Client();
+    _dlCancelled = false;
+    var dialogOpen = true;
+    setState(() => _downloading = true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('正在下载「{name}」', {'name': c.name})),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (_, value, __) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(value: value < 0 ? null : value),
+              const SizedBox(height: 12),
+              Text(value < 0 ? S.tr('下载中…') : '${(value * 100).round()}%'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _dlCancelled = true;
+              dialogOpen = false;
+              client.close();
+              Navigator.of(ctx).pop();
+            },
+            child: Text(S.tr('取消')),
+          ),
+        ],
+      ),
+    );
+    try {
+      final dir = await StreamDownloader.downloadDir();
+      final file = await StreamDownloader.downloadFile(
+        url: c.url,
+        headers: c.headers,
+        dir: dir,
+        fileName: StreamDownloader.fileNameFor(c),
+        client: client,
+        onProgress: (r, t) {
+          if (t > 0) progress.value = (r / t).clamp(0.0, 1.0);
+        },
+      );
+      if (!mounted) return;
+      if (dialogOpen) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
+      }
+      await _finishDownload(file);
+      if (!mounted) return;
+      // 下载完直接进结果态：可继续全屏/分享/剪辑，用的是原始文件
+      Uint8List? thumb;
+      if (_selected == c) {
+        try {
+          thumb = await _player?.screenshot();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _resultPath = file.path;
+        _previewIsVideo = true;
+        if (thumb != null) _previewBytes = thumb;
+        _mediaState = _MediaState.result;
+        _status = S.tr('下载完成');
+      });
+    } on StreamSourceException catch (e) {
+      if (!mounted) return;
+      if (dialogOpen) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
+      }
+      if (!_dlCancelled) _toast(e.message);
+    } finally {
+      progress.dispose();
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  /// 下载收尾：视频进相册（与录像一致），其他文件留下载目录并亮路径；
+  /// 自定义保存目录（注册版）同样存一份。
+  Future<void> _finishDownload(File file) async {
+    final ext = file.path.split('.').last.toLowerCase();
+    if (ext == 'mp4' || ext == 'mov' || ext == 'mkv') {
+      try {
+        if (!await Gal.hasAccess()) await Gal.requestAccess();
+        await Gal.putVideo(file.path, album: 'ScreenBridge');
+        _toast(S.tr('已完整保存到相册 ScreenBridge'));
+      } catch (_) {
+        _toast(S.tr('文件已保存到 {p}', {'p': file.path}));
+      }
+    } else {
+      _toast(S.tr('文件已保存到 {p}', {'p': file.path}));
+    }
+    if (SaveLocation.isCustom) await SaveLocation.saveCopy(file.path);
+  }
+
   Future<void> _saveToGallery(File file) async {
     try {
       if (!await Gal.hasAccess()) await Gal.requestAccess();
@@ -903,14 +1019,26 @@ class _StreamPageState extends State<StreamPage> {
               subtitle: c.group.isEmpty
                   ? Text(S.tr('点一下播放，再用画面里的按钮控制'))
                   : Text(c.group),
-              trailing: IconButton(
-                icon: Icon(fav ? Icons.star : Icons.star_border,
-                    color: fav ? Colors.amber : null),
-                tooltip: S.tr(fav ? '取消收藏' : '收藏频道'),
-                onPressed: () async {
-                  await ChannelFav.toggle(c);
-                  if (mounted) setState(() {});
-                },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.download_outlined),
+                    tooltip: S.tr('下载文件'),
+                    onPressed: (_recording || _downloading)
+                        ? null
+                        : () => _downloadChannel(c),
+                  ),
+                  IconButton(
+                    icon: Icon(fav ? Icons.star : Icons.star_border,
+                        color: fav ? Colors.amber : null),
+                    tooltip: S.tr(fav ? '取消收藏' : '收藏频道'),
+                    onPressed: () async {
+                      await ChannelFav.toggle(c);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ],
               ),
               onTap: _recording ? null : () => _selectChannel(c),
             );
