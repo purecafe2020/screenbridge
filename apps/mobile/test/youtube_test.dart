@@ -1,0 +1,239 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/hls_recorder.dart';
+import 'package:screenbridge_mobile/core/stream_resolver.dart';
+import 'package:screenbridge_mobile/core/youtube_resolver.dart';
+
+void main() {
+group('extractYoutubeVideoId', () {
+test('from a watch URL with extra params', () {
+expect(
+extractYoutubeVideoId(
+'https://www.youtube.com/watch?v=zSKxseO-hto&list=PL123&t=42s'),
+'zSKxseO-hto',
+);
+});
+
+test('from a youtu.be short link', () {
+expect(
+extractYoutubeVideoId('https://youtu.be/zSKxseO-hto?si=zFBcHL-Y6EIQRMyL'),
+'zSKxseO-hto',
+);
+});
+
+test('from shorts / live / embed paths', () {
+expect(
+extractYoutubeVideoId(
+'https://www.youtube.com/shorts/zSKxseO-hto'),
+'zSKxseO-hto',
+);
+expect(
+extractYoutubeVideoId(
+'https://www.youtube.com/live/zSKxseO-hto?feature=share'),
+'zSKxseO-hto',
+);
+expect(
+extractYoutubeVideoId(
+'https://www.youtube.com/embed/zSKxseO-hto'),
+'zSKxseO-hto',
+);
+});
+
+test('from music.youtube.com and a bare id', () {
+expect(
+extractYoutubeVideoId(
+'https://music.youtube.com/watch?v=zSKxseO-hto'),
+'zSKxseO-hto',
+);
+expect(extractYoutubeVideoId('zSKxseO-hto'), 'zSKxseO-hto');
+});
+
+test('from share text containing a link', () {
+expect(
+extractYoutubeVideoId('好看，分享给你 https://youtu.be/zSKxseO-hto'),
+'zSKxseO-hto',
+);
+});
+
+test('null when absent or malformed', () {
+expect(extractYoutubeVideoId('https://example.com/video/123'), isNull);
+expect(
+extractYoutubeVideoId('https://www.youtube.com/watch?v=too-short'),
+isNull);
+expect(extractYoutubeVideoId(''), isNull);
+});
+});
+
+group('parseYoutubePlayerResponse', () {
+test('picks the best muxed mp4 stream (720p) and skips ciphered ones',
+() {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {
+'title': '测试视频',
+'author': '测试频道',
+'lengthSeconds': '303',
+'isLiveContent': false,
+},
+'streamingData': {
+'formats': [
+{
+'itag': 247,
+'mimeType': 'video/webm; codecs="vp9"',
+'height': 720,
+'qualityLabel': '720p',
+'url': 'https://example.com/720p.webm',
+},
+{
+'itag': 22,
+'mimeType': 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
+'height': 720,
+'qualityLabel': '720p',
+'url': 'https://example.com/720p.mp4',
+},
+{
+'itag': 18,
+'mimeType': 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+'height': 360,
+'qualityLabel': '360p',
+'url': 'https://example.com/360p.mp4',
+},
+{
+// 只有 signatureCipher 的不解密、不取
+'itag': 133,
+'mimeType': 'video/mp4; codecs="avc1.4D4015"',
+'height': 240,
+'qualityLabel': '240p',
+'signatureCipher': 's=abc&url=https%3A%2F%2Fexample.com%2F240p.mp4',
+},
+],
+},
+});
+expect(stream.title, '测试视频');
+expect(stream.url, 'https://example.com/720p.mp4');
+expect(stream.qualityLabel, '720p');
+});
+
+test('real WEB-client shape for 告五人《好不容易》: no muxed url -> honest error',
+() {
+// 2026-12-09 从 www.youtube.com/watch?v=zSKxseO-hto 实取的
+// ytInitialPlayerResponse 结构（仅保留解析相关字段）：WEB 端只给
+// 分离流，且 adaptiveFormats 既无 url 也无 signatureCipher
+// （走 serverAbrStreamingUrl），所以 v1 必须如实报错而不是硬拼。
+expect(
+() => parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {
+'title': '告五人《好不容易》爱是想触碰又缩回的手｜2023腾讯音乐娱乐盛典TMEA｜腾讯音乐云频道',
+'author': '腾讯音乐发行',
+'lengthSeconds': '303',
+'isLiveContent': false,
+},
+'streamingData': {
+'formats': [],
+'adaptiveFormats': [
+{
+'itag': 137,
+'mimeType': 'video/mp4; codecs="avc1.640028"',
+'bitrate': 5041828,
+'width': 1920,
+'height': 1080,
+'qualityLabel': '1080p',
+'contentLength': '139602604',
+},
+{
+'itag': 140,
+'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+'bitrate': 130734,
+'audioQuality': 'AUDIO_QUALITY_MEDIUM',
+'contentLength': '4899898',
+},
+],
+'expiresInSeconds': '21540',
+},
+}),
+throwsA(isA<StreamSourceException>()),
+);
+});
+
+test('LOGIN_REQUIRED throws the access-control message', () {
+expect(
+() => parseYoutubePlayerResponse({
+'playabilityStatus': {
+'status': 'LOGIN_REQUIRED',
+'reason': 'Sign in to confirm your age',
+},
+'videoDetails': {'title': '受限视频', 'isLiveContent': false},
+}),
+throwsA(predicate((e) =>
+e is StreamSourceException &&
+e.message.contains('年龄验证'))),
+);
+});
+
+test('unplayable video surfaces YouTube reason', () {
+expect(
+() => parseYoutubePlayerResponse({
+'playabilityStatus': {
+'status': 'ERROR',
+'reason': 'Video unavailable',
+},
+'videoDetails': {'title': '', 'isLiveContent': false},
+}),
+throwsA(predicate((e) =>
+e is StreamSourceException &&
+e.message.contains('Video unavailable'))),
+);
+});
+
+test('live stream throws instead of faking a stream', () {
+expect(
+() => parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': '直播中', 'isLiveContent': true},
+'streamingData': {'formats': []},
+}),
+throwsA(predicate((e) =>
+e is StreamSourceException && e.message.contains('直播'))),
+);
+});
+
+test('missing streamingData throws instead of returning nothing', () {
+expect(
+() => parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': '无流视频', 'isLiveContent': false},
+}),
+throwsA(isA<StreamSourceException>()),
+);
+});
+});
+
+group('YoutubeResolver.canHandle and detect priority', () {
+const r = YoutubeResolver();
+test('claims youtube watch / short / music links and bare ids', () {
+expect(r.canHandle('https://www.youtube.com/watch?v=zSKxseO-hto'),
+isTrue);
+expect(r.canHandle('https://youtu.be/zSKxseO-hto'), isTrue);
+expect(
+r.canHandle('https://www.youtube.com/shorts/zSKxseO-hto'), isTrue);
+expect(
+r.canHandle('https://music.youtube.com/watch?v=zSKxseO-hto'),
+isTrue);
+expect(r.canHandle('zSKxseO-hto'), isTrue);
+});
+
+test('ignores unrelated links', () {
+expect(r.canHandle('https://www.bilibili.com/video/BV1GJ411x7h7'),
+isFalse);
+expect(r.canHandle('https://example.com/list.m3u8'), isFalse);
+});
+
+test('detect routes a YouTube link to the in-app resolver, not remote',
+() {
+expect(
+StreamResolvers.detect('https://www.youtube.com/watch?v=zSKxseO-hto'),
+isA<YoutubeResolver>(),
+);
+});
+});
+}

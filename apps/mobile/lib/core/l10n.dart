@@ -352,7 +352,7 @@ class S {
     'Vimeo（付费账号）': 'Vimeo (paid account)',
     '视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链。':
         'Library → three-dot menu → Video file links → Play the video → Copy Link; grab the official m3u8/MP4 link.',
-    'YouTube / Netflix / Disney+ 等': 'YouTube / Netflix / Disney+, etc.',
+    'Netflix / Disney+ 等': 'Netflix / Disney+, etc.',
     '官方不提供直链且条款禁止下载，本工具不支持。':
         'No official direct link and downloads are prohibited by their terms; not supported here.',
     '只播你有权保存的内容。': 'Only play content you have the right to save.',
@@ -587,6 +587,27 @@ class S {
     'B 站接口请求失败：HTTP {c}。': 'Bilibili API request failed: HTTP {c}.',
     '没有拿到 B 站的签名密钥，解析停止。':
         'Could not obtain Bilibili’s signing key; parsing stopped.',
+    // —— YouTube 解析 ——
+    '贴 YouTube 视频链接': 'Paste a YouTube video link',
+    '没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。':
+        'No YouTube video ID found in this link. Paste a full YouTube video link.',
+    '这个视频需要登录、会员或年龄验证，本工具不绕过权限，请用你有权限的官方方式观看。':
+        'This video needs sign-in, membership or age verification. This tool does not bypass access controls; please watch it through official means you are entitled to.',
+    '这个视频不可播：{r}': 'This video is not playable: {r}',
+    'YouTube 接口没有返回播放信息，解析停止。':
+        'YouTube returned no playback info; parsing stopped.',
+    '这个视频是直播，直播流暂不支持解析。':
+        'This is a live stream; live streams are not supported yet.',
+    'YouTube 没有给出可直接播放的合成流：这个视频只有分离的音视频流，需要合流后才能带声播放，合流是二期。本工具不解密签名、不硬拼。':
+        'YouTube returned no directly playable muxed stream: this video only has separate audio/video streams, which need merging for playback with sound (merging is phase 2). This tool does not decipher signatures or force a merge.',
+    'YouTube 接口请求失败：HTTP {c}。': 'YouTube API request failed: HTTP {c}.',
+    'YouTube（App 内直解）': 'YouTube (in-app)',
+    '贴视频链接（watch / youtu.be / Shorts 都行），App 直接解析出可播放的画面。':
+        'Paste a video link (watch / youtu.be / Shorts); the app resolves a playable stream in-app.',
+    '只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。':
+        'Public videos only; content needing sign-in, membership or age verification is reported honestly — this tool does not bypass access controls.',
+    '目前只取带声音的合成流（最高 720p）；只有分离音视频的高清流暂不支持合流，是二期。':
+        'Currently only muxed streams with audio (up to 720p); high-definition videos with separate audio/video streams are not merged yet (phase 2).',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

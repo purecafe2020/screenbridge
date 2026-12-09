@@ -6,6 +6,7 @@ import 'bilibili_resolver.dart';
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
+import 'youtube_resolver.dart';
 
 /// 一条链接解析后的结果：可播放地址 + 可选频道列表。
 ///
@@ -310,11 +311,20 @@ class StreamResolvers {
   static const platform = PlatformStreamResolver();
   static const cloudDisk = CloudDiskStreamResolver();
   static const bilibili = BilibiliResolver();
+  static const youtube = YoutubeResolver();
   static const remote = RemoteParserResolver();
 
   /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站（App 内直解，
-  /// 优先于解析服务：本机能解的就不发去任何第三方）→ 解析服务
-  static const all = <StreamResolver>[m3u, platform, cloudDisk, bilibili, remote];
+  /// 优先于解析服务：本机能解的就不发去任何第三方）→ YouTube（App 内直解，
+  /// 同样优先于解析服务）→ 解析服务
+  static const all = <StreamResolver>[
+    m3u,
+    platform,
+    cloudDisk,
+    bilibili,
+    youtube,
+    remote
+  ];
 
   /// 按分段索引取解析器（0=M3U 1=流媒体 2=网盘）。
   static StreamResolver byIndex(int index) {

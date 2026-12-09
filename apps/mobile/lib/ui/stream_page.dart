@@ -17,6 +17,7 @@ import '../core/stream_resolver.dart';
 import '../core/url_history.dart';
 import '../core/video_trim.dart';
 import '../core/watermark.dart';
+import '../core/youtube_resolver.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
@@ -101,6 +102,26 @@ class _StreamPageState extends State<StreamPage> {
     // 按当前地址栏里的内容自动判断该显示哪份引导，而不是让用户先选来源
     final typed = _urlCtrl.text.trim();
     final detected = typed.isEmpty ? null : StreamResolvers.detect(typed);
+    if (detected is YoutubeResolver) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.tr('怎么拿到直链')),
+          content: SingleChildScrollView(
+              child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: _guideYouTube(),
+          )),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(S.tr('明白了'))),
+          ],
+        ),
+      );
+      return;
+    }
     final kind = detected == null
         ? _autoKind
         : (detected is M3uStreamResolver
@@ -143,9 +164,22 @@ class _StreamPageState extends State<StreamPage> {
         const SizedBox(height: 4),
         Text(S.tr('视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链。')),
         const SizedBox(height: 10),
-        Text(S.tr('YouTube / Netflix / Disney+ 等'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text(S.tr('Netflix / Disney+ 等'), style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         Text(S.tr('官方不提供直链且条款禁止下载，本工具不支持。')),
+        const SizedBox(height: 10),
+        Text(S.tr('只播你有权保存的内容。'), style: const TextStyle(fontSize: 12)),
+      ];
+
+  List<Widget> _guideYouTube() => [
+        Text(S.tr('YouTube（App 内直解）'),
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(S.tr('贴视频链接（watch / youtu.be / Shorts 都行），App 直接解析出可播放的画面。')),
+        const SizedBox(height: 10),
+        Text(S.tr('只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。')),
+        const SizedBox(height: 10),
+        Text(S.tr('目前只取带声音的合成流（最高 720p）；只有分离音视频的高清流暂不支持合流，是二期。')),
         const SizedBox(height: 10),
         Text(S.tr('只播你有权保存的内容。'), style: const TextStyle(fontSize: 12)),
       ];
