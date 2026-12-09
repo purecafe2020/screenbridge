@@ -11,6 +11,7 @@ import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/parse_backend.dart';
 import 'core/save_location.dart';
+import 'core/stream_download.dart';
 import 'core/share_gallery.dart';
 import 'core/url_history.dart';
 import 'core/watermark.dart';
@@ -52,6 +53,7 @@ Future<void> main(List<String> args) async {
   await ShareGallery.load(); // 加载作品墙索引 + 分享后本地处理设置
   await ChannelFav.load(); // 加载频道收藏
   await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
+  await DownloadGuard.load(); // 加载整文件下载的首次合规确认状态
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());

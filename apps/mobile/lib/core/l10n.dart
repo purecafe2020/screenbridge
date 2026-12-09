@@ -664,6 +664,10 @@ class S {
     '解锁平台/网盘解析、整文件下载与全部注册版功能':
         'Unlock platform & cloud-drive parsing, full-file downloads and all Pro features',
     '推广文案已复制，去粘贴分享吧': 'Promo text copied — paste it anywhere to share',
+    '保存解析文件前先确认': 'One check before saving parsed files',
+    '整文件下载会把解析到的原始文件完整存到本机。请只下载你有权保存的内容（自己账号的、公开授权的，或供个人时移观看的），不要批量下载、传播或用于商业用途。\n\n会员、付费与 DRM 保护的内容，解析器不会提供下载，本工具也不会绕过。':
+        'Full-file download saves the original parsed file to this device. Only download content you have the right to keep (your own account, openly licensed, or for personal time-shifting). Do not bulk-download, redistribute, or use commercially.\n\nMember-only, paid and DRM-protected content is never offered for download, and this tool does not bypass those protections.',
+    '确认并下载': 'Confirm & download',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

@@ -111,4 +111,13 @@ throwsA(isA<StreamSourceException>()),
 expect(File('${dir.path}/b.mp4').existsSync(), isFalse);
 });
 });
+
+group('DownloadGuard 安全限制判定', () {
+  test('未确认过：下载前需要合规确认', () {
+    expect(DownloadGuard.needsConsent(false), isTrue);
+  });
+  test('已确认：不再打扰', () {
+    expect(DownloadGuard.needsConsent(true), isFalse);
+  });
+});
 }

@@ -6,6 +6,42 @@ import 'package:path_provider/path_provider.dart';
 import 'hls_recorder.dart' show StreamChannel, StreamSourceException;
 import 'l10n.dart';
 
+/// 整文件下载的安全限制（对所有用户一视同仁，不是付费墙，是防滥用）：
+/// 1. 单文件手动触发：一次只下一个，产品上不提供「全部下载/批量下载」
+///    入口——把个人保存和批量搬运在产品形态上直接分开；
+/// 2. 首次下载前有一次合规确认（仅保存有权内容、个人使用、不传播
+///    牟利），确认后记住，不反复打扰；
+/// 3. 同时只允许一个下载任务（界面层 _downloading 互斥）；
+/// 4. 只作用于解析器合规取得的直链（见 StreamDownloader 类注释）。
+class DownloadGuard {
+  DownloadGuard._();
+
+  static const String _consentFile = '.sb_dl_consent';
+  static bool _consented = false;
+  static bool get consented => _consented;
+
+  /// 纯判定（可测）：未确认过 → 下载前需要先确认。
+  static bool needsConsent(bool consented) => !consented;
+
+  static Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}${Platform.pathSeparator}$_consentFile');
+  }
+
+  static Future<void> load() async {
+    try {
+      _consented = (await _file()).existsSync();
+    } catch (_) {}
+  }
+
+  static Future<void> grant() async {
+    _consented = true;
+    try {
+      await (await _file()).writeAsString('ok');
+    } catch (_) {}
+  }
+}
+
 /// 解析结果整文件下载：把解析器拿到的直链文件完整下载到本机，
 /// 不经过截图/录屏，所见即所得的原始文件，供用户自行使用。
 ///

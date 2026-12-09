@@ -530,6 +530,32 @@ class _StreamPageState extends State<StreamPage> {
       _toast(S.tr('这是流媒体（HLS），已为你选中，点「录像」即可完整保存'));
       return;
     }
+    // 安全限制：首次整文件下载前做一次合规确认，确认后记住（对所有
+    // 用户一致，与付费无关，见 DownloadGuard 的设计说明）
+    if (DownloadGuard.needsConsent(DownloadGuard.consented)) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.tr('保存解析文件前先确认')),
+          content: Text(S.tr(
+            '整文件下载会把解析到的原始文件完整存到本机。请只下载你有权保存的内容（自己账号的、公开授权的，或供个人时移观看的），不要批量下载、传播或用于商业用途。\n\n会员、付费与 DRM 保护的内容，解析器不会提供下载，本工具也不会绕过。',
+          )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.tr('确认并下载')),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await DownloadGuard.grant();
+    }
+    if (!mounted) return;
     final progress = ValueNotifier<double>(-1);
     final client = http.Client();
     _dlCancelled = false;
