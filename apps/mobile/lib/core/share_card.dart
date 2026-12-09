@@ -70,6 +70,14 @@ class ShareCard {
     String signature = '',
     String? date,
   }) async {
+    // 没写文案、也没设署名 → 不生成卡片，原图直出（什么都不加）。
+    // 写了文案时，文字只出现在画面下方的文案区，永远不压画面本体。
+    final footerPeek = [
+      author.trim(),
+      signature.trim(),
+    ].where((s) => s.isNotEmpty).join('  ·  ');
+    if (caption.trim().isEmpty && footerPeek.isEmpty) return imageBytes;
+
     final codec = await ui.instantiateImageCodec(imageBytes);
     final frame = await codec.getNextFrame();
     final img = frame.image;
@@ -94,9 +102,10 @@ class ShareCard {
             ? Colors.white
             : const Color(0xFF1A1A1A));
 
+    final hasCaption = caption.trim().isNotEmpty;
     final captionPainter = TextPainter(
       text: TextSpan(
-        text: caption.trim().isEmpty ? ' ' : caption.trim(),
+        text: hasCaption ? caption.trim() : ' ',
         style: TextStyle(
           color: captionColor,
           fontSize: 46,
@@ -138,8 +147,9 @@ class ShareCard {
     const gap = 36.0;
     const footerH = 44.0;
     final imageAreaH = pad + drawH;
-    final cardHeight =
-        imageAreaH + gap + captionPainter.height + 20 + footerH + pad;
+    // 没文案时不留文案区（只剩一条署名页脚），不空占版面
+    final captionBlockH = hasCaption ? gap + captionPainter.height + 20 : gap;
+    final cardHeight = imageAreaH + captionBlockH + footerH + pad;
 
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -179,10 +189,12 @@ class ShareCard {
       Paint()..filterQuality = FilterQuality.high,
     );
 
-    // 文案
+    // 文案（只在画面下方，永不压画面本体）
     var y = imageAreaH + gap;
-    captionPainter.paint(canvas, Offset(pad, y));
-    y += captionPainter.height + 20;
+    if (hasCaption) {
+      captionPainter.paint(canvas, Offset(pad, y));
+      y += captionPainter.height + 20;
+    }
 
     // 页脚：左署名（用户自己的名字/签名），右日期
     if (footerLeft.isNotEmpty) {

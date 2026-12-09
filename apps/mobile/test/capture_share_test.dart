@@ -84,5 +84,33 @@ void main() {
       final frame = await codec.getNextFrame();
       expect(frame.image.width, 1080);
     });
+
+    test('不写文案、不设署名 → 原图直出，什么都不加', () async {
+      final src = await solidPng(160, 90, Colors.teal);
+      final out = await ShareCard.build(src, '   ', date: '2026-12-10');
+      expect(identical(out, src), isTrue);
+    });
+
+    test('不写文案但有署名 → 只有一条页脚，卡片明显更矮', () async {
+      final src = await solidPng(160, 90, Colors.teal);
+      final withCaption = await ShareCard.build(
+        src,
+        '有文案',
+        author: '阿明',
+        date: '2026-12-10',
+      );
+      final noCaption = await ShareCard.build(
+        src,
+        '',
+        author: '阿明',
+        date: '2026-12-10',
+      );
+      Future<int> heightOf(Uint8List b) async {
+        final c = await ui.instantiateImageCodec(b);
+        return (await c.getNextFrame()).image.height;
+      }
+
+      expect(await heightOf(noCaption), lessThan(await heightOf(withCaption)));
+    });
   });
 }
