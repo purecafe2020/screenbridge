@@ -608,6 +608,28 @@ class S {
         'Public videos only; content needing sign-in, membership or age verification is reported honestly — this tool does not bypass access controls.',
     '目前只取带声音的合成流（最高 720p）；只有分离音视频的高清流暂不支持合流，是二期。':
         'Currently only muxed streams with audio (up to 720p); high-definition videos with separate audio/video streams are not merged yet (phase 2).',
+    // —— 一键分发队列 ——
+    '可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。':
+        'Select multiple platforms to prepare at once: captions adapt to each platform’s conventions and images get recommended-aspect variants.',
+    '先选要分发的平台': 'Pick at least one platform',
+    '已选 {n} 个平台': '{n} platform(s) selected',
+    '下一步': 'Next',
+    '一键备齐 {n} 个平台': 'Prepare {n} platforms',
+    '全部跳过，未归档': 'All skipped; nothing archived',
+    '已归档：{chs}': 'Archived: {chs}',
+    '发布队列': 'Publish queue',
+    '已完成': 'Done',
+    '第 {a}/{b} 个': '{a} of {b}',
+    '已发布': 'Published',
+    '已跳过': 'Skipped',
+    '当前': 'Current',
+    '待发布': 'Pending',
+    '跳过': 'Skip',
+    '已发布，下一个': 'Published, next',
+    '结束队列': 'End queue',
+    '已发布 {a} 个 · 跳过 {b} 个': '{a} published · {b} skipped',
+    '平台推荐比例与素材不一致，未做适配（改比例需重编码）':
+        'The platform’s recommended aspect differs from this media; not adapted (changing aspect needs re-encoding).',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

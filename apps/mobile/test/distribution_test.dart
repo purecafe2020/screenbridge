@@ -102,4 +102,57 @@ void main() {
       expect(plan[2].variantPng, isNull);
     });
   });
+
+  group('planVideoDistribution', () {
+    test('adapts captions per channel, never makes variants', () {
+      final items = planVideoDistribution(
+        caption: '夜景 #随手拍',
+        channels: [_ch('weibo'), _ch('xhs')],
+      );
+      expect(items.length, 2);
+      expect(items[0].caption, '夜景 #随手拍#');
+      expect(items[1].caption, '夜景 #随手拍');
+      expect(items.every((i) => i.variantPng == null), isTrue);
+    });
+  });
+
+  group('aspectMismatch', () {
+    test('flags landscape source vs portrait recommendation', () {
+      expect(aspectMismatch(16 / 9, 9 / 16), isTrue);
+      expect(aspectMismatch(16 / 9, 16 / 9), isFalse);
+      expect(aspectMismatch(16 / 9, null), isFalse);
+    });
+  });
+
+  group('PublishQueue', () {
+    test('advances through published/skipped and collects published', () {
+      final items = planVideoDistribution(
+        caption: 'x',
+        channels: [
+          _ch('weibo'),
+          _ch('xhs'),
+          _ch('wechat'),
+        ],
+      );
+      final q = PublishQueue(items);
+      expect(q.isFinished, isFalse);
+      expect(q.currentItem!.channel.id, _ch('weibo').id);
+      q.markPublished();
+      expect(q.statusAt(0), QueueStatus.published);
+      q.markSkipped();
+      expect(q.statusAt(1), QueueStatus.skipped);
+      expect(q.isFinished, isFalse);
+      q.markPublished();
+      expect(q.isFinished, isTrue);
+      expect(q.currentItem, isNull);
+      expect(q.publishedCount, 2);
+      expect(
+        q.publishedChannels.map((c) => c.id),
+        [_ch('weibo').id, _ch('wechat').id],
+      );
+      // 走完后再标记不越界
+      q.markPublished();
+      expect(q.publishedCount, 2);
+    });
+  });
 }

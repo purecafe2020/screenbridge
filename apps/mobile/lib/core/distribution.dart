@@ -99,3 +99,84 @@ Future<List<DistributionItem>> planImageDistribution({
   }
   return items;
 }
+
+/// 生成整份分发计划（视频）：只适配文案，不生成比例变体
+/// （改视频比例要重编码，与轻量原则冲突；队列界面会如实提示）。
+List<DistributionItem> planVideoDistribution({
+  required String caption,
+  required List<ShareChannel> channels,
+}) {
+  final (body, topics) = splitTopics(caption);
+  return [
+    for (final ch in channels)
+      DistributionItem(
+        channel: ch,
+        caption: adaptCaption(base: body, topics: topics, channel: ch),
+        variantPng: null,
+      ),
+  ];
+}
+
+/// 读一张图片的宽高比（宽/高）；读不出返回 null。
+/// 视频队列用缩略图比例近似视频比例，做推荐比例提示。
+Future<double?> imageAspectOf(Uint8List png) async {
+  try {
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    final img = frame.image;
+    if (img.height == 0) return null;
+    return img.width / img.height;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 源素材比例与平台推荐比例是否明显不一致（差 >1%）。
+bool aspectMismatch(double sourceAspect, double? targetAspect) {
+  if (targetAspect == null) return false;
+  return (sourceAspect - targetAspect).abs() / targetAspect > 0.01;
+}
+
+/// 发布队列状态机（纯逻辑，可单测）：按选择顺序逐个平台推进，
+/// 每个平台三态：待发 / 已发布 / 已跳过。队列页只负责呈现与调用。
+enum QueueStatus { pending, published, skipped }
+
+class PublishQueue {
+  PublishQueue(List<DistributionItem> items)
+      : items = List.unmodifiable(items),
+        _status =
+            List.filled(items.length, QueueStatus.pending, growable: false);
+
+  final List<DistributionItem> items;
+  final List<QueueStatus> _status;
+
+  /// 当前待处理项的下标；>= 总数表示队列走完。
+  int current = 0;
+
+  bool get isFinished => current >= items.length;
+
+  DistributionItem? get currentItem => isFinished ? null : items[current];
+
+  QueueStatus statusAt(int i) => _status[i];
+
+  void markPublished() {
+    if (isFinished) return;
+    _status[current] = QueueStatus.published;
+    current++;
+  }
+
+  void markSkipped() {
+    if (isFinished) return;
+    _status[current] = QueueStatus.skipped;
+    current++;
+  }
+
+  /// 实际发布了的平台（按队列顺序），归档时一次性写入作品墙。
+  List<ShareChannel> get publishedChannels => [
+        for (var i = 0; i < items.length; i++)
+          if (_status[i] == QueueStatus.published) items[i].channel,
+      ];
+
+  int get publishedCount =>
+      _status.where((s) => s == QueueStatus.published).length;
+}
