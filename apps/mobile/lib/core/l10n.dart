@@ -693,6 +693,9 @@ class S {
     '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
     '关于 ScreenBridge': 'About ScreenBridge',
     '版本与发展历程': 'Version & milestones',
+    '分享与解析体验改进': 'Sharing & parsing experience pass',
+    '粘贴整段分享文案自动截出网址；分享卡日期可定制；更新包下载位置可选；新增自建解析后端引导；Pro 价格口径与购买页统一。':
+        'Pasted share text yields its URL automatically; share-card date is customizable; the update download folder is selectable; self-hosted parser guidance added; Pro pricing aligned with the store pages.',
     '自建解析后端': 'Self-hosted parser backend',
     '如何自建解析后端？': 'How do I self-host a parser backend?',
     '抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接，需要一个跑在你自己电脑或 NAS 上的解析后端（项目自带、免费开源）。App 本身不运营解析服务器，你的链接只发给自己的后端。':
