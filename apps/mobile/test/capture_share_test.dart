@@ -91,6 +91,28 @@ void main() {
       expect(identical(out, src), isTrue);
     });
 
+    test('明确选了日期（forceCard）→ 没文案没署名也生成只带日期的卡片', () async {
+      final src = await solidPng(160, 90, Colors.teal);
+      final out = await ShareCard.build(
+        src,
+        '',
+        date: '2026-12-10',
+        forceCard: true,
+      );
+      expect(identical(out, src), isFalse);
+      final codec = await ui.instantiateImageCodec(out);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 1080);
+    });
+
+    test('隐藏日期 + 有署名 → 能生成（页脚只有署名）', () async {
+      final src = await solidPng(160, 90, Colors.teal);
+      final out = await ShareCard.build(src, '', author: '阿明', date: '');
+      final codec = await ui.instantiateImageCodec(out);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 1080);
+    });
+
     test('不写文案但有署名 → 只有一条页脚，卡片明显更矮', () async {
       final src = await solidPng(160, 90, Colors.teal);
       final withCaption = await ShareCard.build(

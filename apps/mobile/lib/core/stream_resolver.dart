@@ -311,6 +311,23 @@ class RemoteParserResolver implements StreamResolver {
   }
 }
 
+/// 从一段粘贴文本里截出第一个 http(s) 网址。各平台「分享」复制出来的
+/// 文案常带着标题汉字和中文标点（如【标题】https://b23.tv/… 复制打开…），
+/// 整段塞进地址栏会直接解析失败，这里只取网址本体：遇到空白、汉字、
+/// 中文标点即停，并去掉尾部残留的 ASCII 标点。找不到网址时返回原文
+/// （trim 后），交给后续校验给诚实报错。纯函数，可单测。
+String extractFirstUrl(String text) {
+  final m = RegExp(
+    'https?://[^\\s<>"\'\\u4e00-\\u9fff\\u3000-\\u303f\\uff00-\\uffef]+',
+  ).firstMatch(text);
+  if (m == null) return text.trim();
+  var url = m.group(0)!;
+  while (url.isNotEmpty && '.,;:!?)]'.contains(url[url.length - 1])) {
+    url = url.substring(0, url.length - 1);
+  }
+  return url;
+}
+
 /// 从解析服务 JSON 响应里提取播放头（顶层或 data 下的 "headers" 对象）。
 /// 只收字符串键值对；没有就返回空表。纯函数，可单测。
 Map<String, String> extractParserHeaders(String body) {

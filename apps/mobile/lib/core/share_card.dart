@@ -62,6 +62,9 @@ class ShareCard {
 
   /// [author]/[signature] 来自个人资料（「我的」里可改）；都为空时
   /// 页脚只显示日期，不出现任何产品名。
+  /// [date] 为空串 = 不显示日期；null = 今天。
+  /// [forceCard]：用户在分享面板里明确选了日期时传 true——这本身就是
+  /// 一种输入，即使没文案没署名也生成只带日期的卡片。
   static Future<Uint8List> build(
     Uint8List imageBytes,
     String caption, {
@@ -69,14 +72,18 @@ class ShareCard {
     String author = '',
     String signature = '',
     String? date,
+    bool forceCard = false,
   }) async {
-    // 没写文案、也没设署名 → 不生成卡片，原图直出（什么都不加）。
+    // 没写文案、也没设署名、也没明确选日期 → 不生成卡片，原图直出。
     // 写了文案时，文字只出现在画面下方的文案区，永远不压画面本体。
     final footerPeek = [
       author.trim(),
       signature.trim(),
     ].where((s) => s.isNotEmpty).join('  ·  ');
-    if (caption.trim().isEmpty && footerPeek.isEmpty) return imageBytes;
+    if (!forceCard && caption.trim().isEmpty && footerPeek.isEmpty) {
+      return imageBytes;
+    }
+    final dateStr = date ?? _today();
 
     final codec = await ui.instantiateImageCodec(imageBytes);
     final frame = await codec.getNextFrame();
@@ -120,7 +127,7 @@ class ShareCard {
 
     final datePainter = TextPainter(
       text: TextSpan(
-        text: date ?? _today(),
+        text: dateStr,
         style: TextStyle(color: dateColor, fontSize: 26),
       ),
       textDirection: TextDirection.ltr,
@@ -147,9 +154,12 @@ class ShareCard {
     const gap = 36.0;
     const footerH = 44.0;
     final imageAreaH = pad + drawH;
-    // 没文案时不留文案区（只剩一条署名页脚），不空占版面
+    // 没文案时不留文案区（只剩一条署名页脚），不空占版面；
+    // 署名和日期都没有时页脚整行收起
     final captionBlockH = hasCaption ? gap + captionPainter.height + 20 : gap;
-    final cardHeight = imageAreaH + captionBlockH + footerH + pad;
+    final footerBlockH =
+        (footerLeft.isEmpty && dateStr.isEmpty) ? 0.0 : footerH;
+    final cardHeight = imageAreaH + captionBlockH + footerBlockH + pad;
 
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -196,14 +206,16 @@ class ShareCard {
       y += captionPainter.height + 20;
     }
 
-    // 页脚：左署名（用户自己的名字/签名），右日期
+    // 页脚：左署名（用户自己的名字/签名），右日期（可隐藏）
     if (footerLeft.isNotEmpty) {
       footerPainter.paint(canvas, Offset(pad, y + 4));
     }
-    datePainter.paint(
-      canvas,
-      Offset(cardWidth - pad - datePainter.width, y + 8),
-    );
+    if (dateStr.isNotEmpty) {
+      datePainter.paint(
+        canvas,
+        Offset(cardWidth - pad - datePainter.width, y + 8),
+      );
+    }
 
     final picture = recorder.endRecording();
     final out = await picture.toImage(cardWidth.toInt(), cardHeight.toInt());

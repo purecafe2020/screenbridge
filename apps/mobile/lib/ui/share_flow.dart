@@ -58,6 +58,8 @@ class ShareFlow {
     required bool isVideo,
     required String caption,
     required String source,
+    String? cardDate,
+    bool forceCard = false,
   }) async {
     String sharePath = path;
     // 图片 → 竖版卡片；视频 → 原文件
@@ -69,6 +71,8 @@ class ShareFlow {
           style: ShareCardPrefs.style,
           author: Profile.displayName,
           signature: Profile.signature,
+          date: cardDate,
+          forceCard: forceCard,
         );
         final dir = await Directory.systemTemp.createTemp('sb_card_');
         sharePath = '${dir.path}${Platform.pathSeparator}card.png';
@@ -468,6 +472,42 @@ class _ShareSheetState extends State<_ShareSheet> {
   final _selected = <String>{};
   ShareCardStyle _cardStyle = ShareCardPrefs.style;
 
+  // 分享卡日期：0 今天 / 1 昨天 / 2 自定义 / 3 不显示。
+  // 日期是「这次分发」的内容决定，不持久化（存下来明天就过期了）；
+  // 默认今天且没动过时，沿用旧规则（没文案没署名 → 原图直出）；
+  // 一旦明确选过日期，这本身就是一种输入，会生成带该日期的卡片。
+  int _dateMode = 0;
+  DateTime? _customDate;
+  bool _dateTouched = false;
+
+  static String _fmtDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String get _cardDate {
+    final now = DateTime.now();
+    return switch (_dateMode) {
+      1 => _fmtDate(now.subtract(const Duration(days: 1))),
+      2 => _fmtDate(_customDate ?? now),
+      3 => '',
+      _ => _fmtDate(now),
+    };
+  }
+
+  Future<void> _pickCardDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _customDate ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _dateMode = 2;
+      _customDate = picked;
+      _dateTouched = true;
+    });
+  }
+
   @override
   void dispose() {
     _captionCtrl.dispose();
@@ -491,6 +531,8 @@ class _ShareSheetState extends State<_ShareSheet> {
         isVideo: widget.isVideo,
         caption: caption,
         source: widget.source,
+        cardDate: _cardDate,
+        forceCard: _dateTouched && _dateMode != 3,
       );
     } else {
       ShareFlow._doQueue(
@@ -573,6 +615,47 @@ class _ShareSheetState extends State<_ShareSheet> {
                   ),
                   const SizedBox(width: 8),
                 ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(S.tr('卡片日期'),
+                    style: Theme.of(ctx).textTheme.bodyMedium),
+                ChoiceChip(
+                  label: Text(S.tr('今天')),
+                  selected: _dateMode == 0,
+                  onSelected: (_) => setState(() {
+                    _dateMode = 0;
+                    _dateTouched = true;
+                  }),
+                ),
+                ChoiceChip(
+                  label: Text(S.tr('昨天')),
+                  selected: _dateMode == 1,
+                  onSelected: (_) => setState(() {
+                    _dateMode = 1;
+                    _dateTouched = true;
+                  }),
+                ),
+                ChoiceChip(
+                  label: Text(_dateMode == 2 && _customDate != null
+                      ? _fmtDate(_customDate!)
+                      : S.tr('选日期')),
+                  selected: _dateMode == 2,
+                  onSelected: (_) => _pickCardDate(),
+                ),
+                ChoiceChip(
+                  label: Text(S.tr('不显示')),
+                  selected: _dateMode == 3,
+                  onSelected: (_) => setState(() {
+                    _dateMode = 3;
+                    _dateTouched = true;
+                  }),
+                ),
               ],
             ),
           ],

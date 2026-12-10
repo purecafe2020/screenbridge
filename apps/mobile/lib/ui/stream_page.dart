@@ -105,7 +105,8 @@ class _StreamPageState extends State<StreamPage> {
 
   void _showHelp() {
     // 按当前地址栏里的内容自动判断该显示哪份引导，而不是让用户先选来源
-    final typed = _urlCtrl.text.trim();
+    // （粘贴整段分享文案时先截出网址再判断）
+    final typed = extractFirstUrl(_urlCtrl.text);
     final detected = typed.isEmpty ? null : StreamResolvers.detect(typed);
     if (detected is YoutubeResolver) {
       showDialog<void>(
@@ -206,7 +207,10 @@ class _StreamPageState extends State<StreamPage> {
       ];
 
   Future<void> _parse() async {
-    final url = _urlCtrl.text.trim();
+    // 粘贴的是整段分享文案（带标题汉字）时，先自动截出网址本体并回填，
+    // 不再让用户自己从文案里抠链接
+    final url = extractFirstUrl(_urlCtrl.text);
+    if (url != _urlCtrl.text.trim()) _urlCtrl.text = url;
     if (!url.startsWith('http')) {
       _toast(S.tr('请输入 http:// 或 https:// 开头的地址'));
       return;
