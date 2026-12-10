@@ -14,6 +14,7 @@ import 'core/profile.dart';
 import 'core/save_location.dart';
 import 'core/share_card.dart';
 import 'core/stream_download.dart';
+import 'core/updater.dart';
 import 'core/share_gallery.dart';
 import 'core/url_history.dart';
 import 'core/watermark.dart';
@@ -59,6 +60,7 @@ Future<void> main(List<String> args) async {
   await DownloadQuota.load(); // 加载整文件下载的每日量计数
   await Profile.load(); // 加载个人资料（分享卡署名）
   await ShareCardPrefs.load(); // 加载分享卡模板偏好
+  await Updater.loadCustomDir(); // 加载更新包自定义保存位置
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());

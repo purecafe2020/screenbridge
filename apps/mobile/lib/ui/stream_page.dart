@@ -13,6 +13,7 @@ import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/media_save.dart';
+import '../core/pricing.dart';
 import '../core/save_location.dart';
 import '../core/stream_download.dart';
 import '../core/stream_player.dart';
@@ -726,9 +727,10 @@ class _StreamPageState extends State<StreamPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(S.tr('注册版功能')),
-        content: Text(S.tr(
-          '流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。\n\n在「关于」页输入授权码即可解锁。',
-        )),
+        content: Text(
+          '${S.tr('流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。')}\n\n'
+          '${S.tr('在「关于」页输入授权码即可解锁。')} ${S.tr('一次性买断 {p}', {'p': Pricing.buyoutShort})}',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),

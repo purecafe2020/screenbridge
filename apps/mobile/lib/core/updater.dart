@@ -128,11 +128,11 @@ class Updater {
     return actual == expected;
   }
 
-  /// 更新包的固定保存目录：应用文档目录下的 updates/。
+  /// 更新包的默认保存目录：应用文档目录下的 updates/。
   /// 以前下到临时目录（文件名还是统一的 screenbridge-update.apk），
   /// 用户根本找不到；现在目录固定、文件名就是 Release 里的原始包名，
   /// 设置页也把这个路径亮出来（见「更新包保存位置」）。
-  static Future<Directory> updateDir() async {
+  static Future<Directory> defaultUpdateDir() async {
     final docs = await getApplicationDocumentsDirectory();
     final dir =
         Directory('${docs.path}${Platform.pathSeparator}updates');
@@ -140,7 +140,89 @@ class Updater {
     return dir;
   }
 
+  // —— 保存位置可改（2026-12-10）：用户在设置里选定的目录（真实路径）
+  // 持久化在 .sb_update_dir；为空 = 用默认目录。
+  static const String _dirFile = '.sb_update_dir';
+  static String _customDir = '';
+  static bool get isCustomDir => _customDir.isNotEmpty;
+  static String get customDir => _customDir;
+
+  /// 纯函数：自定义路径非空用自定义，否则用默认（可单测）。
+  static String resolveDirPath({
+    required String customPath,
+    required String defaultPath,
+  }) =>
+      customPath.trim().isNotEmpty ? customPath.trim() : defaultPath;
+
+  static Future<void> loadCustomDir() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final f = File('${docs.path}${Platform.pathSeparator}$_dirFile');
+      if (f.existsSync()) _customDir = (await f.readAsString()).trim();
+    } catch (_) {}
+  }
+
+  /// 设为新的保存目录；传空串 = 恢复默认。
+  static Future<void> setCustomDir(String path) async {
+    _customDir = path.trim();
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final f = File('${docs.path}${Platform.pathSeparator}$_dirFile');
+      if (_customDir.isEmpty) {
+        if (f.existsSync()) await f.delete();
+      } else {
+        await f.writeAsString(_customDir);
+      }
+    } catch (_) {}
+  }
+
+  /// 实际使用的更新包目录：优先用户选定的目录（建不出来时退回默认，
+  /// 更新功能不能因为一个失效的自定义路径就整体罢工）。
+  static Future<Directory> updateDir() async {
+    final def = await defaultUpdateDir();
+    if (_customDir.isEmpty) return def;
+    try {
+      final dir = Directory(_customDir);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      return dir;
+    } catch (_) {
+      return def;
+    }
+  }
+
   static Future<String> updateDirPath() async => (await updateDir()).path;
+
+  /// Android 备选位置：手机存储里的应用目录（真实路径，文件管理器能找到，
+  /// 下载的 APK 也能直接安装）。Android 的任意文件夹授权给的是 URI 不是
+  /// 路径，装不了 APK，所以只提供这两个真实路径二选一。
+  static Future<String?> externalUpdateDirPath() async {
+    try {
+      final ext = await getExternalStorageDirectory();
+      if (ext == null) return null;
+      return '${ext.path}${Platform.pathSeparator}updates';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Windows 文件夹选择对话框（系统自带，借 PowerShell 弹出——与分享
+  /// 流程里借 PowerShell 写剪贴板是同一套路）。取消返回 null。
+  static Future<String?> pickDirectoryWindows() async {
+    const script = 'Add-Type -AssemblyName System.Windows.Forms; '
+        '\$d = New-Object System.Windows.Forms.FolderBrowserDialog; '
+        'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) '
+        '{ [Console]::Out.Write(\$d.SelectedPath) }';
+    try {
+      final r = await Process.run(
+        'powershell',
+        ['-NoProfile', '-STA', '-Command', script],
+      ).timeout(const Duration(minutes: 3));
+      final out = (r.stdout as String).trim();
+      return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<void> checkAndPrompt(BuildContext context) async {
     final info = await check();

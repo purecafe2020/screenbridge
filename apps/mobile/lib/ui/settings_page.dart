@@ -11,6 +11,7 @@ import '../core/parse_backend.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/growth.dart';
+import '../core/pricing.dart';
 import '../core/support.dart';
 import '../core/updater.dart';
 import '../core/watermark.dart';
@@ -26,6 +27,108 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  /// 更新包保存位置的操作菜单：改位置 / 打开或复制 / 恢复默认。
+  Future<void> _updateDirActions(String currentPath) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(S.tr('更新包保存位置')),
+        children: [
+          if (Platform.isWindows)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'pick'),
+              child: Text(S.tr('选择文件夹…')),
+            ),
+          if (Platform.isAndroid)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'choose'),
+              child: Text(S.tr('选择下载位置…')),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'open'),
+            child: Text(
+                Platform.isWindows ? S.tr('打开文件夹') : S.tr('复制路径')),
+          ),
+          if (Updater.isCustomDir)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'reset'),
+              child: Text(S.tr('恢复默认位置')),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'pick':
+        final picked = await Updater.pickDirectoryWindows();
+        if (picked != null) {
+          await Updater.setCustomDir(picked);
+          if (mounted) {
+            setState(() {});
+            _snack(S.tr('更新包将下载到新位置'));
+          }
+        }
+      case 'choose':
+        await _chooseAndroidUpdateDir();
+      case 'open':
+        if (Platform.isWindows) {
+          await Process.start('explorer', [currentPath]);
+        } else {
+          await Clipboard.setData(ClipboardData(text: currentPath));
+          if (mounted) _snack(S.tr('路径已复制'));
+        }
+      case 'reset':
+        await Updater.setCustomDir('');
+        if (mounted) {
+          setState(() {});
+          _snack(S.tr('已恢复默认位置'));
+        }
+    }
+  }
+
+  /// Android 选位置：任意文件夹授权给的是 URI、装不了 APK，只在两个
+  /// 真实路径之间选——应用内部目录（默认）/ 手机存储的应用目录。
+  Future<void> _chooseAndroidUpdateDir() async {
+    final defPath = (await Updater.defaultUpdateDir()).path;
+    final extPath = await Updater.externalUpdateDirPath();
+    if (!mounted) return;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(S.tr('选择下载位置')),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, defPath),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(S.tr('应用内部目录（默认）')),
+                Text(defPath,
+                    style: Theme.of(ctx).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          if (extPath != null)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, extPath),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.tr('手机存储（应用目录）')),
+                  Text(extPath,
+                      style: Theme.of(ctx).textTheme.bodySmall),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await Updater.setCustomDir(picked == defPath ? '' : picked);
+    setState(() {});
+    _snack(S.tr('更新包将下载到新位置'));
+  }
+
   /// 分享推广：系统分享面板；不可用时退化为复制文案。
   Future<void> _shareApp() async {
     try {
@@ -330,7 +433,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ListTile(
                       leading: const Icon(Icons.workspace_premium_outlined),
                       title: Text(S.tr('开通解析会员（Pro）')),
-                      subtitle: Text(S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')),
+                      subtitle: Text(
+                          '${S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')} · ${S.tr('一次性买断 {p}', {'p': Pricing.buyoutShort})}'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _enterLicense,
                     ),
@@ -366,7 +470,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          // 更新包保存位置：把固定下载目录亮出来，桌面端可直接打开文件夹
+          // 更新包保存位置：显示当前目录，点开可改（Windows 任意文件夹；
+          // Android 在两个真实路径之间选）、可打开/复制、可恢复默认
           Card(
             child: FutureBuilder<String>(
               future: Updater.updateDirPath(),
@@ -378,20 +483,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: Text(
                     dirPath.isEmpty ? S.tr('更新包会下载到这个文件夹') : dirPath,
                   ),
-                  trailing: Icon(
-                    Platform.isWindows
-                        ? Icons.folder_open_outlined
-                        : Icons.copy_outlined,
-                    size: 18,
-                  ),
-                  onTap: () async {
-                    if (dirPath.isEmpty) return;
-                    if (Platform.isWindows) {
-                      await Process.start('explorer', [dirPath]);
-                    } else {
-                      await Clipboard.setData(ClipboardData(text: dirPath));
-                      if (mounted) _snack(S.tr('路径已复制'));
-                    }
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () {
+                    if (dirPath.isNotEmpty) _updateDirActions(dirPath);
                   },
                 );
               },
