@@ -10,7 +10,21 @@
 | Douyin_TikTok_Download_API v4 | 抖音 / TikTok 专用引擎（网关优先用它，失败退回 yt-dlp） | 仅内网 |
 | OpenList | 网盘聚合：挂载你自己的阿里/百度/夸克/UC/迅雷/115/123 等网盘 | 5244 |
 
-## 快速开始
+## Windows 一键部署（最省事）
+
+1. 装好 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 并启动，
+   等它显示 Engine running。
+2. 在本文件夹里运行 `deploy-windows.ps1`（右键 → 使用 PowerShell 运行；
+   若被执行策略拦截，用
+   `powershell -ExecutionPolicy Bypass -File .\deploy-windows.ps1`）。
+3. 脚本会自动：备齐目录 → 抽取抖音引擎默认配置 → 构建并启动全部服务 →
+   等待网关健康检查通过 → 打印要填进 App 的地址
+   （`http://<局域网IP>:8080`，可能有多个 IP，挑与手机同一网段的那个）。
+4. 抖音 Cookie 是唯一需要手动补的一步：编辑生成的 `douyin-web.yaml`
+   换上你自己的抖音 Cookie 后，重新运行脚本即可（不换也能跑，
+   抖音走 yt-dlp 兜底、成功率低一些）。
+
+## 快速开始（手动 / 其他系统）
 
 前置：一台能长期开机的机器（Windows / macOS / Linux / NAS 均可），
 装好 Docker 与 Docker Compose。

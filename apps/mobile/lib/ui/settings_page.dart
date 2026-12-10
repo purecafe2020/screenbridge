@@ -15,6 +15,7 @@ import '../core/pricing.dart';
 import '../core/support.dart';
 import '../core/updater.dart';
 import '../core/watermark.dart';
+import 'self_host_guide.dart';
 import 'share_gallery_page.dart';
 
 /// 设置页：语言、授权、水印、客服统一在这里。
@@ -298,6 +299,14 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(
               S.tr('兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。'),
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => showSelfHostGuide(ctx),
+                child: Text(S.tr('如何自建解析后端？')),
+              ),
             ),
           ],
         ),

@@ -167,6 +167,10 @@ class _StreamPageState extends State<StreamPage> {
       ];
 
   List<Widget> _guidePlatform() => [
+        Text(S.tr('自建后端（一劳永逸，推荐）'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(S.tr('在自己的电脑/NAS 上跑项目自带的解析后端（设置 → 解析服务 →「如何自建解析后端？」有最短步骤），抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接贴进来就能直接播。')),
+        const SizedBox(height: 10),
         Text(S.tr('Vimeo（付费账号）'), style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         Text(S.tr('视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链。')),

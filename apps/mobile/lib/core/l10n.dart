@@ -693,6 +693,24 @@ class S {
     '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
     '关于 ScreenBridge': 'About ScreenBridge',
     '版本与发展历程': 'Version & milestones',
+    '自建解析后端': 'Self-hosted parser backend',
+    '如何自建解析后端？': 'How do I self-host a parser backend?',
+    '抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接，需要一个跑在你自己电脑或 NAS 上的解析后端（项目自带、免费开源）。App 本身不运营解析服务器，你的链接只发给自己的后端。':
+        'Share links from Douyin, Kuaishou, Xiaohongshu, Weibo, X, Instagram, Facebook, Reddit and similar platforms need a parser backend running on your own PC or NAS (included with the project, free and open source). The app runs no parsing servers; your links go only to your own backend.',
+    '1. 在电脑上装好 Docker，打开项目的 backend 文件夹':
+        '1. Install Docker on your PC and open the project\'s backend folder',
+    '2. 一条命令启动：docker compose up -d --build（Windows 可直接运行 backend 里的 deploy-windows.ps1 一键脚本）':
+        '2. Start it with one command: docker compose up -d --build (on Windows, just run deploy-windows.ps1 in backend)',
+    '3. 手机与电脑连同一个 Wi-Fi，在「设置 → 解析服务」里填 http://电脑局域网IP:8080 并保存':
+        '3. Put phone and PC on the same Wi-Fi, then enter http://<PC LAN IP>:8080 under Settings → Parse service and save',
+    '配好后，贴这些平台的分享链接就能直接解析播放。B 站与 YouTube 公开视频 App 内已能直解，不需要后端。':
+        'Once set up, share links from those platforms resolve and play directly. Bilibili and public YouTube videos resolve in-app and need no backend.',
+    '只在自己的局域网内使用，不要把端口映射到公网；个别站点需要的 Cookie 只放在你自己的后端里，不经过 App。':
+        'Use it only on your own LAN; never forward the ports to the public internet. Cookies some sites need live only in your own backend, never in the app.',
+    '完整部署指南': 'Full deployment guide',
+    '自建后端（一劳永逸，推荐）': 'Self-hosted backend (set up once, recommended)',
+    '在自己的电脑/NAS 上跑项目自带的解析后端（设置 → 解析服务 →「如何自建解析后端？」有最短步骤），抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接贴进来就能直接播。':
+        'Run the included parser backend on your own PC/NAS (shortest steps under Settings → Parse service → "How do I self-host?"), and share links from Douyin, Kuaishou, Xiaohongshu, Weibo, X, Instagram, Facebook, Reddit and more will just play.',
     '一次性买断 {p}': 'One-time purchase: {p}',
     '流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。':
         'Platform and cloud-drive parsing are Pro features. The free version covers direct capture and M3U streams.',
