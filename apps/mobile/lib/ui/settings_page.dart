@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/background_audio.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
 import '../core/parse_backend.dart';
@@ -527,6 +528,33 @@ class _SettingsPageState extends State<SettingsPage> {
               value: ShareGallery.keepLocal,
               onChanged: (v) async {
                 await ShareGallery.setKeepLocal(v);
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 熄屏/后台播放（Pro 权益；免费版显示锁定态）
+          Card(
+            child: SwitchListTile(
+              secondary: Icon(Icons.headphones_outlined,
+                  color: License.canBackgroundPlay ? cs.primary : null),
+              title: Text(S.tr('熄屏播放')),
+              subtitle: Text(
+                License.canBackgroundPlay
+                    ? (BgPlayPrefs.enabled
+                        ? S.tr('已开启：熄屏/切后台不断声，通知栏可控制')
+                        : S.tr('已关闭：切后台自动暂停'))
+                    : S.tr('解析会员（Pro）权益：熄屏不断声 + 睡眠定时'),
+              ),
+              value: License.canBackgroundPlay && BgPlayPrefs.enabled,
+              onChanged: (v) async {
+                if (!License.canBackgroundPlay) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(S.tr('熄屏播放是解析会员（Pro）权益')),
+                  ));
+                  return;
+                }
+                await BgPlayPrefs.save(v);
                 if (mounted) setState(() {});
               },
             ),

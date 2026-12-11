@@ -35,6 +35,14 @@ class StreamPlayer {
   /// 播放倍速（0.5 / 1.0 / 1.25 / 1.5 / 2.0 等）。
   Future<void> setRate(double rate) => player.setRate(rate);
 
+  /// 音量 0–100（音频焦点压低时用）。
+  Future<void> setVolume(double volume) => player.setVolume(volume);
+
+  /// 熄屏播放时关视频轨只解音频（省电）；回前台恢复自动选轨。
+  Future<void> setVideoEnabled(bool enabled) => player.setVideoTrack(
+        enabled ? VideoTrack.auto() : VideoTrack.no(),
+      );
+
   // —— 状态流：UI 的唯一真相来源，避免手写状态与播放器脱节 ——
   Stream<bool> get playingStream => player.stream.playing;
   Stream<Duration> get positionStream => player.stream.position;

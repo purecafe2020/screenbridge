@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/background_audio.dart';
 import 'core/channel_fav.dart';
 import 'core/desktop_bridge.dart';
 import 'core/growth.dart';
@@ -61,6 +62,8 @@ Future<void> main(List<String> args) async {
   await Profile.load(); // 加载个人资料（分享卡署名）
   await ShareCardPrefs.load(); // 加载分享卡模板偏好
   await Updater.loadCustomDir(); // 加载更新包自定义保存位置
+  await BgPlayPrefs.load(); // 加载熄屏播放开关偏好
+  await initBackgroundAudio(); // 熄屏/后台播放媒体会话（仅 Android）
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());

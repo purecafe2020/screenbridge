@@ -38,6 +38,7 @@ class License {
   static bool get canAdvancedSource => isPro; // 平台/网盘解析
   static bool get canRemoveWatermark => isPro; // 去水印 / 自定义水印
   static bool get canScheduleRecord => isPro; // 定时录制（注册版）
+  static bool get canBackgroundPlay => isPro; // 熄屏/后台播放 + 睡眠定时
   static bool sourceNeedsPro(int sourceIndex) => sourceIndex >= 1;
 
   // —— 国内码 ——

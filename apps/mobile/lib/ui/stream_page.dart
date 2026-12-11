@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/background_audio.dart';
 import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
@@ -41,7 +42,8 @@ class StreamPage extends StatefulWidget {
   State<StreamPage> createState() => _StreamPageState();
 }
 
-class _StreamPageState extends State<StreamPage> {
+class _StreamPageState extends State<StreamPage>
+    with WidgetsBindingObserver {
   final TextEditingController _urlCtrl = TextEditingController();
   StreamPlayer? _player;
   VideoController? _controller;
@@ -86,11 +88,81 @@ class _StreamPageState extends State<StreamPage> {
   Timer? _flashTimer;
   final List<StreamSubscription<dynamic>> _subs = [];
 
+  // —— 熄屏/后台播放 + 睡眠定时（v0.17，Pro） ——
+  Timer? _sleepTimer;
+  int _sleepRemainSec = 0; // 睡眠定时剩余秒（0=未开启）
+  bool _sleepAtEnd = false; // 播完本集自动停
+  bool _pendingBgHint = false; // 免费版后台被暂停，回前台时引导一次
+  bool _videoTrackOff = false; // 熄屏中已关视频轨
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initPlayer();
+    _registerBgHandler();
     _showHelpIfFirstTime();
+  }
+
+  /// 把通知栏/锁屏/耳机按键的指挥接到本页播放器。
+  void _registerBgHandler() {
+    final handler = bgAudioHandler;
+    if (handler == null) return;
+    handler.onPlay = () async => _player?.play();
+    handler.onPause = () async => _player?.pause();
+    handler.onSkipChannel = (delta) => _switchChannel(delta);
+    handler.onSeek = (pos) async {
+      await _player?.seek(pos);
+      _pushBgState();
+    };
+    handler.onDuck = (duck) => _player?.setVolume(duck ? 25 : 100);
+  }
+
+  /// 把当前频道与播放状态推给系统媒体会话（通知栏显示）。
+  void _pushBgState() {
+    final handler = bgAudioHandler;
+    final channel = _selected;
+    if (handler == null || channel == null || !_playing) return;
+    handler.updateItem(
+      title: _recording
+          ? '${channel.name} · ${S.tr('录制中')}'
+          : channel.name,
+      artUrl: channel.logo.isEmpty ? null : channel.logo,
+      duration: isLiveDuration(_duration) ? null : _duration,
+    );
+    handler.updateState(
+      playing: _isPlaying,
+      position: _position,
+      buffering: _buffering,
+      speed: _rate,
+    );
+  }
+
+  /// 熄屏/切后台：Pro 且开关开 → 关视频轨继续播（通知栏接管）；
+  /// 否则暂停，免费版回前台时引导一次。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (!_playing || !_isPlaying) return;
+      if (License.canBackgroundPlay && BgPlayPrefs.enabled) {
+        _videoTrackOff = true;
+        _player?.setVideoEnabled(false);
+        _pushBgState();
+      } else {
+        _player?.pause();
+        if (!License.canBackgroundPlay) _pendingBgHint = true;
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_videoTrackOff) {
+        _videoTrackOff = false;
+        _player?.setVideoEnabled(true);
+      }
+      if (_pendingBgHint) {
+        _pendingBgHint = false;
+        _toast(S.tr('熄屏播放是解析会员（Pro）权益，解锁后切后台不断声'));
+      }
+    }
   }
 
   void _initPlayer() {
@@ -104,9 +176,18 @@ class _StreamPageState extends State<StreamPage> {
       setState(() => _isPlaying = playing);
       _setWakelock(playing && _playing);
       if (playing) _armHideTimer();
+      _pushBgState();
     }));
     _subs.add(p.positionStream.listen((pos) {
       if (!mounted) return;
+      // 睡眠定时「播完本集」：接近结尾自动暂停
+      if (_sleepAtEnd &&
+          !isLiveDuration(_duration) &&
+          pos >= _duration - const Duration(seconds: 1)) {
+        _sleepAtEnd = false;
+        p.pause();
+        _toast(S.tr('本集播完，已暂停播放'));
+      }
       // 控制层隐藏时只更新字段不重建整页（频道列表不用陪跑）；
       // 显示时按秒刷新。重新显示控制层时会同步最新位置。
       if (!_controlsVisible && _isPlaying) {
@@ -141,10 +222,22 @@ class _StreamPageState extends State<StreamPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _recordLimitTimer?.cancel();
     _scheduleTimer?.cancel();
     _hideTimer?.cancel();
     _flashTimer?.cancel();
+    _sleepTimer?.cancel();
+    // 注销媒体会话指挥并撤下通知（页面没了，通知不能留着指挥空气）
+    final handler = bgAudioHandler;
+    if (handler != null) {
+      handler.onPlay = null;
+      handler.onPause = null;
+      handler.onSkipChannel = null;
+      handler.onSeek = null;
+      handler.onDuck = null;
+      handler.shutdown();
+    }
     for (final s in _subs) {
       s.cancel();
     }
@@ -364,6 +457,7 @@ class _StreamPageState extends State<StreamPage> {
         _status = S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name});
       });
       _showControls();
+      _pushBgState();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -473,6 +567,119 @@ class _StreamPageState extends State<StreamPage> {
       if (mounted) setState(() => _fullscreen = true);
     }
     _showControls();
+  }
+
+  // —— 睡眠定时（Pro，与熄屏播放同属听觉权益） ——
+
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    _sleepAtEnd = false;
+    if (minutes <= 0) {
+      setState(() => _sleepRemainSec = 0);
+      return;
+    }
+    setState(() => _sleepRemainSec = minutes * 60);
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_sleepRemainSec <= 1) {
+        _sleepTimer?.cancel();
+        setState(() => _sleepRemainSec = 0);
+        _player?.pause();
+        _toast(S.tr('睡眠定时到，已暂停播放'));
+      } else {
+        setState(() => _sleepRemainSec--);
+      }
+    });
+    _toast(S.tr('{m} 分钟后自动暂停', {'m': '$minutes'}));
+  }
+
+  void _showSleepMenu() {
+    if (!License.canBackgroundPlay) {
+      _showBgUpgradeDialog();
+      return;
+    }
+    final live = isLiveDuration(_duration);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.bedtime_outlined),
+              title: Text(S.tr('睡眠定时')),
+              subtitle: Text(_sleepRemainSec > 0
+                  ? S.tr('剩余 {t}', {
+                      't': formatPlaybackTime(
+                          Duration(seconds: _sleepRemainSec))
+                    })
+                  : _sleepAtEnd
+                      ? S.tr('播完本集后暂停')
+                      : S.tr('未开启')),
+            ),
+            for (final m in [15, 30, 60])
+              ListTile(
+                title: Text(S.tr('{m} 分钟后暂停', {'m': '$m'})),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _setSleepTimer(m);
+                },
+              ),
+            if (!live)
+              ListTile(
+                title: Text(S.tr('播完本集后暂停')),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _sleepTimer?.cancel();
+                  setState(() {
+                    _sleepRemainSec = 0;
+                    _sleepAtEnd = true;
+                  });
+                  _toast(S.tr('播完本集后自动暂停'));
+                },
+              ),
+            if (_sleepRemainSec > 0 || _sleepAtEnd)
+              ListTile(
+                title: Text(S.tr('取消定时')),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _setSleepTimer(0);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+    _showControls();
+  }
+
+  /// 免费版点了熄屏/睡眠相关入口：弹升级引导（与解析引导同款式）。
+  void _showBgUpgradeDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('注册版功能')),
+        content: Text(
+          '${S.tr('熄屏播放与睡眠定时属于解析会员（Pro）权益：熄屏/切后台不断声，通知栏与锁屏可控制。')}\n\n'
+          '${S.tr('在「关于」页输入授权码即可解锁。')} ${S.tr('一次性买断 {p}', {'p': Pricing.buyoutShort})}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('稍后')),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AboutPage()),
+              );
+            },
+            child: Text(S.tr('去解锁')),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 截图：从当前播放画面抓一帧 → 打水印 → 存相册 + 预览。
@@ -1074,6 +1281,31 @@ class _StreamPageState extends State<StreamPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                ),
+                if (_sleepRemainSec > 0)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      formatPlaybackTime(Duration(seconds: _sleepRemainSec)),
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: S.tr('睡眠定时'),
+                  onPressed: _showSleepMenu,
+                  icon: Icon(
+                    _sleepRemainSec > 0 || _sleepAtEnd
+                        ? Icons.bedtime
+                        : Icons.bedtime_outlined,
+                    color: Colors.white,
+                    size: 22,
                   ),
                 ),
                 if (fullscreen)

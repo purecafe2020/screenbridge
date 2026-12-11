@@ -693,6 +693,28 @@ class S {
     '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
     '关于 ScreenBridge': 'About ScreenBridge',
     '版本与发展历程': 'Version & milestones',
+    '熄屏播放': 'Background playback',
+    '已开启：熄屏/切后台不断声，通知栏可控制':
+        'On: audio keeps playing with screen off, controllable from notifications',
+    '已关闭：切后台自动暂停': 'Off: pauses when backgrounded',
+    '解析会员（Pro）权益：熄屏不断声 + 睡眠定时':
+        'Pro feature: background playback + sleep timer',
+    '熄屏播放是解析会员（Pro）权益': 'Background playback is a Pro feature',
+    '熄屏播放是解析会员（Pro）权益，解锁后切后台不断声':
+        'Background playback is a Pro feature — unlock to keep audio playing',
+    '熄屏播放与睡眠定时属于解析会员（Pro）权益：熄屏/切后台不断声，通知栏与锁屏可控制。':
+        'Background playback and the sleep timer are Pro features: audio keeps playing with the screen off, controllable from notifications and the lock screen.',
+    '睡眠定时': 'Sleep timer',
+    '剩余 {t}': '{t} left',
+    '播完本集后暂停': 'Pause when this episode ends',
+    '未开启': 'Off',
+    '{m} 分钟后暂停': 'Pause in {m} min',
+    '{m} 分钟后自动暂停': 'Will pause in {m} min',
+    '播完本集后自动暂停': 'Will pause at the end of this episode',
+    '取消定时': 'Cancel timer',
+    '睡眠定时到，已暂停播放': 'Sleep timer reached — paused',
+    '本集播完，已暂停播放': 'Episode finished — paused',
+    '录制中': 'Recording',
     '直播中': 'LIVE',
     '上一频道': 'Previous channel',
     '下一频道': 'Next channel',

@@ -1,14 +1,16 @@
 package io.screenbridge.screenbridge_mobile
 
 import android.content.Intent
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.screenbridge.screenbridge_mobile.adb.AdbBridge
 import io.screenbridge.screenbridge_mobile.media.MediaBridge
 import io.screenbridge.screenbridge_mobile.storage.StorageBridge
 
-class MainActivity : FlutterActivity() {
+// AudioServiceActivity 是 FlutterActivity 子类，为熄屏/后台播放的
+// 媒体会话提供正确的 Activity 衔接；原有 MethodChannel 注册不变。
+class MainActivity : AudioServiceActivity() {
 
     private var storageBridge: StorageBridge? = null
 
