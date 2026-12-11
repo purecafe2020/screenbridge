@@ -11,6 +11,7 @@ import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/parse_backend.dart';
+import 'core/play_history.dart';
 import 'core/profile.dart';
 import 'core/save_location.dart';
 import 'core/share_card.dart';
@@ -63,6 +64,7 @@ Future<void> main(List<String> args) async {
   await ShareCardPrefs.load(); // 加载分享卡模板偏好
   await Updater.loadCustomDir(); // 加载更新包自定义保存位置
   await BgPlayPrefs.load(); // 加载熄屏播放开关偏好
+  await PlayHistory.load(); // 加载断点续播/最近播放
   await initBackgroundAudio(); // 熄屏/后台播放媒体会话（仅 Android）
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 

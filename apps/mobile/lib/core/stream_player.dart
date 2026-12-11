@@ -49,6 +49,9 @@ class StreamPlayer {
   Stream<Duration> get durationStream => player.stream.duration;
   Stream<bool> get bufferingStream => player.stream.buffering;
 
+  /// 点播播完事件（连播下一频道用）。
+  Stream<bool> get completedStream => player.stream.completed;
+
   Duration get position => player.state.position;
   Duration get duration => player.state.duration;
 

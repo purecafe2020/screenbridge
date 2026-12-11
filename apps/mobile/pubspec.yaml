@@ -30,6 +30,8 @@ dependencies:
   # 熄屏/后台播放：系统媒体会话 + 前台服务通知（Android）
   audio_service: ^0.18.18
   audio_session: ^0.2.2
+  # 播放器手势：左侧上下滑调亮度
+  screen_brightness: ^2.1.7
   url_launcher: ^6.3.3
   share_plus: ^13.3.1
 

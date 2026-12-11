@@ -7,6 +7,7 @@ import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:screen_brightness/screen_brightness.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/adb_bridge.dart';
@@ -15,6 +16,7 @@ import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/media_save.dart';
+import '../core/play_history.dart';
 import '../core/pricing.dart';
 import '../core/save_location.dart';
 import '../core/stream_download.dart';
@@ -94,6 +96,12 @@ class _StreamPageState extends State<StreamPage>
   bool _sleepAtEnd = false; // 播完本集自动停
   bool _pendingBgHint = false; // 免费版后台被暂停，回前台时引导一次
   bool _videoTrackOff = false; // 熄屏中已关视频轨
+
+  // —— 播放器手势（v0.17 小件） ——
+  double _volume = 100; // 0–100
+  double? _brightness; // 0–1，首次手势时读系统值
+  double _dragSeekDelta = 0; // 横滑累计秒数
+  double _rateBeforeLongPress = 1.0;
 
   @override
   void initState() {
@@ -206,6 +214,14 @@ class _StreamPageState extends State<StreamPage>
       if (!mounted) return;
       setState(() => _buffering = b);
     }));
+    // 点播连播：播完自动下一频道（睡眠定时/录制时不连）
+    _subs.add(p.completedStream.listen((done) {
+      if (!done || !mounted || !_playing) return;
+      if (_sleepAtEnd || _recording || _channels.length <= 1) return;
+      if (isLiveDuration(_duration)) return;
+      _toast(S.tr('自动播放下一频道'));
+      _switchChannel(1);
+    }));
   }
 
   Future<void> _setWakelock(bool on) async {
@@ -222,6 +238,7 @@ class _StreamPageState extends State<StreamPage>
 
   @override
   void dispose() {
+    _recordHistory(); // 离开页面存断点
     WidgetsBinding.instance.removeObserver(this);
     _recordLimitTimer?.cancel();
     _scheduleTimer?.cancel();
@@ -427,12 +444,27 @@ class _StreamPageState extends State<StreamPage>
     }
   }
 
+  /// 记录当前频道断点（切频道/离开页面时）。
+  void _recordHistory() {
+    final channel = _selected;
+    if (channel == null || !_playing) return;
+    PlayHistory.record(
+      url: channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url,
+      name: channel.name,
+      logo: channel.logo,
+      headers: channel.headers,
+      positionSec: _position.inSeconds,
+      durationSec: _duration.inSeconds,
+    );
+  }
+
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
   Future<void> _selectChannel(StreamChannel c) async {
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
       return;
     }
+    _recordHistory(); // 先存旧频道断点
     final player = _player;
     if (player == null) return;
     final url = c.url.isEmpty ? _urlCtrl.text.trim() : c.url;
@@ -458,6 +490,15 @@ class _StreamPageState extends State<StreamPage>
       });
       _showControls();
       _pushBgState();
+      // 断点续播：这个地址之前看过一半，直接跳回去
+      final resume = PlayHistory.resumePosition(url);
+      if (resume > 0) {
+        await player.seek(Duration(seconds: resume));
+        if (mounted) {
+          _toast(S.tr('已从 {t} 继续播放',
+              {'t': formatPlaybackTime(Duration(seconds: resume))}));
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -523,15 +564,22 @@ class _StreamPageState extends State<StreamPage>
     if (target < Duration.zero) target = Duration.zero;
     if (target > _duration) target = _duration;
     await player.seek(target);
-    setState(() {
-      _position = target;
-      _seekFlash = seconds > 0 ? '+${seconds}s' : '${seconds}s';
-    });
-    _flashTimer?.cancel();
-    _flashTimer = Timer(const Duration(milliseconds: 700), () {
-      if (mounted) setState(() => _seekFlash = '');
-    });
+    setState(() => _position = target);
+    _flash(seconds > 0 ? '+${seconds}s' : '${seconds}s');
     _showControls();
+    _pushBgState();
+  }
+
+  /// 画面中央瞬时提示（手势反馈）；hold=true 时不自动消失（拖动中）。
+  void _flash(String text, {bool hold = false}) {
+    if (!mounted) return;
+    setState(() => _seekFlash = text);
+    _flashTimer?.cancel();
+    if (!hold && text.isNotEmpty) {
+      _flashTimer = Timer(const Duration(milliseconds: 700), () {
+        if (mounted) setState(() => _seekFlash = '');
+      });
+    }
   }
 
   /// 上一/下一频道（首尾循环），复用点频道的完整流程（含录制拦截）。
@@ -1182,7 +1230,8 @@ class _StreamPageState extends State<StreamPage>
       fit: StackFit.expand,
       children: [
         Container(color: Colors.black, child: screen),
-        // 手势层（仅播放态）：单击出/收控制层，双击左右半屏快退/快进。
+        // 手势层（仅播放态）：单击出/收控制层，双击左右半屏快退/快进，
+        // 长按 2 倍速，横滑调进度，右侧竖滑音量、左侧竖滑亮度。
         // 左右分界按画面实际宽度算（双栏大屏时画面不是整屏宽）。
         if (!isResult && _playing)
           Positioned.fill(
@@ -1196,6 +1245,60 @@ class _StreamPageState extends State<StreamPage>
                       ? -10
                       : 10);
                 },
+                onLongPressStart: (_) {
+                  if (!_isPlaying) return;
+                  _rateBeforeLongPress = _rate;
+                  _player?.setRate(2.0);
+                  _flash('2.0x');
+                },
+                onLongPressEnd: (_) {
+                  _player?.setRate(_rateBeforeLongPress);
+                  _flash('${_rateBeforeLongPress}x');
+                },
+                onHorizontalDragStart: (_) {
+                  _dragSeekDelta = 0;
+                },
+                onHorizontalDragUpdate: (details) {
+                  if (isLiveDuration(_duration)) return;
+                  // 整宽滑动 ≈ 3 分钟（短视频按时长比例）
+                  final scale = (_duration.inSeconds.clamp(0, 180)) /
+                      constraints.maxWidth;
+                  _dragSeekDelta += details.delta.dx * scale;
+                  final target = _position +
+                      Duration(seconds: _dragSeekDelta.round());
+                  _flash(
+                      '${_dragSeekDelta >= 0 ? '+' : ''}${_dragSeekDelta.round()}s · ${formatPlaybackTime(target)}',
+                      hold: true);
+                },
+                onHorizontalDragEnd: (_) {
+                  if (_dragSeekDelta.abs() >= 1) {
+                    _seekBy(_dragSeekDelta.round());
+                  } else {
+                    _flash('');
+                  }
+                  _dragSeekDelta = 0;
+                },
+                onVerticalDragUpdate: (details) async {
+                  final rightHalf =
+                      details.localPosition.dx >= constraints.maxWidth / 2;
+                  final step = -details.delta.dy / constraints.maxHeight;
+                  if (rightHalf) {
+                    _volume = (_volume + step * 100).clamp(0, 100);
+                    _player?.setVolume(_volume);
+                    _flash('${S.tr('音量')} ${_volume.round()}%', hold: true);
+                  } else {
+                    _brightness ??=
+                        await ScreenBrightness.instance.application;
+                    _brightness =
+                        ((_brightness ?? 0.5) + step).clamp(0.0, 1.0);
+                    await ScreenBrightness.instance
+                        .setApplicationScreenBrightness(_brightness!);
+                    _flash(
+                        '${S.tr('亮度')} ${(_brightness! * 100).round()}%',
+                        hold: true);
+                  }
+                },
+                onVerticalDragEnd: (_) => _flash(''),
               ),
             ),
           ),
@@ -1860,19 +1963,96 @@ class _StreamPageState extends State<StreamPage>
     );
   }
 
-  /// 频道区：空状态提示或分页频道列表。
+  /// 频道区：最近播放（断点续播入口）+ 空状态提示或分页频道列表。
   Widget _buildChannelSection() {
-    if (_channels.isEmpty) {
-      return Padding(
-      padding: const EdgeInsets.all(32),
-      child: Text(
-        S.tr('填入地址并点「解析频道」，\n频道会显示在这里。'),
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.bodyMedium,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (PlayHistory.items.isNotEmpty) _buildRecentRow(),
+        if (_channels.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(
+              S.tr('填入地址并点「解析频道」，\n频道会显示在这里。'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          )
+        else
+          _buildChannelPage(),
+      ],
+    );
+  }
+
+  /// 最近播放横排：点一下直接播（带断点续播），长按删除。
+  Widget _buildRecentRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.history,
+                  size: 14, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 4),
+              Text(S.tr('最近播放'),
+                  style: Theme.of(context).textTheme.labelSmall),
+              const Spacer(),
+              InkWell(
+                onTap: () async {
+                  await PlayHistory.clear();
+                  if (mounted) setState(() {});
+                },
+                child: Text(S.tr('清空'),
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: Colors.red)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: PlayHistory.items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final e = PlayHistory.items[i];
+                final label = e.positionSec > 0
+                    ? '${e.name} · ${formatPlaybackTime(Duration(seconds: e.positionSec))}'
+                    : e.name;
+                return InkWell(
+                  onTap: () => _selectChannel(StreamChannel(
+                    name: e.name,
+                    url: e.url,
+                    logo: e.logo,
+                    headers: e.headers,
+                  )),
+                  onLongPress: () async {
+                    await PlayHistory.remove(e.url);
+                    if (mounted) setState(() {});
+                  },
+                  child: Chip(
+                    avatar: const Icon(Icons.play_arrow, size: 16),
+                    label: Text(
+                      label.length > 24
+                          ? '${label.substring(0, 24)}…'
+                          : label,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
-    }
-    return _buildChannelPage();
   }
 
   @override
