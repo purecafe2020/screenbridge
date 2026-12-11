@@ -693,6 +693,14 @@ class S {
     '语言、授权、水印、保存位置等': 'Language, license, watermark, save location…',
     '关于 ScreenBridge': 'About ScreenBridge',
     '版本与发展历程': 'Version & milestones',
+    '直播中': 'LIVE',
+    '上一频道': 'Previous channel',
+    '下一频道': 'Next channel',
+    '倍速': 'Playback speed',
+    '正常速度': 'Normal speed',
+    '退出全屏': 'Exit fullscreen',
+    '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像':
+        'Playing "{name}" — tap the picture for controls: fullscreen / screenshot / record',
     '分享与解析体验改进': 'Sharing & parsing experience pass',
     '粘贴整段分享文案自动截出网址；分享卡日期可定制；更新包下载位置可选；新增自建解析后端引导；Pro 价格口径与购买页统一。':
         'Pasted share text yields its URL automatically; share-card date is customizable; the update download folder is selectable; self-hosted parser guidance added; Pro pricing aligned with the store pages.',

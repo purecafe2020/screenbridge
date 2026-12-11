@@ -25,6 +25,8 @@ dependencies:
   # Windows 端虽不用播放器，但 media_kit_video 插件会注册，需补 native 库否则 Windows 编译失败
   media_kit_libs_windows_video: ^1.0.11
   crypto: ^3.0.8
+  # 播放时屏幕常亮（源流播放器）；全平台实现齐全
+  wakelock_plus: ^1.3.2
   url_launcher: ^6.3.3
   share_plus: ^13.3.1
 

@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/adb_bridge.dart';
 import '../core/channel_fav.dart';
@@ -72,6 +73,19 @@ class _StreamPageState extends State<StreamPage> {
   String? _resultPath;
   bool _previewIsVideo = false;
 
+  // —— 播放器化（2026-12-11）：全屏 / 进度 / 倍速 / 频道切换 ——
+  bool _fullscreen = false;
+  bool _controlsVisible = true;
+  Timer? _hideTimer; // 控制层自动隐藏
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  bool _buffering = false;
+  double _rate = 1.0;
+  double? _dragValue; // 拖动进度条时的临时值（0~1）
+  String _seekFlash = ''; // 双击快进/快退的瞬时提示
+  Timer? _flashTimer;
+  final List<StreamSubscription<dynamic>> _subs = [];
+
   @override
   void initState() {
     super.initState();
@@ -81,16 +95,64 @@ class _StreamPageState extends State<StreamPage> {
 
   void _initPlayer() {
     final p = StreamPlayer();
-    setState(() {
-      _player = p;
-      _controller = VideoController(p.player);
-    });
+    _player = p;
+    _controller = VideoController(p.player);
+    // 播放状态以播放器流为准（手写状态会在卡顿/结束时脱节）；
+    // 播放中保持屏幕常亮，暂停/离开页面即释放。
+    _subs.add(p.playingStream.listen((playing) {
+      if (!mounted) return;
+      setState(() => _isPlaying = playing);
+      _setWakelock(playing && _playing);
+      if (playing) _armHideTimer();
+    }));
+    _subs.add(p.positionStream.listen((pos) {
+      if (!mounted) return;
+      // 控制层隐藏时只更新字段不重建整页（频道列表不用陪跑）；
+      // 显示时按秒刷新。重新显示控制层时会同步最新位置。
+      if (!_controlsVisible && _isPlaying) {
+        _position = pos;
+        return;
+      }
+      if (pos.inSeconds != _position.inSeconds) {
+        setState(() => _position = pos);
+      }
+    }));
+    _subs.add(p.durationStream.listen((dur) {
+      if (!mounted) return;
+      setState(() => _duration = dur);
+    }));
+    _subs.add(p.bufferingStream.listen((b) {
+      if (!mounted) return;
+      setState(() => _buffering = b);
+    }));
+  }
+
+  Future<void> _setWakelock(bool on) async {
+    try {
+      if (on) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (_) {
+      // 个别平台不支持时静默：常亮是体验优化，不能拖垮播放
+    }
   }
 
   @override
   void dispose() {
     _recordLimitTimer?.cancel();
     _scheduleTimer?.cancel();
+    _hideTimer?.cancel();
+    _flashTimer?.cancel();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _setWakelock(false);
+    if (_fullscreen) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
     _recorder?.stop();
     _player?.dispose();
     _urlCtrl.dispose();
@@ -288,6 +350,9 @@ class _StreamPageState extends State<StreamPage> {
       _resultPath = null;
       _previewIsVideo = false;
       _stats = null;
+      _position = Duration.zero;
+      _duration = Duration.zero;
+      _rate = 1.0;
       _status = S.tr('正在连接「{name}」…', {'name': c.name});
     });
     try {
@@ -296,9 +361,9 @@ class _StreamPageState extends State<StreamPage> {
       if (!mounted) return;
       setState(() {
         _playing = true;
-        _isPlaying = true;
-        _status = S.tr('正在播放「{name}」— 用画面下方按钮暂停 / 截图 / 录像', {'name': c.name});
+        _status = S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name});
       });
+      _showControls();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -309,6 +374,7 @@ class _StreamPageState extends State<StreamPage> {
   }
 
   /// 播放 / 暂停切换。暂停时仍可截图（定格画面更容易截到想要的帧）。
+  /// _isPlaying 由播放器状态流驱动，这里只发指令不改状态，避免脱节。
   Future<void> _togglePlayPause() async {
     final player = _player;
     if (player == null || !_playing) return;
@@ -318,10 +384,95 @@ class _StreamPageState extends State<StreamPage> {
       } else {
         await player.play();
       }
-      if (mounted) setState(() => _isPlaying = !_isPlaying);
     } catch (e) {
       _toast(S.tr('播放控制失败：{e}', {'e': '$e'}));
     }
+    _showControls();
+  }
+
+  // —— 播放器控制层 ——
+
+  /// 显示控制层；播放中 3 秒后自动隐藏，暂停时常显。
+  void _showControls() {
+    if (!mounted) return;
+    setState(() {
+      _controlsVisible = true;
+      _position = _player?.position ?? _position;
+    });
+    _armHideTimer();
+  }
+
+  void _armHideTimer() {
+    _hideTimer?.cancel();
+    if (!_isPlaying) return;
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _isPlaying) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+    }
+  }
+
+  /// 双击快进/快退（仅点播）；直播流没有可跳的位置，直接忽略。
+  Future<void> _seekBy(int seconds) async {
+    final player = _player;
+    if (player == null || !_playing || isLiveDuration(_duration)) return;
+    var target = _position + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (target > _duration) target = _duration;
+    await player.seek(target);
+    setState(() {
+      _position = target;
+      _seekFlash = seconds > 0 ? '+${seconds}s' : '${seconds}s';
+    });
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _seekFlash = '');
+    });
+    _showControls();
+  }
+
+  /// 上一/下一频道（首尾循环），复用点频道的完整流程（含录制拦截）。
+  Future<void> _switchChannel(int delta) async {
+    final current = _selected == null ? -1 : _channels.indexOf(_selected!);
+    final next = nextChannelIndex(current, _channels.length, delta);
+    if (next < 0) return;
+    await _selectChannel(_channels[next]);
+  }
+
+  Future<void> _setRate(double rate) async {
+    final player = _player;
+    if (player == null) return;
+    await player.setRate(rate);
+    if (mounted) setState(() => _rate = rate);
+    _showControls();
+  }
+
+  /// 全屏：同一页面内切换（不推新路由，避免双 Video 控件抢同一播放器）。
+  /// 横屏 + 沉浸式；退出恢复竖屏与系统栏。返回键先退全屏再退页面。
+  Future<void> _toggleFullscreen() async {
+    if (_fullscreen) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      if (mounted) setState(() => _fullscreen = false);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.immersiveSticky);
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      if (mounted) setState(() => _fullscreen = true);
+    }
+    _showControls();
   }
 
   /// 截图：从当前播放画面抓一帧 → 打水印 → 存相册 + 预览。
@@ -764,7 +915,10 @@ class _StreamPageState extends State<StreamPage> {
   // -------------------------------------------------------------------------
 
   /// 单窗口：播放态与结果态共用同一个画面区，互斥切换。
-  Widget _buildMediaWindow() {
+  /// 播放态是完整播放器：点画面出/收控制层（播放暂停、上下频道、
+  /// 进度、倍速、全屏），双击左右半屏快退/快进 10 秒（点播）。
+  /// 截图/录像等捕获动作在窗口下方常驻，不占用画面。
+  Widget _buildMediaWindow({bool fullscreen = false}) {
     final controller = _controller;
     final isResult = _mediaState == _MediaState.result;
 
@@ -813,192 +967,396 @@ class _StreamPageState extends State<StreamPage> {
                 );
     }
 
+    final showOverlay =
+        !isResult && _playing && (_controlsVisible || !_isPlaying);
+
+    final stack = Stack(
+      alignment: Alignment.center,
+      fit: StackFit.expand,
+      children: [
+        Container(color: Colors.black, child: screen),
+        // 手势层（仅播放态）：单击出/收控制层，双击左右半屏快退/快进。
+        // 左右分界按画面实际宽度算（双栏大屏时画面不是整屏宽）。
+        if (!isResult && _playing)
+          Positioned.fill(
+            child: LayoutBuilder(
+              builder: (_, constraints) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _toggleControls,
+                onDoubleTapDown: (details) {
+                  _seekBy(details.localPosition.dx <
+                          constraints.maxWidth / 2
+                      ? -10
+                      : 10);
+                },
+              ),
+            ),
+          ),
+        // 缓冲指示
+        if (!isResult && _playing && _buffering)
+          const Center(child: CircularProgressIndicator(color: Colors.white)),
+        // 双击快进/快退的瞬时提示
+        if (_seekFlash.isNotEmpty)
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(_seekFlash,
+                  style: const TextStyle(color: Colors.white, fontSize: 18)),
+            ),
+          ),
+        // 播放器控制层
+        if (showOverlay) _buildPlayerOverlay(fullscreen: fullscreen),
+        // 结果态控制条：全屏 / 分享 / 保存 / 剪辑 / 编辑 / 返回播放
+        if (isResult && _resultPath != null) _buildResultBar(),
+      ],
+    );
+
+    if (fullscreen) return stack;
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        alignment: Alignment.bottomCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.52,
+        ),
+        child: AspectRatio(aspectRatio: 16 / 9, child: stack),
+      ),
+    );
+  }
+
+  /// 播放器控制层：顶栏（频道名/直播标）+ 中央（上下频道/播放暂停）
+  /// + 底栏（进度/时间/倍速/全屏）。全屏时顶栏多一个截图按钮，
+  /// 看到好画面不用先退全屏就能抓帧。
+  Widget _buildPlayerOverlay({required bool fullscreen}) {
+    final live = isLiveDuration(_duration);
+    final multi = _channels.length > 1;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 顶栏
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          child: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.black54, Colors.transparent],
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 6, 4, 14),
+            child: Row(
+              children: [
+                if (live)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(S.tr('直播中'),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                Expanded(
+                  child: Text(
+                    _selected?.name ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                ),
+                if (fullscreen)
+                  IconButton(
+                    tooltip: S.tr('截图'),
+                    onPressed: _saveScreenshot,
+                    icon: const Icon(Icons.photo_camera_outlined,
+                        color: Colors.white, size: 22),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        // 中央：上一频道 / 播放暂停 / 下一频道
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (multi)
+                IconButton(
+                  tooltip: S.tr('上一频道'),
+                  onPressed: () => _switchChannel(-1),
+                  icon: const Icon(Icons.skip_previous,
+                      color: Colors.white, size: 36),
+                ),
+              IconButton(
+                tooltip: _isPlaying ? S.tr('暂停') : S.tr('播放'),
+                onPressed: _togglePlayPause,
+                icon: Icon(
+                  _isPlaying
+                      ? Icons.pause_circle_filled
+                      : Icons.play_circle_filled,
+                  color: Colors.white,
+                  size: 60,
+                ),
+              ),
+              if (multi)
+                IconButton(
+                  tooltip: S.tr('下一频道'),
+                  onPressed: () => _switchChannel(1),
+                  icon: const Icon(Icons.skip_next,
+                      color: Colors.white, size: 36),
+                ),
+            ],
+          ),
+        ),
+        // 底栏：进度 / 时间 / 倍速 / 全屏
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [Colors.black54, Colors.transparent],
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 14, 4, 2),
+            child: Row(
+              children: [
+                Text(
+                  live
+                      ? formatPlaybackTime(_position)
+                      : '${formatPlaybackTime(_dragValue != null ? _duration * _dragValue! : _position)} / ${formatPlaybackTime(_duration)}',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
+                Expanded(
+                  child: live
+                      ? const SizedBox.shrink()
+                      : SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 3,
+                            thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 7),
+                            overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 14),
+                          ),
+                          child: Slider(
+                            value: (_dragValue ??
+                                    (_duration.inMilliseconds == 0
+                                        ? 0.0
+                                        : _position.inMilliseconds /
+                                            _duration.inMilliseconds))
+                                .clamp(0.0, 1.0),
+                            onChanged: (v) => setState(() => _dragValue = v),
+                            onChangeEnd: (v) async {
+                              setState(() => _dragValue = null);
+                              await _player?.seek(_duration * v);
+                              _showControls();
+                            },
+                          ),
+                        ),
+                ),
+                PopupMenuButton<double>(
+                  tooltip: S.tr('倍速'),
+                  initialValue: _rate,
+                  onSelected: _setRate,
+                  itemBuilder: (_) => [
+                    for (final r in [0.5, 1.0, 1.25, 1.5, 2.0])
+                      PopupMenuItem(
+                        value: r,
+                        child: Text(r == 1.0 ? S.tr('正常速度') : '${r}x'),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text('${_rate}x',
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 13)),
+                  ),
+                ),
+                IconButton(
+                  tooltip: fullscreen ? S.tr('退出全屏') : S.tr('全屏'),
+                  onPressed: _toggleFullscreen,
+                  icon: Icon(
+                    fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 捕获动作条（窗口下方常驻）：截图 / 录像 / 定时录制。
+  /// 从画面浮层里拿出来，小屏上不挡画面、随时可达。
+  Widget _buildCaptureBar() {
+    if (_mediaState == _MediaState.result || !_playing) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Row(
         children: [
-          Container(height: 220, color: Colors.black, child: screen),
-          // 暂停角标（仅播放态）
-          if (!isResult && _playing && !_isPlaying)
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(S.tr('已暂停'), style: const TextStyle(color: Colors.white, fontSize: 12)),
-              ),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _saveScreenshot,
+              icon: const Icon(Icons.photo_camera_outlined, size: 18),
+              label: Text(S.tr('截图')),
             ),
-          // 结果态控制条：全屏 / 分享 / 返回播放
-          if (isResult && _resultPath != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                color: Colors.black.withValues(alpha: 0.55),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _fullscreenResult,
-                        icon: const Icon(Icons.fullscreen, size: 18, color: Colors.white),
-                        label: Text(S.tr('全屏'), style: const TextStyle(color: Colors.white)),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => ShareFlow.show(
-                          context,
-                          path: _resultPath!,
-                          bytes: _previewBytes,
-                          isVideo: _previewIsVideo,
-                          source: S.tr('源流'),
-                        ),
-                        icon: const Icon(Icons.share_outlined, size: 18, color: Colors.white),
-                        label: Text(
-                          _previewIsVideo ? S.tr('分享录像') : S.tr('分享截图'),
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final ok = await MediaSave.toAlbum(
-                            path: _resultPath!,
-                            bytes: _previewIsVideo ? null : _previewBytes,
-                            isVideo: _previewIsVideo,
-                          );
-                          if (!mounted) return;
-                          _toast(ok
-                              ? S.tr('已保存到相册「ScreenBridge」')
-                              : S.tr('保存失败，请重试'));
-                        },
-                        icon: const Icon(Icons.save_alt_outlined,
-                            size: 18, color: Colors.white),
-                        label: Text(S.tr('保存'),
-                            style: const TextStyle(color: Colors.white)),
-                      ),
-                    ),
-                    if (_previewIsVideo && VideoTrimmer.isSupported) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final trimmed = await VideoTrimPage.show(
-                                context, _resultPath!);
-                            if (trimmed == null || !mounted) return;
-                            ShareFlow.show(
-                              context,
-                              path: trimmed.path,
-                              bytes: trimmed.coverBytes ?? _previewBytes,
-                              isVideo: true,
-                              source: S.tr('源流'),
-                            );
-                          },
-                          icon: const Icon(Icons.content_cut,
-                              size: 18, color: Colors.white),
-                          label: Text(S.tr('剪辑'),
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                      ),
-                    ],
-                    if (!_previewIsVideo && _previewBytes != null) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final edited = await ImageEditorPage.show(
-                                context, _previewBytes!);
-                            if (edited == null || !mounted) return;
-                            ShareFlow.show(
-                              context,
-                              path: edited.path,
-                              bytes: edited.bytes,
-                              isVideo: false,
-                              source: S.tr('源流'),
-                            );
-                          },
-                          icon: const Icon(Icons.edit_outlined,
-                              size: 18, color: Colors.white),
-                          label: Text(S.tr('编辑'),
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _backToPlayer,
-                        icon: const Icon(Icons.play_arrow, size: 18),
-                        label: Text(S.tr('返回播放')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          // 播放态控制条：播放/暂停 + 截图 + 录像
-          else if (!isResult && _playing)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                color: Colors.black.withValues(alpha: 0.55),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: _isPlaying ? S.tr('暂停') : S.tr('播放'),
-                      onPressed: _togglePlayPause,
-                      icon: Icon(
-                        _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                        color: Colors.white,
-                        size: 28,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: S.tr('定时录制'),
-                      onPressed: _showScheduleDialog,
-                      icon: const Icon(Icons.alarm_add_outlined, color: Colors.white, size: 22),
-                    ),
-                    const SizedBox(width: 2),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _saveScreenshot,
-                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                        label: Text(S.tr('截图')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _recording
-                          ? OutlinedButton.icon(
-                              onPressed: _stopRecording,
-                              icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                              label: Text(S.tr('停止')),
-                            )
-                          : OutlinedButton.icon(
-                              onPressed: _startRecording,
-                              icon: const Icon(Icons.videocam_outlined, size: 18),
-                              label: Text(S.tr('录像')),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _recording
+                ? OutlinedButton.icon(
+                    onPressed: _stopRecording,
+                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    label: Text(S.tr('停止')),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: _startRecording,
+                    icon: const Icon(Icons.videocam_outlined, size: 18),
+                    label: Text(S.tr('录像')),
+                  ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: S.tr('定时录制'),
+            onPressed: _showScheduleDialog,
+            icon: const Icon(Icons.alarm_add_outlined, size: 22),
+          ),
         ],
+      ),
+    );
+  }
+
+  /// 结果态控制条：全屏 / 分享 / 保存 / 剪辑 / 编辑 / 返回播放。
+  Widget _buildResultBar() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        color: Colors.black.withValues(alpha: 0.55),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _fullscreenResult,
+                icon: const Icon(Icons.fullscreen, size: 18, color: Colors.white),
+                label: Text(S.tr('全屏'), style: const TextStyle(color: Colors.white)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => ShareFlow.show(
+                  context,
+                  path: _resultPath!,
+                  bytes: _previewBytes,
+                  isVideo: _previewIsVideo,
+                  source: S.tr('源流'),
+                ),
+                icon: const Icon(Icons.share_outlined, size: 18, color: Colors.white),
+                label: Text(
+                  _previewIsVideo ? S.tr('分享录像') : S.tr('分享截图'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await MediaSave.toAlbum(
+                    path: _resultPath!,
+                    bytes: _previewIsVideo ? null : _previewBytes,
+                    isVideo: _previewIsVideo,
+                  );
+                  if (!mounted) return;
+                  _toast(ok
+                      ? S.tr('已保存到相册「ScreenBridge」')
+                      : S.tr('保存失败，请重试'));
+                },
+                icon: const Icon(Icons.save_alt_outlined,
+                    size: 18, color: Colors.white),
+                label: Text(S.tr('保存'),
+                    style: const TextStyle(color: Colors.white)),
+              ),
+            ),
+            if (_previewIsVideo && VideoTrimmer.isSupported) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final trimmed = await VideoTrimPage.show(
+                        context, _resultPath!);
+                    if (trimmed == null || !mounted) return;
+                    ShareFlow.show(
+                      context,
+                      path: trimmed.path,
+                      bytes: trimmed.coverBytes ?? _previewBytes,
+                      isVideo: true,
+                      source: S.tr('源流'),
+                    );
+                  },
+                  icon: const Icon(Icons.content_cut,
+                      size: 18, color: Colors.white),
+                  label: Text(S.tr('剪辑'),
+                      style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+            ],
+            if (!_previewIsVideo && _previewBytes != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final edited = await ImageEditorPage.show(
+                        context, _previewBytes!);
+                    if (edited == null || !mounted) return;
+                    ShareFlow.show(
+                      context,
+                      path: edited.path,
+                      bytes: edited.bytes,
+                      isVideo: false,
+                      source: S.tr('源流'),
+                    );
+                  },
+                  icon: const Icon(Icons.edit_outlined,
+                      size: 18, color: Colors.white),
+                  label: Text(S.tr('编辑'),
+                      style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+            ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _backToPlayer,
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: Text(S.tr('返回播放')),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1133,8 +1491,177 @@ class _StreamPageState extends State<StreamPage> {
     );
   }
 
+  /// 地址输入区：地址栏 + 历史 + 解析按钮 + 状态。
+  Widget _buildInputArea() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Column(
+        children: [
+          // 三合一：一个地址栏，自动识别来源（M3U / 平台直链 / 网盘直链）
+          TextField(
+            controller: _urlCtrl,
+            decoration: InputDecoration(
+              labelText: S.tr('视频地址（自动识别）'),
+              hintText: S.tr('粘贴 M3U、m3u8、mp4 或网盘/平台直链'),
+              prefixIcon: const Icon(Icons.link),
+            ),
+          ),
+          // 历史记录：点一下填回地址栏，长按删除
+          if (UrlHistory.items.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.history, size: 14,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 4),
+                      Text(S.tr('历史记录'),
+                          style: Theme.of(context).textTheme.labelSmall),
+                      const Spacer(),
+                      InkWell(
+                        onTap: () async {
+                          await UrlHistory.clear();
+                          if (mounted) setState(() {});
+                        },
+                        child: Text(S.tr('清空'),
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: Colors.red)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: 34,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: UrlHistory.items.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (_, i) {
+                        final u = UrlHistory.items[i];
+                        final label = u.length > 26 ? '${u.substring(0, 26)}…' : u;
+                        return InkWell(
+                          onTap: () => setState(() => _urlCtrl.text = u),
+                          onLongPress: () async {
+                            await UrlHistory.remove(u);
+                            if (mounted) setState(() {});
+                          },
+                          child: Chip(
+                            label: Text(label,
+                                style: Theme.of(context).textTheme.labelSmall),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 14,
+                  color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 4),
+              Expanded(child: Text(
+                S.tr('会自动识别来源并给出取直链引导，点右上 ? 查看'),
+                style: Theme.of(context).textTheme.labelSmall,
+              )),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _parsing ? null : _parse,
+            icon: const Icon(Icons.list_alt),
+            label: Text(_parsing ? S.tr('读取中…') : S.tr('解析频道')),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+          ),
+          if (_scheduleRemain > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
+                children: [
+                  Icon(Icons.alarm, size: 16, color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      S.tr('定时录制倒计时：{s} 秒后开始，录 {m} 分钟', {
+                        's': '$_scheduleRemain',
+                        'm': '${_scheduleLength ~/ 60}',
+                      }),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _scheduleTimer?.cancel();
+                      _scheduleTimer = null;
+                      setState(() => _scheduleRemain = 0);
+                    },
+                    child: Text(S.tr('取消')),
+                  ),
+                ],
+              ),
+            ),
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(_status, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          if (_stats != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                S.tr('{seg} 段 · {kb} KB', {
+                  'seg': '${_stats!.segments}',
+                  'kb': (_stats!.bytes / 1024).toStringAsFixed(0),
+                }),
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 频道区：空状态提示或分页频道列表。
+  Widget _buildChannelSection() {
+    if (_channels.isEmpty) {
+      return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Text(
+        S.tr('填入地址并点「解析频道」，\n频道会显示在这里。'),
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+    );
+    }
+    return _buildChannelPage();
+  }
+
   @override
   Widget build(BuildContext context) {
+    // 全屏播放：整页只剩画面（同一 Video 控件，不推新路由）。
+    // 返回键先退全屏，不退页面。
+    if (_fullscreen) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _toggleFullscreen();
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: _buildMediaWindow(fullscreen: true),
+        ),
+      );
+    }
+    // 大屏（平板横屏/桌面宽窗）双栏：左播放+捕获，右频道列表独立滚动；
+    // 小屏单列纵向滚动。解析与播放在大屏上互不遮挡。
+    final wide = MediaQuery.sizeOf(context).width >= 900;
     return Scaffold(
       appBar: AppBar(
         title: Text(S.tr('源流播放 · 截图 / 录像')),
@@ -1146,163 +1673,43 @@ class _StreamPageState extends State<StreamPage> {
           ),
         ],
       ),
-      // 整页可滚动：截图/录像结果出现后，往下滚就能看到分享按钮和频道列表
-      body: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      body: wide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildInputArea(),
+                        _buildMediaWindow(),
+                        _buildCaptureBar(),
+                        const SizedBox(height: 24),
+                      ],
+                    ),
+                  ),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  flex: 2,
+                  child: SingleChildScrollView(child: _buildChannelSection()),
+                ),
+              ],
+            )
+          : SingleChildScrollView(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 三合一：一个地址栏，自动识别来源（M3U / 平台直链 / 网盘直链）
-                  TextField(
-                    controller: _urlCtrl,
-                    decoration: InputDecoration(
-                      labelText: S.tr('视频地址（自动识别）'),
-                      hintText: S.tr('粘贴 M3U、m3u8、mp4 或网盘/平台直链'),
-                      prefixIcon: const Icon(Icons.link),
-                    ),
-                  ),
-                  // 历史记录：点一下填回地址栏，长按删除
-                  if (UrlHistory.items.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.history, size: 14,
-                                  color: Theme.of(context).colorScheme.primary),
-                              const SizedBox(width: 4),
-                              Text(S.tr('历史记录'),
-                                  style: Theme.of(context).textTheme.labelSmall),
-                              const Spacer(),
-                              InkWell(
-                                onTap: () async {
-                                  await UrlHistory.clear();
-                                  if (mounted) setState(() {});
-                                },
-                                child: Text(S.tr('清空'),
-                                    style: Theme.of(context).textTheme.labelSmall
-                                        ?.copyWith(color: Colors.red)),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          SizedBox(
-                            height: 34,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: UrlHistory.items.length,
-                              separatorBuilder: (_, __) => const SizedBox(width: 6),
-                              itemBuilder: (_, i) {
-                                final u = UrlHistory.items[i];
-                                final label = u.length > 26 ? '${u.substring(0, 26)}…' : u;
-                                return InkWell(
-                                  onTap: () => setState(() => _urlCtrl.text = u),
-                                  onLongPress: () async {
-                                    await UrlHistory.remove(u);
-                                    if (mounted) setState(() {});
-                                  },
-                                  child: Chip(
-                                    label: Text(label,
-                                        style: Theme.of(context).textTheme.labelSmall),
-                                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(Icons.auto_awesome, size: 14,
-                          color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 4),
-                      Expanded(child: Text(
-                        S.tr('会自动识别来源并给出取直链引导，点右上 ? 查看'),
-                        style: Theme.of(context).textTheme.labelSmall,
-                      )),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: _parsing ? null : _parse,
-                    icon: const Icon(Icons.list_alt),
-                    label: Text(_parsing ? S.tr('读取中…') : S.tr('解析频道')),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-                  ),
-                  if (_scheduleRemain > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Row(
-                        children: [
-                          Icon(Icons.alarm, size: 16, color: Theme.of(context).colorScheme.primary),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              S.tr('定时录制倒计时：{s} 秒后开始，录 {m} 分钟', {
-                                's': '$_scheduleRemain',
-                                'm': '${_scheduleLength ~/ 60}',
-                              }),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              _scheduleTimer?.cancel();
-                              _scheduleTimer = null;
-                              setState(() => _scheduleRemain = 0);
-                            },
-                            child: Text(S.tr('取消')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_status.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(_status, style: Theme.of(context).textTheme.bodySmall),
-                    ),
-                  if (_stats != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        S.tr('{seg} 段 · {kb} KB', {
-                          'seg': '${_stats!.segments}',
-                          'kb': (_stats!.bytes / 1024).toStringAsFixed(0),
-                        }),
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ),
+                  _buildInputArea(),
+                  _buildMediaWindow(),
+                  _buildCaptureBar(),
+                  _buildChannelSection(),
+                  const SizedBox(height: 24),
                 ],
               ),
             ),
-            // 单窗口：播放态 / 结果态互斥切换，不再有下方独立预览卡片
-            _buildMediaWindow(),
-            // 频道列表：shrinkWrap + 禁滚动，避免和外层 SingleChildScrollView 抢手势
-            if (_channels.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  S.tr('填入地址并点「解析频道」，\n频道会显示在这里。'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              )
-            else
-              _buildChannelPage(),
-            const SizedBox(height: 24),
-          ],
-        ),
-      ),
     );
   }
 }
-
