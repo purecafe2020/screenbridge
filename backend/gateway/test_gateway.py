@@ -73,3 +73,38 @@ class YtdlpPickTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HlsFallbackTest(unittest.TestCase):
+    def test_accepts_hls_master_playlist(self):
+        info = {"formats": [
+            {"url": "https://cdn.example.com/v720.m3u8",
+             "protocol": "m3u8_native", "vcodec": "avc1", "acodec": "none",
+             "height": 720},
+            {"url": "https://cdn.example.com/v360.m3u8",
+             "protocol": "m3u8_native", "vcodec": "avc1", "acodec": "none",
+             "height": 360},
+        ]}
+        picked = pick_ytdlp_stream(info)
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked[0], "https://cdn.example.com/v720.m3u8")
+
+
+class ClassifyErrorTest(unittest.TestCase):
+    def test_login_hint(self):
+        from gateway import classify_ytdlp_error
+        self.assertIn("登录态", classify_ytdlp_error(
+            "ERROR: [facebook] Login required to access this content"))
+
+    def test_network_hint(self):
+        from gateway import classify_ytdlp_error
+        self.assertIn("连不上", classify_ytdlp_error(
+            "ERROR: Unable to download webpage: timed out"))
+
+    def test_rate_limit_hint(self):
+        from gateway import classify_ytdlp_error
+        self.assertIn("限流", classify_ytdlp_error("HTTP Error 429"))
+
+    def test_generic_hint(self):
+        from gateway import classify_ytdlp_error
+        self.assertIn("提取失败", classify_ytdlp_error("something odd"))

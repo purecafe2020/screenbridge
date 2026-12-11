@@ -103,10 +103,48 @@ def pick_ytdlp_stream(info: dict) -> tuple[str, dict] | None:
         merged = dict(headers)
         merged.update(best.get("http_headers") or {})
         return best["url"], merged
+    # HLS master playlist 兜底：清单本身带音轨 rendition，
+    # App 的 libmpv 能直接播（X/Facebook 部分内容只有 HLS）。
+    hls = [
+        f for f in formats
+        if f.get("url")
+        and (f.get("protocol") in ("m3u8", "m3u8_native")
+             or ".m3u8" in f["url"])
+    ]
+    if hls:
+        best = max(hls, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
+        merged = dict(headers)
+        merged.update(best.get("http_headers") or {})
+        return best["url"], merged
     # 单格式结果（info 本身就是一条流）
     if info.get("url") and info.get("vcodec") not in (None, "none"):
         return info["url"], headers
     return None
+
+
+def classify_ytdlp_error(message: str) -> str:
+    """把 yt-dlp 的英文报错翻译成可行动的中文提示（纯函数，可单测）。
+
+    解析失败最常见三类：需要登录 Cookie、服务器连不上该站点、
+    内容本身不可见。提示直接回给 App 显示，用户能自助排查。
+    """
+    m = message.lower()
+    if any(k in m for k in (
+        "login", "sign in", "cookies", "authentication",
+        "private", "not available for", "age-restricted", "confirm your age",
+    )):
+        return "该站点需要登录态：把你自己浏览器的 cookies.txt 放到 backend/config/ 后重试（见 backend/README）"
+    if any(k in m for k in (
+        "timed out", "timeout", "connection", "network",
+        "name or service not known", "getaddrinfo", "ssl",
+        "unable to download webpage",
+    )):
+        return "解析服务器连不上该站点：确认部署机器能打开这个网站（海外站点常需代理）"
+    if "rate" in m or "429" in m or "too many" in m:
+        return "被站点限流：稍等几分钟再试，或配上自己的 Cookie"
+    if "unsupported url" in m or "no video" in m:
+        return "这个链接里没有可提取的视频（可能是图文/专栏，或链接已失效）"
+    return "提取失败：链接可能已失效，或站点改版导致提取器暂时失效（可更新 yt-dlp 后重试）"
 
 
 def resolve_via_douyin_api(url: str) -> tuple[str, dict, str]:
@@ -160,7 +198,7 @@ def resolve(url: str) -> dict:
         direct, headers, title = resolve_via_ytdlp(url)
         return {"url": direct, "headers": headers, "title": title, "via": "yt-dlp"}
     except Exception as e:
-        errors.append(f"yt-dlp: {e}")
+        errors.append(classify_ytdlp_error(str(e)))
     raise RuntimeError("；".join(errors) or "解析失败")
 
 
