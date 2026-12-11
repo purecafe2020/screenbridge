@@ -701,6 +701,9 @@ class S {
     '退出全屏': 'Exit fullscreen',
     '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像':
         'Playing "{name}" — tap the picture for controls: fullscreen / screenshot / record',
+    '源流播放器化': 'Stream playback becomes a real player',
+    '源流播放补齐完整播放器操作：全屏横屏、点画面出控制层（上下频道/进度/倍速）、双击快进快退、直播标记、播放常亮；捕获按钮移到窗口下方不挡画面；大屏自动双栏，左播放右频道。':
+        'Full player controls for stream playback: fullscreen landscape, tap for controls (prev/next channel, seek, speed), double-tap seek, LIVE badge, screen stays awake; capture buttons moved below the window; wide screens get a two-pane layout.',
     '分享与解析体验改进': 'Sharing & parsing experience pass',
     '粘贴整段分享文案自动截出网址；分享卡日期可定制；更新包下载位置可选；新增自建解析后端引导；Pro 价格口径与购买页统一。':
         'Pasted share text yields its URL automatically; share-card date is customizable; the update download folder is selectable; self-hosted parser guidance added; Pro pricing aligned with the store pages.',
