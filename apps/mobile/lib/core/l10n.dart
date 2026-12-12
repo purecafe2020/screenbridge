@@ -842,6 +842,8 @@ class S {
         'In-app stream keeps buffering with no picture; handing off to your parse service…',
     '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；配置自建解析服务后可自动转交处理。':
         'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later. A self-hosted parse service enables automatic hand-off.',
+    '播放器日志：{log}': 'Player log: {log}',
+    '直连探测：{probe}': 'Direct probe: {probe}',
     '原始流': 'the original stream',
     '低清晰度/解析服务回退': 'lower-quality / parse-service fallback',
     '源流播放器化': 'Stream playback becomes a real player',

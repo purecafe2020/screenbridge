@@ -692,7 +692,9 @@ class _StreamPageState extends State<StreamPage>
         await _runWatchdogFallback(PlaybackFallbackStage.giveUp, source);
         return;
       }
-      // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段）
+      // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段
+      // + mpv 真实日志 + Dart 直连探测，截图即可定位是
+      // 播放器问题还是网络/代理问题）
       _awaitingFirstFrame = false;
       try {
         await _player?.pause();
@@ -702,6 +704,10 @@ class _StreamPageState extends State<StreamPage>
           ? source
           : (channel.url.isEmpty ? source : channel.url);
       final host = Uri.tryParse(url)?.host ?? '-';
+      final logDiag =
+          formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
+      final probe = await _probePlaybackUrl(url, channel?.headers);
+      if (!mounted) return;
       setState(() {
         _playing = false;
         _buffering = false;
@@ -720,9 +726,32 @@ class _StreamPageState extends State<StreamPage>
                   ? S.tr('原始流')
                   : S.tr('低清晰度/解析服务回退'),
             });
+        final logPart = logDiag.isEmpty
+            ? ''
+            : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}';
+        _status = '$_status$logPart ${S.tr('直连探测：{probe}', {'probe': probe})}';
       });
     } finally {
       _recovering = false;
+    }
+  }
+
+  /// Dart 直连探测播放地址（分段请求 1KB）：区分「播放器
+  /// 打不开」与「本机网络根本到不了 CDN（代理/防火墙）」。
+  /// 只报状态码/错误类别，不含完整签名地址。
+  Future<String> _probePlaybackUrl(
+      String url, Map<String, String>? headers) async {
+    try {
+      final res = await http
+          .get(Uri.parse(url), headers: {
+            ...?headers,
+            'Range': 'bytes=0-1023',
+          })
+          .timeout(const Duration(seconds: 8));
+      return 'HTTP ${res.statusCode}';
+    } catch (e) {
+      final s = '$e';
+      return s.length > 80 ? '${s.substring(0, 80)}…' : s;
     }
   }
 
@@ -798,17 +827,22 @@ class _StreamPageState extends State<StreamPage>
       }
       if (!mounted) return;
     }
+    final logDiag =
+        formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
     setState(() {
       _playing = false;
       _status = formatPlaybackError(error,
-          url: url,
-          separateAudio: channel.hasSeparateAudio,
-          group: channel.group,
-          stageNote: _tlsRetryTried
-              ? S.tr('（含跳过证书校验重试仍失败）')
-              : (isTlsCertError(error)
-                  ? S.tr('（已带内置 CA 证书包仍失败）')
-                  : ''));
+              url: url,
+              separateAudio: channel.hasSeparateAudio,
+              group: channel.group,
+              stageNote: _tlsRetryTried
+                  ? S.tr('（含跳过证书校验重试仍失败）')
+                  : (isTlsCertError(error)
+                      ? S.tr('（已带内置 CA 证书包仍失败）')
+                      : '')) +
+          (logDiag.isEmpty
+              ? ''
+              : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}');
     });
   }
 

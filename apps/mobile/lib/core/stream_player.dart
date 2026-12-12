@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
@@ -23,9 +24,25 @@ class StreamPlayer {
         // 连接）太小，googlevideo 限速下容易反复缓冲；32MB
         // 平衡内存与抗抖动。
         bufferSize: 32 * 1024 * 1024,
+        // warn 级日志进环形缓冲：播放失败诊断要带 mpv/ffmpeg
+        // 真实报错（TLS/403/超时/无效选项），不能只报「一直缓冲」
+        // 让用户对着黑屏猜（2026-12-12 Windows 真机）。
+        logLevel: MPVLogLevel.warn,
       ),
     );
+    _logSub = player.stream.log.listen((log) {
+      _recentLogs.add('${log.level} [${log.prefix}] ${log.text.trim()}');
+      if (_recentLogs.length > 60) {
+        _recentLogs.removeRange(0, _recentLogs.length - 60);
+      }
+    });
   }
+
+  final List<String> _recentLogs = [];
+  StreamSubscription<PlayerLog>? _logSub;
+
+  /// 最近的 mpv 日志行（诊断用，调用方负责脱敏截断）。
+  List<String> get recentLogLines => List.unmodifiable(_recentLogs);
 
   /// 打开代次：快速切频道时让旧的合流音轨挂载流程自动作废，
   /// 避免把上一条的声音轨挂到新画面上。
@@ -79,33 +96,31 @@ class StreamPlayer {
     return ok;
   }
 
-  /// 网络/缓冲属性（播放器级，每次 open 复位）：
-  /// - network-timeout：media_kit 默认 5 秒，googlevideo 等
-  ///   海外 CDN 首字节慢时会被误杀，放宽到 15 秒；
-  /// - stream-lavf-o reconnect：连接被掐时 ffmpeg 自动重连
-  ///   续传，而不是整条流死掉一直缓冲；
-  /// - cache-pause-initial=no + cache-pause-wait=1：有首帧就
-  ///   先出画，不等缓冲攒满（mpv 默认 cache-pause 会等）；
-  /// - demuxer-readahead-secs：预读更积极，抗限速抖动。
-  /// 属性写入失败不拖垮播放，由看门狗/错误诊断兜底。
+  /// 网络属性（播放器级，每次 open 复位）：只保留最小已知
+  /// 良好集。2026-12-12 Windows 真机：X 与 YouTube 在 PC 上
+  /// 解析成功却一直缓冲不出画，上一版新增的 stream-lavf-o
+  /// reconnect / cache-pause-wait / demuxer-readahead-secs /
+  /// cache-secs 是首要嫌疑（单个 lavf 选项不被捆绑 ffmpeg
+  /// 接受时 open 静默失败、永远缓冲）；mpv 本身默认已带
+  /// reconnect=1，重复设置无收益。只留 network-timeout
+  /// （media_kit 默认 5 秒对海外 CDN 太短）与
+  /// cache-pause-initial=no（有首帧先出画）。
+  /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
+  /// 需代理的网络下会一直缓冲（WebView2/Dart 能通、mpv
+  /// 不通正是此形态），检测到代理时喂 http-proxy。
   Future<void> _applyNetworkProperties() async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    const props = <String, String>{
-      'network-timeout': '15',
-      'stream-lavf-o':
-          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
-      'cache-pause-initial': 'no',
-      'cache-pause-wait': '1',
-      'demuxer-readahead-secs': '10',
-      'cache-secs': '60',
-    };
-    for (final e in props.entries) {
+    _proxyFuture ??= detectSystemProxy();
+    final proxy = await _proxyFuture;
+    for (final e in playbackNetworkProperties(proxy: proxy).entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
   }
+
+  static Future<String?>? _proxyFuture;
 
   /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
   /// （tls-ca-file）——捆绑 libmpv 在 Windows 上不读系统证书库，
@@ -215,7 +230,10 @@ class StreamPlayer {
   /// 从当前播放画面截一帧，返回 JPEG 字节；播放未就绪时返回 null。
   Future<Uint8List?> screenshot() => player.screenshot();
 
-  void dispose() => player.dispose();
+  void dispose() {
+    _logSub?.cancel();
+    player.dispose();
+  }
 }
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
@@ -393,4 +411,102 @@ PlaybackFallbackStage? watchdogNextStage({
     case PlaybackFallbackStage.giveUp:
       return null;
   }
+}
+
+/// 播放网络属性集（纯函数）：最小已知良好集，见
+/// _applyNetworkProperties 注释。proxy 非空才加 http-proxy。
+Map<String, String> playbackNetworkProperties({String? proxy}) => {
+      'network-timeout': '15',
+      'cache-pause-initial': 'no',
+      if (proxy != null && proxy.isNotEmpty) 'http-proxy': proxy,
+    };
+
+/// 从环境变量解析代理（纯函数）：HTTPS_PROXY 优先，
+/// 其次 https_proxy / ALL_PROXY / all_proxy / HTTP_PROXY。
+/// 无 scheme 时补 http://（mpv http-proxy 要求完整 URL）。
+String? parseProxyFromEnv(Map<String, String> env) {
+  for (final key in [
+    'HTTPS_PROXY',
+    'https_proxy',
+    'ALL_PROXY',
+    'all_proxy',
+    'HTTP_PROXY',
+    'http_proxy',
+  ]) {
+    final v = env[key]?.trim() ?? '';
+    if (v.isEmpty) continue;
+    return v.contains('://') ? v : 'http://$v';
+  }
+  return null;
+}
+
+/// 解析 Windows 系统代理 ProxyServer 注册表值（纯函数）：
+/// 形态一 `127.0.0.1:7890`；形态二
+/// `http=127.0.0.1:7890;https=127.0.0.1:7890`（取 https 段）。
+String? parseWindowsProxyServer(String raw) {
+  final v = raw.trim();
+  if (v.isEmpty) return null;
+  if (!v.contains('=')) {
+    return v.contains('://') ? v : 'http://$v';
+  }
+  String? fallback;
+  for (final part in v.split(';')) {
+    final kv = part.split('=');
+    if (kv.length != 2) continue;
+    final host = kv[1].trim();
+    if (host.isEmpty) continue;
+    final url = host.contains('://') ? host : 'http://$host';
+    if (kv[0].trim().toLowerCase() == 'https') return url;
+    fallback ??= url;
+  }
+  return fallback;
+}
+
+/// 检测系统代理：环境变量优先；Windows 再读注册表
+/// Internet Settings（ProxyEnable=1 时的 ProxyServer）。
+/// 任何失败返回 null，绝不拖垮播放。
+Future<String?> detectSystemProxy() async {
+  try {
+    final fromEnv = parseProxyFromEnv(Platform.environment);
+    if (fromEnv != null) return fromEnv;
+    if (!Platform.isWindows) return null;
+    const key =
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+    final enable = await Process.run(
+        'reg', ['query', key, '/v', 'ProxyEnable']);
+    if (!'${enable.stdout}'.contains('0x1')) return null;
+    final server = await Process.run(
+        'reg', ['query', key, '/v', 'ProxyServer']);
+    for (final line in '${server.stdout}'.split('\n')) {
+      final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
+      if (m != null) return parseWindowsProxyServer(m.group(1)!);
+    }
+  } catch (_) {}
+  return null;
+}
+
+/// 把日志行里的完整 URL 脱敏成 scheme://host（纯函数）：
+/// 签名参数不进截图诊断。
+String redactUrlsInLog(String line) =>
+    line.replaceAllMapped(RegExp(r'https?://[^\s]+'), (m) {
+      final uri = Uri.tryParse(m.group(0)!);
+      if (uri == null || uri.host.isEmpty) return 'https://…';
+      return '${uri.scheme}://${uri.host}/…';
+    });
+
+/// mpv 日志诊断摘要（纯函数）：取最近的 error/warn 行，
+/// 脱敏、截断，最多 [maxLines] 行；无可用行返回空串。
+String formatMpvLogDiagnostic(List<String> lines, {int maxLines = 3}) {
+  final picked = lines
+      .where((l) =>
+          l.startsWith('error ') || l.startsWith('warn ') || l.startsWith('fatal '))
+      .map((l) => redactUrlsInLog(l.trim()))
+      .where((l) => l.isNotEmpty)
+      .toList();
+  if (picked.isEmpty) return '';
+  final tail =
+      picked.length > maxLines ? picked.sublist(picked.length - maxLines) : picked;
+  return tail
+      .map((l) => l.length > 160 ? '${l.substring(0, 160)}…' : l)
+      .join(' | ');
 }

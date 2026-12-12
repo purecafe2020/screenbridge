@@ -180,4 +180,53 @@ void main() {
           PlaybackFallbackStage.giveUp);
     });
   });
+
+  group('playbackNetworkProperties 最小网络属性集', () {
+    test('只含已知良好集，不含 lavf 选项', () {
+      final props = playbackNetworkProperties();
+      expect(props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
+      expect(props.containsKey('stream-lavf-o'), isFalse);
+      expect(props.containsKey('http-proxy'), isFalse);
+    });
+    test('有代理才加 http-proxy', () {
+      expect(playbackNetworkProperties(proxy: 'http://127.0.0.1:7890')['http-proxy'],
+          'http://127.0.0.1:7890');
+      expect(playbackNetworkProperties(proxy: '').containsKey('http-proxy'), isFalse);
+    });
+  });
+
+  group('代理解析', () {
+    test('环境变量优先 HTTPS_PROXY 并补 scheme', () {
+      expect(parseProxyFromEnv({'HTTPS_PROXY': '127.0.0.1:7890'}),
+          'http://127.0.0.1:7890');
+      expect(parseProxyFromEnv({'https_proxy': 'socks5://127.0.0.1:1080'}),
+          'socks5://127.0.0.1:1080');
+      expect(parseProxyFromEnv({}), isNull);
+    });
+    test('Windows ProxyServer 单值与分协议形态', () {
+      expect(parseWindowsProxyServer('127.0.0.1:7890'), 'http://127.0.0.1:7890');
+      expect(
+          parseWindowsProxyServer('http=127.0.0.1:8080;https=127.0.0.1:7890'),
+          'http://127.0.0.1:7890');
+      expect(parseWindowsProxyServer(''), isNull);
+    });
+  });
+
+  group('formatMpvLogDiagnostic 日志诊断', () {
+    test('只取 error/warn、脱敏 URL、限行数', () {
+      final out = formatMpvLogDiagnostic([
+        'info [cplayer] Playing https://video.twimg.com/a/b.mp4?sig=secret',
+        'warn [ffmpeg] Failed to open https://video.twimg.com/a/b.mp4?sig=secret',
+        'error [lavf] HTTP error 403 Forbidden',
+      ]);
+      expect(out, contains('video.twimg.com'));
+      expect(out, isNot(contains('sig=secret')));
+      expect(out, contains('403'));
+      expect(out, isNot(contains('Playing')));
+    });
+    test('无可用行返回空串', () {
+      expect(formatMpvLogDiagnostic(['info [x] hi']), '');
+      expect(formatMpvLogDiagnostic([]), '');
+    });
+  });
 }
