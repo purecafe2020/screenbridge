@@ -36,6 +36,8 @@ dependencies:
   share_plus: ^13.3.1
   # Windows 端抖音解析：WebView2 隐藏加载分享页（仅 Windows 平台实现）
   webview_windows: ^0.4.0
+  # 无人推流播单：选本地视频文件（Android/Windows）
+  file_selector: ^1.0.3
 
 dev_dependencies:
   flutter_test:

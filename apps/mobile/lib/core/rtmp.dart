@@ -328,6 +328,23 @@ class PushStateMachine {
   }
 }
 
+/// 全局推流互斥登记：电视推流 / 转推 / 无人播单推流同时只允许
+/// 一路（带宽与服务器连接都只够一路，也避免用户误开两路）。
+class PushActivity {
+  PushActivity._();
+  static Object? _owner;
+  static bool get busy => _owner != null;
+  static bool claim(Object owner) {
+    if (_owner != null && !identical(_owner, owner)) return false;
+    _owner = owner;
+    return true;
+  }
+
+  static void release(Object owner) {
+    if (identical(_owner, owner)) _owner = null;
+  }
+}
+
 /// 一条从服务器收到的 RTMP 消息。
 class _RtmpMessage {
   const _RtmpMessage(this.typeId, this.streamId, this.timestamp, this.payload);
@@ -360,6 +377,7 @@ class RtmpPublisher {
   bool _closed = false;
 
   int bytesSent = 0;
+  bool get isClosed => _closed || _socket == null;
   DateTime? liveSince;
 
   static const int _csidControl = 2;

@@ -1,0 +1,493 @@
+import 'dart:async';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+
+import '../core/license.dart';
+import '../core/live_push.dart';
+import '../core/loop_push.dart';
+import '../core/play_history.dart';
+import '../core/pricing.dart';
+import '../core/rtmp.dart';
+import 'about_page.dart';
+import '../core/l10n.dart';
+
+/// 无人推流直播（播单循环推流，注册版）：自建播单（本地
+/// H.264+AAC MP4/MOV、HLS 频道/地址），按序推到自己的 RTMP
+/// 地址，播完自动下一条，可循环。合规闸门与转推共用。
+class LoopPushPage extends StatefulWidget {
+  const LoopPushPage({super.key});
+
+  @override
+  State<LoopPushPage> createState() => _LoopPushPageState();
+}
+
+class _LoopPushPageState extends State<LoopPushPage> {
+  final TextEditingController _serverCtrl = TextEditingController();
+  final TextEditingController _keyCtrl = TextEditingController();
+  bool _keyVisible = false;
+  List<LoopItem> _items = [];
+  bool _loop = true;
+  LoopPushSession? _session;
+  Timer? _ticker;
+  String? _error;
+
+  bool get _active =>
+      _session != null && _session!.state.isActive;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = LoopPushSession.active;
+    LoopPlaylistStore.load().then((v) {
+      if (mounted) {
+        setState(() {
+          _items = v.items;
+          _loop = v.loop;
+        });
+      }
+    });
+    PushTargetStore.loadServer().then((v) {
+      if (mounted && v.isNotEmpty && _serverCtrl.text.isEmpty) {
+        _serverCtrl.text = v;
+      }
+    });
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _session != null) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _serverCtrl.dispose();
+    _keyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _persist() => LoopPlaylistStore.save(_items, _loop);
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  String _newId() =>
+      '${DateTime.now().millisecondsSinceEpoch}-${_items.length}';
+
+  Future<void> _addLocalFiles() async {
+    const group = XTypeGroup(
+      label: 'video',
+      extensions: ['mp4', 'mov', 'm4v'],
+    );
+    final files = await openFiles(acceptedTypeGroups: [group]);
+    if (files.isEmpty || !mounted) return;
+    setState(() {
+      for (final f in files) {
+        _items.add(LoopItem(
+          id: _newId(),
+          kind: LoopItemKind.localFile,
+          title: f.name,
+          source: f.path,
+        ));
+      }
+    });
+    await _persist();
+  }
+
+  Future<void> _addHlsUrl() async {
+    final urlCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('添加 HLS 频道')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              decoration: InputDecoration(
+                labelText: S.tr('HLS 地址（m3u8）'),
+                hintText: 'https://…/index.m3u8',
+              ),
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+            ),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(labelText: S.tr('名称（可空）')),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.tr('添加'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final url = urlCtrl.text.trim();
+    if (!url.startsWith('http')) {
+      _toast(S.tr('请输入 http:// 或 https:// 开头的地址'));
+      return;
+    }
+    setState(() {
+      _items.add(LoopItem(
+        id: _newId(),
+        kind: LoopItemKind.hlsUrl,
+        title: nameCtrl.text.trim().isEmpty ? url : nameCtrl.text.trim(),
+        source: url,
+      ));
+    });
+    await _persist();
+  }
+
+  Future<void> _addFromRecent() async {
+    await PlayHistory.load();
+    final entries = PlayHistory.items
+        .where((e) => e.url.toLowerCase().contains('.m3u8'))
+        .toList();
+    if (!mounted) return;
+    if (entries.isEmpty) {
+      _toast(S.tr('最近播放里没有 HLS 频道，先去源流解析播放一条'));
+      return;
+    }
+    final picked = await showModalBottomSheet<PlayHistoryEntry>(
+      context: context,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(title: Text(S.tr('从最近播放添加 HLS 频道'))),
+          for (final e in entries)
+            ListTile(
+              leading: const Icon(Icons.live_tv_outlined),
+              title: Text(e.name.isEmpty ? e.url : e.name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(e.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(ctx, e),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _items.add(LoopItem(
+        id: _newId(),
+        kind: LoopItemKind.hlsUrl,
+        title: picked.name.isEmpty ? picked.url : picked.name,
+        source: picked.url,
+        headers: picked.headers,
+      ));
+    });
+    await _persist();
+  }
+
+  Future<void> _start() async {
+    setState(() => _error = null);
+    final RtmpTarget target;
+    try {
+      target = parseRtmpTarget(_serverCtrl.text, _keyCtrl.text);
+    } on RtmpTargetException catch (e) {
+      setState(() => _error = e.message);
+      return;
+    }
+    final gate =
+        relayGate(isPro: License.isPro, consented: RelayConsent.consented);
+    if (gate == RelayGate.needsPro) {
+      _showUpgradeDialog();
+      return;
+    }
+    if (gate == RelayGate.needsConsent) {
+      final ok = await _showConsent();
+      if (!ok || !mounted) return;
+    }
+    await PushTargetStore.saveServer(_serverCtrl.text);
+    await _persist();
+    try {
+      final session = await LoopPushSession.start(
+        target,
+        items: _items,
+        loop: _loop,
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+      );
+      if (!mounted) return;
+      setState(() => _session = session);
+      _toast(S.tr('已开始无人推流'));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _session = LoopPushSession.active;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _stop() async {
+    await (_session ?? LoopPushSession.active)?.stop();
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _error = null;
+    });
+    _toast(S.tr('无人推流已停止'));
+  }
+
+  Future<bool> _showConsent() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('转推合规确认')),
+        content: SingleChildScrollView(
+          child: Text(S.tr(
+              '无人推流直播是把你播单里的内容（本地文件 / 你添加的频道），循环推送到你自己填写的 RTMP 地址（你自己的直播间）。\n\n'
+              '请确认：\n'
+              '· 只推你有权分发的内容（你自己的作品、已获授权的内容）；\n'
+              '· 未经授权直播他人内容可能侵犯版权，责任由你自行承担；\n'
+              '· 本工具不提供任何直播源，也不与任何平台账号打通；\n'
+              '· 直播平台对无人/循环直播的规则由你自行遵守。\n\n'
+              '点击「我确认」表示你已阅读并接受以上约定。')),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.tr('我确认'))),
+        ],
+      ),
+    );
+    if (ok == true) await RelayConsent.grant();
+    return ok == true;
+  }
+
+  void _showUpgradeDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('注册版功能')),
+        content: Text(
+          '${S.tr('无人推流直播（播单循环推流）属于注册版功能。电视画面推流免费可用。')}\n\n'
+          '${S.tr('在「关于」页输入授权码即可解锁。')} ${S.tr('一次性买断 {p}', {'p': Pricing.buyoutShort})}',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: Text(S.tr('稍后'))),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AboutPage()),
+              );
+            },
+            child: Text(S.tr('去解锁')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final h = d.inHours;
+    final m = (d.inMinutes % 60).toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session ?? LoopPushSession.active;
+    final engine = session?.engine;
+    return Scaffold(
+      appBar: AppBar(title: Text(S.tr('无人推流直播'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(S.tr('播单（按顺序推，播完自动下一条）'),
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (_items.isEmpty)
+            Text(S.tr('播单是空的：添加本地视频文件或 HLS 频道。'),
+                style: Theme.of(context).textTheme.bodySmall),
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _items.length,
+            onReorderItem: _active
+                ? (_, __) {}
+                : (oldIndex, newIndex) {
+                    setState(() {
+                      final item = _items.removeAt(oldIndex);
+                      _items.insert(newIndex, item);
+                    });
+                    _persist();
+                  },
+            itemBuilder: (ctx, i) {
+              final item = _items[i];
+              final isCurrent = _active && engine?.currentItem == item;
+              return ListTile(
+                key: ValueKey(item.id),
+                leading: Icon(
+                  item.kind == LoopItemKind.localFile
+                      ? Icons.movie_outlined
+                      : Icons.live_tv_outlined,
+                  color: isCurrent ? Colors.red : null,
+                ),
+                title: Text(item.title,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  item.status.isNotEmpty
+                      ? item.status
+                      : item.source,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(
+                      value: item.enabled,
+                      onChanged: _active
+                          ? null
+                          : (v) {
+                              setState(() => item.enabled = v);
+                              _persist();
+                            },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: _active
+                          ? null
+                          : () {
+                              setState(() => _items.removeAt(i));
+                              _persist();
+                            },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _active ? null : _addLocalFiles,
+                icon: const Icon(Icons.folder_open_outlined),
+                label: Text(S.tr('添加本地视频')),
+              ),
+              OutlinedButton.icon(
+                onPressed: _active ? null : _addHlsUrl,
+                icon: const Icon(Icons.link),
+                label: Text(S.tr('添加 HLS 频道')),
+              ),
+              OutlinedButton.icon(
+                onPressed: _active ? null : _addFromRecent,
+                icon: const Icon(Icons.history),
+                label: Text(S.tr('从最近播放添加')),
+              ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(S.tr('循环播放播单')),
+            subtitle: Text(S.tr('关：整单播完自动停止')),
+            value: _loop,
+            onChanged: _active
+                ? null
+                : (v) {
+                    setState(() => _loop = v);
+                    _persist();
+                  },
+          ),
+          const Divider(),
+          TextField(
+            controller: _serverCtrl,
+            enabled: !_active,
+            decoration: InputDecoration(
+              labelText: S.tr('推流服务器地址'),
+              hintText: 'rtmp://…',
+              helperText: S.tr('在你直播间后台的「开播设置」里获取'),
+              border: const OutlineInputBorder(),
+            ),
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _keyCtrl,
+            enabled: !_active,
+            obscureText: !_keyVisible,
+            decoration: InputDecoration(
+              labelText: S.tr('推流码'),
+              helperText: S.tr('只保存在内存里，不会存到手机上'),
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                icon: Icon(
+                    _keyVisible ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _keyVisible = !_keyVisible),
+              ),
+            ),
+            autocorrect: false,
+          ),
+          const SizedBox(height: 16),
+          if (_error != null) ...[
+            Text(_error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            const SizedBox(height: 12),
+          ],
+          if (_active && session != null && engine != null)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.fiber_manual_record,
+                    color: Colors.red),
+                title: Text(S.tr('无人推流中 {t} · 第 {n} 轮',
+                    {
+                      't': _formatDuration(session.liveDuration),
+                      'n': '${engine.loopCount + 1}'
+                    })),
+                subtitle: Text(
+                  '${engine.currentItem?.title ?? ''} · '
+                  '${S.tr('本条已推 {t}', {'t': _formatDuration(engine.itemElapsed)})}\n'
+                  '${session.target.masked}',
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _active ? _stop : _start,
+            icon: Icon(_active ? Icons.stop_circle_outlined : Icons.podcasts),
+            label: Text(_active ? S.tr('停止推流') : S.tr('开始无人推流')),
+          ),
+          if (engine != null && engine.log.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(S.tr('推流日志'),
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            for (final line in engine.log.reversed.take(20))
+              Text(line, style: Theme.of(context).textTheme.bodySmall),
+          ],
+          const SizedBox(height: 20),
+          Text(
+            S.tr('说明：本地文件只支持 H.264 + AAC 的 MP4/MOV（不转码，其他编码会如实跳过）；'
+                '网络条目支持 TS 分段的 HLS 源，直播频道没有结束点会一直推。'
+                '条目切换不是帧级无缝，会有短暂间隔。推流期间保持唤醒；'
+                '安卓退后台仍可能被系统回收，建议保持 App 在前台。'
+                '只推你有权分发的内容，直播平台对无人直播的规则由你自行遵守。'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}

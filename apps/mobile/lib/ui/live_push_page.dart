@@ -8,6 +8,7 @@ import '../core/live_push.dart';
 import '../core/pricing.dart';
 import '../core/rtmp.dart';
 import 'about_page.dart';
+import 'loop_push_page.dart';
 import '../core/l10n.dart';
 
 /// 直播推流页（v0.18）：
@@ -293,6 +294,14 @@ class _LivePushPageState extends State<LivePushPage> {
                 : _start,
             icon: Icon(active ? Icons.stop_circle_outlined : Icons.podcasts),
             label: Text(active ? S.tr('停止推流') : S.tr('开始推流')),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const LoopPushPage()),
+            ),
+            icon: const Icon(Icons.playlist_play),
+            label: Text(S.tr('无人推流直播（播单循环）')),
           ),
           const SizedBox(height: 20),
           Text(

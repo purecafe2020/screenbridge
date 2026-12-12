@@ -139,6 +139,7 @@ class LivePushSession {
   }) async {
     _ensureNoActive();
     final session = LivePushSession._(PushSourceKind.tvScreen, target);
+    PushActivity.claim(session);
     _active = session;
     session.state.beginConnect();
     onChanged?.call();
@@ -183,6 +184,7 @@ class LivePushSession {
         await adb.tvStreamStop();
       } catch (_) {}
       if (identical(_active, session)) _active = null;
+      PushActivity.release(session);
       onChanged?.call();
       rethrow;
     }
@@ -204,6 +206,7 @@ class LivePushSession {
           : S.tr('请先确认转推合规声明'));
     }
     final session = LivePushSession._(PushSourceKind.relayStream, target);
+    PushActivity.claim(session);
     _active = session;
     session.state.beginConnect();
     onChanged?.call();
@@ -220,6 +223,7 @@ class LivePushSession {
     } catch (e) {
       session.state.markError(_friendly(e));
       if (identical(_active, session)) _active = null;
+      PushActivity.release(session);
       onChanged?.call();
       rethrow;
     }
@@ -373,10 +377,11 @@ class LivePushSession {
     _publisher = null;
     if (state.phase != PushPhase.error) state.markStopped();
     if (identical(_active, this)) _active = null;
+    PushActivity.release(this);
   }
 
   static void _ensureNoActive() {
-    if (hasActive) {
+    if (hasActive || PushActivity.busy) {
       throw StreamSourceException(S.tr('已有一路推流在进行，先停止当前推流'));
     }
   }
