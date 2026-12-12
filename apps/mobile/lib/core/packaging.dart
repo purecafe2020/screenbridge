@@ -1,0 +1,94 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+/// 个人包装设置（无人直播的个人品牌层）：昵称、Logo、标题
+/// 模板、封面卡配色与成品路径、片头播放方式。仅本地持久化。
+///
+/// 合规边界：包装只做「加自己的品牌」，不去除/遮挡他人水印
+/// 或品牌标识；封面卡与片头片尾都是用户自己的素材。
+class PackagingSettings {
+  PackagingSettings({
+    this.nickname = '',
+    this.titleTemplate = '{nickname} 的直播间',
+    this.logoPath = '',
+    this.coverPath = '',
+    this.bgColorValue = 0xFF101418,
+    this.accentColorValue = 0xFF7BD88F,
+    this.introEachLoop = false,
+  });
+
+  String nickname;
+  String titleTemplate;
+  String logoPath;
+  String coverPath;
+  int bgColorValue;
+  int accentColorValue;
+
+  /// 片头每轮都播（true）/ 仅开播时播一次（false）。
+  bool introEachLoop;
+
+  Map<String, dynamic> toJson() => {
+        'nickname': nickname,
+        'titleTemplate': titleTemplate,
+        'logoPath': logoPath,
+        'coverPath': coverPath,
+        'bgColor': bgColorValue,
+        'accentColor': accentColorValue,
+        'introEachLoop': introEachLoop,
+      };
+
+  factory PackagingSettings.fromJson(Map<String, dynamic> j) =>
+      PackagingSettings(
+        nickname: j['nickname'] as String? ?? '',
+        titleTemplate: j['titleTemplate'] as String? ?? '{nickname} 的直播间',
+        logoPath: j['logoPath'] as String? ?? '',
+        coverPath: j['coverPath'] as String? ?? '',
+        bgColorValue: j['bgColor'] as int? ?? 0xFF101418,
+        accentColorValue: j['accentColor'] as int? ?? 0xFF7BD88F,
+        introEachLoop: j['introEachLoop'] as bool? ?? false,
+      );
+}
+
+/// 标题模板渲染（纯函数）：{nickname} {date} 占位替换。
+String renderTitleTemplate(
+  String template, {
+  required String nickname,
+  DateTime? now,
+}) {
+  final d = now ?? DateTime.now();
+  final date =
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  return template
+      .replaceAll('{nickname}', nickname)
+      .replaceAll('{date}', date)
+      .trim();
+}
+
+class PackagingStore {
+  PackagingStore._();
+  static const String _file = '.sb_packaging.json';
+
+  static Future<File> _f() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}${Platform.pathSeparator}$_file');
+  }
+
+  static Future<PackagingSettings> load() async {
+    try {
+      final f = await _f();
+      if (!f.existsSync()) return PackagingSettings();
+      return PackagingSettings.fromJson(
+          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
+    } catch (_) {
+      return PackagingSettings();
+    }
+  }
+
+  static Future<void> save(PackagingSettings settings) async {
+    try {
+      await (await _f()).writeAsString(jsonEncode(settings.toJson()));
+    } catch (_) {}
+  }
+}

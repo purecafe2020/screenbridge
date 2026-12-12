@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/loop_push.dart';
 import 'package:screenbridge_mobile/core/mp4_demuxer.dart';
+import 'package:screenbridge_mobile/core/packaging.dart';
 
 LoopItem item(String id, {bool enabled = true}) => LoopItem(
       id: id,
@@ -182,6 +183,50 @@ void main() {
           contains('rtmp.youtube.com'));
       expect(pushPresets.firstWhere((p) => p.id == 'twitch').server,
           contains('twitch.tv'));
+    });
+  });
+
+  group('片头/片尾槽位顺序', () {
+    final items = [
+      item('intro')..slot = LoopItemSlot.intro,
+      item('a'),
+      item('b'),
+      item('outro')..slot = LoopItemSlot.outro,
+    ];
+    test('首轮含片头片尾', () {
+      final order = LoopPushEngine.orderForRound(items,
+          round: 0, introEachLoop: false);
+      expect(order.map((i) => i.id), ['intro', 'a', 'b', 'outro']);
+    });
+    test('后续轮次片头按设置', () {
+      expect(
+          LoopPushEngine.orderForRound(items, round: 1, introEachLoop: false)
+              .map((i) => i.id),
+          ['a', 'b', 'outro']);
+      expect(
+          LoopPushEngine.orderForRound(items, round: 1, introEachLoop: true)
+              .map((i) => i.id),
+          ['intro', 'a', 'b', 'outro']);
+    });
+    test('slot 持久化往返', () {
+      final i = item('x')..slot = LoopItemSlot.outro;
+      expect(LoopItem.fromJson(i.toJson()).slot, LoopItemSlot.outro);
+      expect(item('y').toJson().containsKey('slot'), isFalse);
+    });
+  });
+
+  group('PackagingSettings', () {
+    test('JSON 往返 + 标题模板', () {
+      final s = PackagingSettings(
+          nickname: '小明', introEachLoop: true, bgColorValue: 0xFF000000);
+      final back = PackagingSettings.fromJson(s.toJson());
+      expect(back.nickname, '小明');
+      expect(back.introEachLoop, isTrue);
+      expect(back.bgColorValue, 0xFF000000);
+      expect(
+          renderTitleTemplate('{nickname} 的直播间 {date}',
+              nickname: '小明', now: DateTime(2026, 12, 12)),
+          '小明 的直播间 2026-12-12');
     });
   });
 

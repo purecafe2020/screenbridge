@@ -6,10 +6,13 @@ import 'package:flutter/material.dart';
 import '../core/license.dart';
 import '../core/live_push.dart';
 import '../core/loop_push.dart';
+import '../core/packaging.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
 import '../core/rtmp.dart';
 import 'about_page.dart';
+import 'packaging_page.dart';
+import 'dart:io';
 import '../core/l10n.dart';
 
 /// 无人推流直播（播单循环推流，注册版）：自建播单（本地
@@ -42,6 +45,7 @@ class _LoopPushPageState extends State<LoopPushPage> {
   List<LoopItem> _items = [];
   bool _loop = true;
   LoopPushSession? _session;
+  PackagingSettings _packaging = PackagingSettings();
   Timer? _ticker;
   String? _error;
 
@@ -74,6 +78,9 @@ class _LoopPushPageState extends State<LoopPushPage> {
                 name: j['name'] ?? '',
               )));
       });
+    });
+    PackagingStore.load().then((v) {
+      if (mounted) setState(() => _packaging = v);
     });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _session != null) setState(() {});
@@ -259,6 +266,7 @@ class _LoopPushPageState extends State<LoopPushPage> {
         configs,
         items: _items,
         loop: _loop,
+        introEachLoop: _packaging.introEachLoop,
         onChanged: () {
           if (mounted) setState(() {});
         },
@@ -357,8 +365,37 @@ class _LoopPushPageState extends State<LoopPushPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(S.tr('播单（按顺序推，播完自动下一条）'),
-              style: Theme.of(context).textTheme.titleMedium),
+          if (_packaging.coverPath.isNotEmpty &&
+              File(_packaging.coverPath).existsSync()) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.file(File(_packaging.coverPath),
+                  height: 140, width: double.infinity, fit: BoxFit.cover),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: Text(S.tr('播单（按顺序推，播完自动下一条）'),
+                      style: Theme.of(context).textTheme.titleMedium),
+              ),
+              OutlinedButton.icon(
+                onPressed: _active
+                    ? null
+                    : () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const PackagingPage()),
+                        );
+                        final v = await PackagingStore.load();
+                        if (mounted) setState(() => _packaging = v);
+                      },
+                icon: const Icon(Icons.brush_outlined),
+                label: Text(S.tr('个人包装')),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
           if (_items.isEmpty)
             Text(S.tr('播单是空的：添加本地视频文件或 HLS 频道。'),
@@ -399,6 +436,34 @@ class _LoopPushPageState extends State<LoopPushPage> {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    PopupMenuButton<LoopItemSlot>(
+                      initialValue: item.slot,
+                      enabled: !_active,
+                      tooltip: S.tr('包装槽位'),
+                      icon: Icon(
+                        item.slot == LoopItemSlot.intro
+                            ? Icons.start
+                            : item.slot == LoopItemSlot.outro
+                                ? Icons.flag_outlined
+                                : Icons.more_horiz,
+                        size: 20,
+                      ),
+                      onSelected: (v) {
+                        setState(() => item.slot = v);
+                        _persist();
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                            value: LoopItemSlot.none,
+                            child: Text(S.tr('普通条目'))),
+                        PopupMenuItem(
+                            value: LoopItemSlot.intro,
+                            child: Text(S.tr('设为片头'))),
+                        PopupMenuItem(
+                            value: LoopItemSlot.outro,
+                            child: Text(S.tr('设为片尾'))),
+                      ],
+                    ),
                     Switch(
                       value: item.enabled,
                       onChanged: _active

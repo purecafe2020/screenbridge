@@ -31,6 +31,9 @@ import 'ts_demuxer.dart';
 
 enum LoopItemKind { localFile, hlsUrl }
 
+/// 包装槽位：片头（每轮或仅开播时播）/ 片尾（每轮末尾播）。
+enum LoopItemSlot { none, intro, outro }
+
 class LoopItem {
   LoopItem({
     required this.id,
@@ -40,6 +43,7 @@ class LoopItem {
     this.headers = const {},
     this.enabled = true,
     this.status = '',
+    this.slot = LoopItemSlot.none,
   });
 
   final String id;
@@ -50,6 +54,7 @@ class LoopItem {
   final String source;
   final Map<String, String> headers;
   bool enabled;
+  LoopItemSlot slot;
 
   /// 最近一次播放状态（运行时，不持久化）：如「已播完」「跳过：…」。
   String status;
@@ -61,6 +66,7 @@ class LoopItem {
         'source': source,
         if (headers.isNotEmpty) 'headers': headers,
         'enabled': enabled,
+        if (slot != LoopItemSlot.none) 'slot': slot.name,
       };
 
   factory LoopItem.fromJson(Map<String, dynamic> j) => LoopItem(
@@ -73,6 +79,11 @@ class LoopItem {
         headers: ((j['headers'] as Map?) ?? const {})
             .map((k, v) => MapEntry('$k', '$v')),
         enabled: j['enabled'] as bool? ?? true,
+        slot: switch (j['slot'] as String?) {
+          'intro' => LoopItemSlot.intro,
+          'outro' => LoopItemSlot.outro,
+          _ => LoopItemSlot.none,
+        },
       );
 }
 
@@ -369,6 +380,7 @@ class LoopPushEngine {
   LoopPushEngine({
     required this.items,
     required this.loop,
+    this.introEachLoop = false,
     required this.playItem,
     required this.sink,
     this.reconnect,
@@ -379,6 +391,9 @@ class LoopPushEngine {
 
   final List<LoopItem> items;
   final bool loop;
+
+  /// 片头每轮都播（true）还是仅开播第一轮播（false）。
+  final bool introEachLoop;
   final LoopItemPlayer playItem;
   final LoopPushSink sink;
 
@@ -417,6 +432,24 @@ class LoopPushEngine {
     _stopped = true;
   }
 
+  /// 一轮的播放顺序（纯函数）：片头（首轮或每轮）→ 普通条目
+  /// → 片尾。全部禁用时返回空。
+  static List<LoopItem> orderForRound(
+    List<LoopItem> items, {
+    required int round,
+    required bool introEachLoop,
+  }) {
+    final enabled = items.where((i) => i.enabled).toList();
+    final intro = enabled.where((i) => i.slot == LoopItemSlot.intro);
+    final outro = enabled.where((i) => i.slot == LoopItemSlot.outro);
+    final normal = enabled.where((i) => i.slot == LoopItemSlot.none);
+    return [
+      if (round == 0 || introEachLoop) ...intro,
+      ...normal,
+      ...outro,
+    ];
+  }
+
   Future<void> run() async {
     final enabled = items.where((i) => i.enabled).toList();
     if (enabled.isEmpty) {
@@ -427,9 +460,11 @@ class LoopPushEngine {
     onChanged?.call();
     var reconnectAttempt = 0;
     try {
+      var round = 0;
       while (!_stopped) {
         var playedAny = false;
-        for (final item in enabled) {
+        for (final item in orderForRound(items,
+            round: round, introEachLoop: introEachLoop)) {
           if (_stopped) break;
           currentIndex = items.indexOf(item);
           itemStartedAt = DateTime.now();
@@ -493,6 +528,7 @@ class LoopPushEngine {
         }
         if (_stopped) break;
         if (!loop) break;
+        round++;
         loopCount++;
         _log(S.tr('播单第 {n} 轮播完，开始下一轮', {'n': '$loopCount'}));
         if (!playedAny) {
@@ -542,6 +578,7 @@ class LoopPushSession {
     List<LoopTargetConfig> targets, {
     required List<LoopItem> items,
     required bool loop,
+    bool introEachLoop = false,
     void Function()? onChanged,
   }) async {
     if (hasActive || PushActivity.busy) {
@@ -600,6 +637,7 @@ class LoopPushSession {
     final engine = LoopPushEngine(
       items: items,
       loop: loop,
+      introEachLoop: introEachLoop,
       sink: sink,
       playItem: playLoopItem,
       reconnect: () async {
