@@ -18,12 +18,22 @@ class ParseBackend {
   static String get url => _url;
   static bool get configured => _url.isNotEmpty;
 
+  /// 地址归一化：用户常只填 IP:端口（如 192.168.0.1:8090），
+  /// 无协议头时 Uri.parse 会当相对路径、HttpClient 直接抛异常，
+  /// 探活与解析都会误判失败。无协议自动补 http://（局域网自建场景）。
+  static String normalize(String raw) {
+    final v = raw.trim();
+    if (v.isEmpty) return v;
+    if (v.contains('://')) return v;
+    return 'http://$v';
+  }
+
   /// 启动时加载。
   static Future<void> load() async {
     try {
       final f = await _file();
       if (!f.existsSync()) return;
-      _url = f.readAsStringSync().trim();
+      _url = normalize(f.readAsStringSync());
     } catch (_) {}
   }
 
@@ -58,7 +68,7 @@ class ParseBackend {
 
   /// 保存；传空串 = 清除（回引导模式）。
   static Future<void> save(String url) async {
-    _url = url.trim();
+    _url = normalize(url);
     try {
       final f = await _file();
       if (_url.isEmpty) {
