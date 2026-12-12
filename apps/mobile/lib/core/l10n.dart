@@ -901,6 +901,12 @@ class S {
         'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later. A self-hosted parse service enables automatic hand-off.',
     '播放器日志：{log}': 'Player log: {log}',
     '直连探测：{probe}': 'Direct probe: {probe}',
+    '播放被服务器拒绝（403），正在改走直连重试…':
+        'Server rejected playback (403); retrying with a direct connection…',
+    '播放被服务器拒绝（403），正在用极简请求头重试…':
+        'Server rejected playback (403); retrying with minimal request headers…',
+    '请求形态：{d}': 'Request shape: {d}',
+    '有界 {a}，开放 {b}': 'bounded {a}, open-ended {b}',
     '原始流': 'the original stream',
     '低清晰度/解析服务回退': 'lower-quality / parse-service fallback',
     '源流播放器化': 'Stream playback becomes a real player',

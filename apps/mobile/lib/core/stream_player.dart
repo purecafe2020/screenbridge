@@ -48,6 +48,12 @@ class StreamPlayer {
   /// 避免把上一条的声音轨挂到新画面上。
   int _openGen = 0;
 
+  /// 最近一次 open 的请求形态与代理/头诊断（403 恢复与截图诊断用）。
+  PlaybackVariant lastVariant = PlaybackVariant.normal;
+  String lastProxyDescription = 'none';
+  bool lastProxyUsed = false;
+  List<String> lastHeaderNames = const [];
+
   /// 打开一个流地址并开始播放。master playlist 由 libmpv 自己选码率。
   /// [headers] 透传给 libmpv（如 B 站 CDN 要求的 Referer 防盗链头）。
   ///
@@ -66,9 +72,11 @@ class StreamPlayer {
     String audioUrl = '',
     Map<String, String>? audioHeaders,
     bool tlsVerify = true,
+    PlaybackVariant variant = PlaybackVariant.normal,
   }) async {
     final gen = ++_openGen;
-    await _applyNetworkProperties();
+    lastVariant = variant;
+    await _applyNetworkProperties(variant);
     await _applyTlsProperties(tlsVerify);
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
@@ -76,7 +84,18 @@ class StreamPlayer {
     // googlevideo 可能按先到的 libmpv UA 判定并拒绝（2026-12-12
     // 真机：抖音与 YouTube 合流解析成功却播不出，Facebook 无头
     // 要求则秒播）。其余头仍走 http-header-fields。
-    final split = splitPlaybackHeaders(merged);
+    var split = splitPlaybackHeaders(merged);
+    if (variant == PlaybackVariant.minimalHeaders) {
+      // 极简形态：只留 UA（YouTube 地址与签发客户端 UA 绑定，
+      // 不能丢），去掉 Referer 与其余自定义头，排除防盗链头
+      // 本身触发 CDN 403 的可能。
+      split = PlaybackHeaderSplit(userAgent: split.userAgent, rest: const {});
+    }
+    lastHeaderNames = [
+      if (split.userAgent != null) 'User-Agent',
+      if (split.referrer != null) 'Referer',
+      ...split.rest.keys,
+    ];
     await _applyHeaderProperties(split);
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
@@ -108,19 +127,30 @@ class StreamPlayer {
   /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
   /// 需代理的网络下会一直缓冲（WebView2/Dart 能通、mpv
   /// 不通正是此形态），检测到代理时喂 http-proxy。
-  Future<void> _applyNetworkProperties() async {
+  Future<void> _applyNetworkProperties(PlaybackVariant variant) async {
+    _proxyFuture ??= detectSystemProxy();
+    final info = await _proxyFuture;
+    // noProxy/minimalHeaders 形态与 Dart 直连探测同路：探针能通
+    // 而 mpv 403 时，先排除代理出口不同（注册表代理与 TUN/直连
+    // 出口 IP 不一致，CDN 按出口判定 403）这一最常见差异。
+    final useProxy = variant == PlaybackVariant.normal && info != null;
+    lastProxyUsed = useProxy;
+    lastProxyDescription = info == null
+        ? 'none'
+        : '${info.source}:${Uri.tryParse(info.url)?.host ?? '?'}'
+            '${useProxy ? '' : '(bypassed)'}';
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    _proxyFuture ??= detectSystemProxy();
-    final proxy = await _proxyFuture;
-    for (final e in playbackNetworkProperties(proxy: proxy).entries) {
+    for (final e
+        in playbackNetworkProperties(proxy: useProxy ? info.url : null)
+            .entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
   }
 
-  static Future<String?>? _proxyFuture;
+  static Future<ProxyInfo?>? _proxyFuture;
 
   /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
   /// （tls-ca-file）——捆绑 libmpv 在 Windows 上不读系统证书库，
@@ -297,23 +327,92 @@ class PlaybackHeaderSplit {
   final Map<String, String> rest;
 }
 
-/// 拆分播放头（纯函数，大小写不敏感）。
+/// 不应转发给 mpv 的头：逐跳头与 Range/Host 由 ffmpeg 自己
+/// 生成，转发会造成重复/冲突头，CDN 可能直接 403。
+const Set<String> _hopByHopHeaders = {
+  'host',
+  'connection',
+  'content-length',
+  'range',
+  'accept-encoding',
+  'transfer-encoding',
+};
+
+/// 清洗头值：去掉 CR/LF（畸形头会让 ffmpeg 发出坏请求被
+/// CDN 403），首尾空白裁剪。
+String sanitizeHeaderValue(String v) =>
+    v.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+
+/// 拆分播放头（纯函数，大小写不敏感）：UA/Referer 各只保留
+/// 一份走 mpv 专用属性，其余去重清洗后走 http-header-fields
+/// （media_kit 以 node-array 逐条传，值含逗号安全）。
 PlaybackHeaderSplit splitPlaybackHeaders(Map<String, String> headers) {
   String? ua;
   String? referrer;
   final rest = <String, String>{};
+  final seenRest = <String>{};
   for (final e in headers.entries) {
-    switch (e.key.toLowerCase()) {
+    final key = e.key.trim();
+    final value = sanitizeHeaderValue(e.value);
+    if (key.isEmpty || value.isEmpty) continue;
+    switch (key.toLowerCase()) {
       case 'user-agent':
-        ua = e.value;
+        ua = value;
       case 'referer':
       case 'referrer':
-        referrer = e.value;
+        referrer = value;
       default:
-        rest[e.key] = e.value;
+        final lower = key.toLowerCase();
+        if (_hopByHopHeaders.contains(lower)) continue;
+        if (!seenRest.add(lower)) continue;
+        rest[key] = value;
     }
   }
   return PlaybackHeaderSplit(userAgent: ua, referrer: referrer, rest: rest);
+}
+
+/// 播放请求形态：403 恢复时依次换形态重试。
+enum PlaybackVariant {
+  /// 正常：系统代理（如有）+ 频道全部播放头。
+  normal,
+
+  /// 不走系统代理，与 Dart 直连探测同路。
+  noProxy,
+
+  /// 不走代理 + 只留 UA 的极简头。
+  minimalHeaders,
+}
+
+/// 是否 HTTP 403 类播放错误（纯函数）。
+bool isHttp403Error(String error) {
+  final e = error.toLowerCase();
+  return e.contains('403') || e.contains('forbidden');
+}
+
+/// 403 恢复的下一形态（纯函数）：用过代理先去代理，
+/// 再极简头；都试过返回 null。
+PlaybackVariant? next403Variant({
+  required bool proxyUsed,
+  required Set<PlaybackVariant> tried,
+}) {
+  if (proxyUsed && !tried.contains(PlaybackVariant.noProxy)) {
+    return PlaybackVariant.noProxy;
+  }
+  if (!tried.contains(PlaybackVariant.minimalHeaders)) {
+    return PlaybackVariant.minimalHeaders;
+  }
+  return null;
+}
+
+/// 头/代理诊断摘要（纯函数）：只报头名与代理来源主机，
+/// 不含头值与完整代理地址。
+String formatHeaderDiagnostic({
+  required List<String> headerNames,
+  required String proxyDescription,
+  required PlaybackVariant variant,
+}) {
+  final heads = headerNames.isEmpty ? 'none' : headerNames.join(',');
+  return 'variant=${variant.name} proxy=$proxyDescription headers=$heads';
 }
 
 /// 是否 TLS 证书校验类错误（纯函数）：UI 据此决定是否做
@@ -428,8 +527,31 @@ PlaybackFallbackStage? watchdogNextStage({
 Map<String, String> playbackNetworkProperties({String? proxy}) => {
       'network-timeout': '15',
       'cache-pause-initial': 'no',
-      if (proxy != null && proxy.isNotEmpty) 'http-proxy': proxy,
+      // 每次 open 都写：无代理时写空串复位，避免上一形态/频道
+      // 的 http-proxy 残留继续生效。
+      'http-proxy': proxy ?? '',
     };
+
+/// 代理信息：规范化后的 URL + 来源（env/registry，诊断用）。
+class ProxyInfo {
+  const ProxyInfo(this.url, this.source);
+  final String url;
+  final String source;
+}
+
+/// 规范化 mpv http-proxy（纯函数）：mpv/ffmpeg 只认
+/// http/https 代理；socks 等 scheme 喂进去会让请求畸形
+/// （表现为 403/打不开），直接不用。校验 host 存在。
+String? normalizeMpvProxy(String? raw) {
+  if (raw == null) return null;
+  final v = raw.trim();
+  if (v.isEmpty) return null;
+  final withScheme = v.contains('://') ? v : 'http://$v';
+  final uri = Uri.tryParse(withScheme);
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  return withScheme;
+}
 
 /// 从环境变量解析代理（纯函数）：HTTPS_PROXY 优先，
 /// 其次 https_proxy / ALL_PROXY / all_proxy / HTTP_PROXY。
@@ -445,7 +567,8 @@ String? parseProxyFromEnv(Map<String, String> env) {
   ]) {
     final v = env[key]?.trim() ?? '';
     if (v.isEmpty) continue;
-    return v.contains('://') ? v : 'http://$v';
+    final normalized = normalizeMpvProxy(v);
+    if (normalized != null) return normalized;
   }
   return null;
 }
@@ -457,7 +580,7 @@ String? parseWindowsProxyServer(String raw) {
   final v = raw.trim();
   if (v.isEmpty) return null;
   if (!v.contains('=')) {
-    return v.contains('://') ? v : 'http://$v';
+    return normalizeMpvProxy(v);
   }
   String? fallback;
   for (final part in v.split(';')) {
@@ -465,7 +588,8 @@ String? parseWindowsProxyServer(String raw) {
     if (kv.length != 2) continue;
     final host = kv[1].trim();
     if (host.isEmpty) continue;
-    final url = host.contains('://') ? host : 'http://$host';
+    final url = normalizeMpvProxy(host);
+    if (url == null) continue;
     if (kv[0].trim().toLowerCase() == 'https') return url;
     fallback ??= url;
   }
@@ -475,10 +599,10 @@ String? parseWindowsProxyServer(String raw) {
 /// 检测系统代理：环境变量优先；Windows 再读注册表
 /// Internet Settings（ProxyEnable=1 时的 ProxyServer）。
 /// 任何失败返回 null，绝不拖垮播放。
-Future<String?> detectSystemProxy() async {
+Future<ProxyInfo?> detectSystemProxy() async {
   try {
     final fromEnv = parseProxyFromEnv(Platform.environment);
-    if (fromEnv != null) return fromEnv;
+    if (fromEnv != null) return ProxyInfo(fromEnv, 'env');
     if (!Platform.isWindows) return null;
     const key =
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -489,7 +613,10 @@ Future<String?> detectSystemProxy() async {
         'reg', ['query', key, '/v', 'ProxyServer']);
     for (final line in '${server.stdout}'.split('\n')) {
       final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
-      if (m != null) return parseWindowsProxyServer(m.group(1)!);
+      if (m != null) {
+        final parsed = parseWindowsProxyServer(m.group(1)!);
+        if (parsed != null) return ProxyInfo(parsed, 'registry');
+      }
     }
   } catch (_) {}
   return null;

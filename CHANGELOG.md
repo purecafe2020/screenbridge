@@ -5,6 +5,16 @@
 
 ## 未发布
 
+- **PC 播放 403 自动恢复**：X/YouTube 解析成功、直连探测能通，
+  播放器却被 CDN 以 403 拒绝时，自动依次换请求形态重试
+  （改走直连不用系统代理 → 只留 UA 的极简请求头），仍失败
+  再走备选地址/重新解析。播放头构造清理：UA/Referer 各一份
+  走 mpv 专用属性，其余头去重清洗、逐跳头（Range/Host 等）
+  不转发；socks 等 mpv 不认的代理 scheme 不再喂给播放器；
+  http-proxy 每次打开都复位防残留。失败诊断新增请求形态
+  （代理来源/头名）与有界/开放式 Range 双探测，截图即可
+  定位是代理出口、请求头还是 Range 形态问题。
+
 - **日韩/国际流媒体覆盖**：TVer / ABEMA / NHK / Niconico /
   Naver TV / KakaoTV / Bstation / iQIYI 国际版 / WeTV / Viu
   链接自动识别，配了自建解析服务先走网关 yt-dlp 专用提取器

@@ -101,6 +101,7 @@ class _StreamPageState extends State<StreamPage>
   bool _fallbackTried = false;
   bool _reResolveTried = false;
   bool _tlsRetryTried = false;
+  final Set<PlaybackVariant> _variantsTried = {};
   bool _recovering = false;
   bool _buffering = false;
   Duration _buffered = Duration.zero; // 已缓冲位置（缓冲进度条）
@@ -516,6 +517,7 @@ class _StreamPageState extends State<StreamPage>
       _fallbackTried = false;
       _reResolveTried = false;
       _tlsRetryTried = false;
+      _variantsTried.clear();
     });
     try {
       final resolved = await resolver.resolve(url);
@@ -573,6 +575,7 @@ class _StreamPageState extends State<StreamPage>
   Future<void> _selectChannel(StreamChannel c,
       {bool keepRecovery = false,
       bool tlsVerify = true,
+      PlaybackVariant variant = PlaybackVariant.normal,
       PlaybackFallbackStage? stage}) async {
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
@@ -609,6 +612,7 @@ class _StreamPageState extends State<StreamPage>
         _fallbackTried = false;
         _reResolveTried = false;
         _tlsRetryTried = false;
+        _variantsTried.clear();
       }
     });
     _armWatchdog();
@@ -619,6 +623,7 @@ class _StreamPageState extends State<StreamPage>
         audioUrl: c.audioUrl,
         audioHeaders: c.audioHeaders.isEmpty ? null : c.audioHeaders,
         tlsVerify: tlsVerify,
+        variant: variant,
       );
       await player.play();
       if (!mounted) return;
@@ -754,6 +759,14 @@ class _StreamPageState extends State<StreamPage>
         await _runWatchdogFallback(PlaybackFallbackStage.giveUp, source);
         return;
       }
+      // 看门狗阶段日志里有 403：先换请求形态重试，不直接放弃
+      final giveUpLog =
+          formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
+      if (channel != null &&
+          isHttp403Error(giveUpLog) &&
+          await _try403VariantRetry(channel)) {
+        return;
+      }
       // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段
       // + mpv 真实日志 + Dart 直连探测，截图即可定位是
       // 播放器问题还是网络/代理问题）
@@ -792,7 +805,8 @@ class _StreamPageState extends State<StreamPage>
         final logPart = logDiag.isEmpty
             ? ''
             : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}';
-        _status = '$_status$logPart ${S.tr('直连探测：{probe}', {'probe': probe})}';
+        _status =
+            '$_status$logPart ${S.tr('直连探测：{probe}', {'probe': probe})}${_headerDiagSuffix()}';
       });
     } finally {
       _recovering = false;
@@ -804,18 +818,34 @@ class _StreamPageState extends State<StreamPage>
   /// 只报状态码/错误类别，不含完整签名地址。
   Future<String> _probePlaybackUrl(
       String url, Map<String, String>? headers) async {
-    try {
-      final res = await http
-          .get(Uri.parse(url), headers: {
-            ...?headers,
-            'Range': 'bytes=0-1023',
-          })
-          .timeout(const Duration(seconds: 8));
-      return 'HTTP ${res.statusCode}';
-    } catch (e) {
-      final s = '$e';
-      return s.length > 80 ? '${s.substring(0, 80)}…' : s;
+    // 有界 Range 与开放式 Range 各探一次：mpv/ffmpeg 用开放式
+    // （bytes=0-），部分 CDN 地址只认有界请求——两者结果不同
+    // 即可定位是 Range 形态问题还是头/代理问题。
+    Future<String> one(String range) async {
+      final client = http.Client();
+      try {
+        final req = http.Request('GET', Uri.parse(url))
+          ..headers.addAll({...?headers, 'Range': range});
+        final res = await client.send(req).timeout(
+              const Duration(seconds: 8),
+            );
+        // 只看状态行：收到首块即断开，不整包下载
+        await res.stream.first.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => const <int>[],
+        );
+        return 'HTTP ${res.statusCode}';
+      } catch (e) {
+        final s = '$e';
+        return s.length > 60 ? '${s.substring(0, 60)}…' : s;
+      } finally {
+        client.close();
+      }
     }
+
+    final bounded = await one('bytes=0-1023');
+    final open = await one('bytes=0-');
+    return S.tr('有界 {a}，开放 {b}', {'a': bounded, 'b': open});
   }
 
   /// 播放器报错处理：已经在播的只报诊断不打断；还没播起来时
@@ -849,6 +879,12 @@ class _StreamPageState extends State<StreamPage>
       } finally {
         _recovering = false;
       }
+      return;
+    }
+    // CDN 403 但 Dart 直连探测能通：多为代理出口不同或播放头
+    // 形态触发防盗链。依次换请求形态重试（去代理 -> 极简头），
+    // 每种一次，仍失败再走备选地址/重新解析。
+    if (isHttp403Error(error) && await _try403VariantRetry(channel)) {
       return;
     }
     if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
@@ -914,8 +950,46 @@ class _StreamPageState extends State<StreamPage>
                       : '')) +
           (logDiag.isEmpty
               ? ''
-              : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}');
+              : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}') +
+          _headerDiagSuffix();
     });
+  }
+
+
+  /// 403 换形态重试：返回是否已发起重试。
+  Future<bool> _try403VariantRetry(StreamChannel channel) async {
+    final player = _player;
+    if (player == null) return false;
+    final next = next403Variant(
+        proxyUsed: player.lastProxyUsed, tried: _variantsTried);
+    if (next == null) return false;
+    _variantsTried.add(next);
+    _recovering = true;
+    setState(() {
+      _stage = PlaybackStage.connecting;
+      _status = next == PlaybackVariant.noProxy
+          ? S.tr('播放被服务器拒绝（403），正在改走直连重试…')
+          : S.tr('播放被服务器拒绝（403），正在用极简请求头重试…');
+    });
+    try {
+      await _selectChannel(channel, keepRecovery: true, variant: next);
+    } finally {
+      _recovering = false;
+    }
+    return true;
+  }
+
+  /// 头/代理诊断后缀（截图定位用，只含头名与代理来源主机）。
+  String _headerDiagSuffix() {
+    final player = _player;
+    if (player == null) return '';
+    return ' ${S.tr('请求形态：{d}', {
+          'd': formatHeaderDiagnostic(
+            headerNames: player.lastHeaderNames,
+            proxyDescription: player.lastProxyDescription,
+            variant: player.lastVariant,
+          )
+        })}';
   }
 
   /// 播放 / 暂停切换。暂停时仍可截图（定格画面更容易截到想要的帧）。

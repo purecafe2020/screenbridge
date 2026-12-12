@@ -186,12 +186,13 @@ void main() {
       final props = playbackNetworkProperties();
       expect(props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
       expect(props.containsKey('stream-lavf-o'), isFalse);
-      expect(props.containsKey('http-proxy'), isFalse);
+      // http-proxy 每次都写空串复位，防上一形态残留
+      expect(props['http-proxy'], '');
     });
     test('有代理才加 http-proxy', () {
       expect(playbackNetworkProperties(proxy: 'http://127.0.0.1:7890')['http-proxy'],
           'http://127.0.0.1:7890');
-      expect(playbackNetworkProperties(proxy: '').containsKey('http-proxy'), isFalse);
+      expect(playbackNetworkProperties(proxy: '')['http-proxy'], '');
     });
   });
 
@@ -199,8 +200,9 @@ void main() {
     test('环境变量优先 HTTPS_PROXY 并补 scheme', () {
       expect(parseProxyFromEnv({'HTTPS_PROXY': '127.0.0.1:7890'}),
           'http://127.0.0.1:7890');
+      // mpv http-proxy 不认 socks，喂进去请求畸形，直接不用
       expect(parseProxyFromEnv({'https_proxy': 'socks5://127.0.0.1:1080'}),
-          'socks5://127.0.0.1:1080');
+          isNull);
       expect(parseProxyFromEnv({}), isNull);
     });
     test('Windows ProxyServer 单值与分协议形态', () {
@@ -284,6 +286,59 @@ void main() {
       expect(stageStepIndex(PlaybackStage.buffering), 2);
       expect(stageStepIndex(PlaybackStage.playing), 3);
       expect(stageStepIndex(PlaybackStage.failed), -1);
+    });
+  });
+  group('403 请求形态恢复', () {
+    test('split 清洗：逐跳头剔除、重复头去重、CRLF 清洗', () {
+      final split = splitPlaybackHeaders({
+        'User-Agent': 'ua\r\nInjected: 1',
+        'Referer': 'https://x.com/',
+        'referrer': 'https://dup.example/',
+        'Range': 'bytes=0-1023',
+        'Host': 'video.twimg.com',
+        'X-Custom': 'a,b,c',
+        'x-custom': 'dup',
+        'Empty': '  ',
+      });
+      expect(split.userAgent, 'ua Injected: 1');
+      expect(split.referrer, 'https://dup.example/');
+      expect(split.rest, {'X-Custom': 'a,b,c'});
+    });
+    test('normalizeMpvProxy 只认 http/https 且需 host', () {
+      expect(normalizeMpvProxy('127.0.0.1:7890'), 'http://127.0.0.1:7890');
+      expect(normalizeMpvProxy('https://127.0.0.1:7890'),
+          'https://127.0.0.1:7890');
+      expect(normalizeMpvProxy('socks5://127.0.0.1:1080'), isNull);
+      expect(normalizeMpvProxy('http://'), isNull);
+      expect(normalizeMpvProxy(''), isNull);
+      expect(normalizeMpvProxy(null), isNull);
+    });
+    test('next403Variant 顺序：去代理 -> 极简头 -> 无', () {
+      expect(next403Variant(proxyUsed: true, tried: {}),
+          PlaybackVariant.noProxy);
+      expect(
+          next403Variant(
+              proxyUsed: true, tried: {PlaybackVariant.noProxy}),
+          PlaybackVariant.minimalHeaders);
+      expect(next403Variant(proxyUsed: false, tried: {}),
+          PlaybackVariant.minimalHeaders);
+      expect(
+          next403Variant(proxyUsed: true, tried: {
+            PlaybackVariant.noProxy,
+            PlaybackVariant.minimalHeaders,
+          }),
+          isNull);
+    });
+    test('isHttp403Error 与头诊断不含头值', () {
+      expect(isHttp403Error('HTTP error 403 Forbidden'), isTrue);
+      expect(isHttp403Error('HTTP error 404'), isFalse);
+      final d = formatHeaderDiagnostic(
+        headerNames: ['User-Agent', 'Referer'],
+        proxyDescription: 'registry:127.0.0.1',
+        variant: PlaybackVariant.normal,
+      );
+      expect(d, contains('headers=User-Agent,Referer'));
+      expect(d, contains('proxy=registry:127.0.0.1'));
     });
   });
 }
