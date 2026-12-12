@@ -27,10 +27,12 @@ ScreenBridge 的源流解析遵循以下边界，代码与产品行为均可核�
 |---|---|
 | 只解析用户粘贴的链接，不批量抓取 | 各 resolver 的 resolve() 只接受单条用户输入；B 站解析器不提供频道/搜索/批量入口，分集上限 20；YouTube 解析器只接受单条视频链接（watch / youtu.be / Shorts 等） |
 | 不碰 DRM | hls_recorder / stream_frame 对 SAMPLE-AES 等如实抛错；解析器不处理任何 DRM 方案 |
-| 不绕过付费墙/会员/地区限制 | B 站解析器只用游客身份（buvid 由公开指纹接口下发、仅存内存）；playurl 无 durl（需登录/大会员/付费）时如实报错，不伪造身份、不借用 Cookie；YouTube 解析器只用公开 Innertube 接口（ANDROID 客户端、无 API key、无登录态），playabilityStatus 非 OK（需登录/会员/年龄验证）或无合成流时如实报错，不解密签名、不做音视频合流 |
+| 不绕过付费墙/会员/地区限制 | B 站解析器只用游客身份（buvid 由公开指纹接口下发、仅存内存）；playurl 无 durl（需登录/大会员/付费）时如实报错，不伪造身份、不借用 Cookie；YouTube 解析器只用公开 Innertube 接口（多游客客户端依次重试：ANDROID/ANDROID_VR/WEB_EMBEDDED_PLAYER/IOS，无 API key、无登录态），playabilityStatus 非 OK（需登录/会员/年龄验证）或各客户端都无合成流时转交用户自己的解析服务、仍失败如实报错；不解密签名、不做音视频合流；直播只取接口给出的 hlsManifestUrl |
 | 不代登录、不存凭据 | 全部解析器不要求用户输入任何平台账号密码；游客指纹不落盘、不跨启动；播放头只含公开防盗链 Referer/UA |
 | 带凭据的地址不发第三方 | RemoteParserResolver.canHandle 只认领明确的网盘/社交分享页域名；含凭据的播单走本地 M3U 解析（v0.14.0 回归修复） |
-| 本机能解的不外送 | detect 优先级：B 站、YouTube、抖音 App 内解析排在解析服务之前，本机直连 |
+| 本机能解的不外送 | detect 优先级：B 站、YouTube、抖音、通用平台分享页 App 内解析排在解析服务之前，本机直连 |
+| 通用平台 WebView 解析同抖音底线 | WebShareResolver（X/Instagram/Facebook/Reddit/TikTok/Threads/Twitch/快手/微博/小红书/西瓜/头条/皮皮虾/学习强国/央视频）与抖音共用 web_page.dart 隐藏 WebView 层：只打开用户粘贴的单个分享链接、只读探针、提取页面已暴露地址（平台 JSON 键/og:video/JSON-LD/<video>/已加载资源）；不伪造签名、不读 Cookie、不绕登录墙/付费墙/地区限制；Reddit HLS 派生验证可达才用、失败回退原地址。优酷/爱奇艺/芒果TV/腾讯视频等 DRM/付费墙平台不在 App 内认领，番茄/喜马拉雅等闭源平台永不解析（见 docs/parsing-coverage.md） |
+| 回退链不扩大外送范围 | App 内解析失败自动转交解析服务仅限已知平台分享页域名（resolveViaBackendOrThrow 按 host 精确匹配）；带凭据播单永不外送；抖音登录墙/验证码/已删除不转交（后端同样解不了，不激怒风控）；解析服务也失败时抛回原始诚实错误并注明已转交 |
 | 抖音 WebView 解析不伪造签名；水印处理透明 | DouyinResolver 用系统 WebView（Android）/ WebView2 隐藏加载（Windows，运行时缺失时如实报错并引导安装，不崩溃、不静默改走后端）打开用户粘贴的单个分享链接，页面 JS 自行运行；桥里只读评估页面自身数据（全局变量/<video>/已加载资源），不改页面行为、不读取/导出 Cookie。播放地址优先页面暴露的无水印档位（play_addr/bit_rate）；只有带水印（playwm）地址时派生 play 变体且必须验证可达才用，验证失败回退原始带水印地址，download_addr 垫底。登录墙/验证码/下载引导页/私密/已删除如实分类报错并附诊断摘要（classifyDouyinPage）；瘦身壳页自动换页面形态重试（移动分享页→桌面视频页→iesdouyin 直达）。仍不绕 DRM/付费/登录。服务端抖音引擎被风控拦截时网关返回专属提示，引导 App 内解析 |
 | 解析失败如实报错 | 全部解析路径以 StreamSourceException 呈现真实原因，不伪造结果、不静默降级到可疑来源 |
 | 后端用户自建自营 | 解析服务地址由用户在设置中填写；App 不内置任何公共解析服务地址，不运营解析后端 |
