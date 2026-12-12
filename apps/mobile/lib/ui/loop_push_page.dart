@@ -22,10 +22,23 @@ class LoopPushPage extends StatefulWidget {
   State<LoopPushPage> createState() => _LoopPushPageState();
 }
 
+class _TargetDraft {
+  _TargetDraft({this.presetId = 'custom', String server = '', this.name = ''})
+      : serverCtrl = TextEditingController(text: server),
+        keyCtrl = TextEditingController();
+  String presetId;
+  String name;
+  final TextEditingController serverCtrl;
+  final TextEditingController keyCtrl;
+  bool keyVisible = false;
+  void dispose() {
+    serverCtrl.dispose();
+    keyCtrl.dispose();
+  }
+}
+
 class _LoopPushPageState extends State<LoopPushPage> {
-  final TextEditingController _serverCtrl = TextEditingController();
-  final TextEditingController _keyCtrl = TextEditingController();
-  bool _keyVisible = false;
+  final List<_TargetDraft> _targets = [_TargetDraft()];
   List<LoopItem> _items = [];
   bool _loop = true;
   LoopPushSession? _session;
@@ -47,10 +60,20 @@ class _LoopPushPageState extends State<LoopPushPage> {
         });
       }
     });
-    PushTargetStore.loadServer().then((v) {
-      if (mounted && v.isNotEmpty && _serverCtrl.text.isEmpty) {
-        _serverCtrl.text = v;
-      }
+    PushTargetsStore.load().then((list) {
+      if (!mounted || list.isEmpty) return;
+      setState(() {
+        for (final t in _targets) {
+          t.dispose();
+        }
+        _targets
+          ..clear()
+          ..addAll(list.map((j) => _TargetDraft(
+                presetId: j['preset'] ?? 'custom',
+                server: j['server'] ?? '',
+                name: j['name'] ?? '',
+              )));
+      });
     });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _session != null) setState(() {});
@@ -60,8 +83,9 @@ class _LoopPushPageState extends State<LoopPushPage> {
   @override
   void dispose() {
     _ticker?.cancel();
-    _serverCtrl.dispose();
-    _keyCtrl.dispose();
+    for (final t in _targets) {
+      t.dispose();
+    }
     super.dispose();
   }
 
@@ -190,11 +214,26 @@ class _LoopPushPageState extends State<LoopPushPage> {
 
   Future<void> _start() async {
     setState(() => _error = null);
-    final RtmpTarget target;
-    try {
-      target = parseRtmpTarget(_serverCtrl.text, _keyCtrl.text);
-    } on RtmpTargetException catch (e) {
-      setState(() => _error = e.message);
+    final configs = <LoopTargetConfig>[];
+    for (final draft in _targets) {
+      if (draft.serverCtrl.text.trim().isEmpty &&
+          draft.keyCtrl.text.trim().isEmpty) {
+        continue;
+      }
+      try {
+        final preset = pushPresets.firstWhere((p) => p.id == draft.presetId,
+            orElse: () => pushPresets.last);
+        configs.add(LoopTargetConfig(
+          name: draft.name.isNotEmpty ? draft.name : S.tr(preset.name),
+          target: parseRtmpTarget(draft.serverCtrl.text, draft.keyCtrl.text),
+        ));
+      } on RtmpTargetException catch (e) {
+        setState(() => _error = e.message);
+        return;
+      }
+    }
+    if (configs.isEmpty) {
+      setState(() => _error = S.tr('至少添加一个推流通道'));
       return;
     }
     final gate =
@@ -207,11 +246,17 @@ class _LoopPushPageState extends State<LoopPushPage> {
       final ok = await _showConsent();
       if (!ok || !mounted) return;
     }
-    await PushTargetStore.saveServer(_serverCtrl.text);
+    await PushTargetsStore.save(_targets
+        .map((t) => {
+              'preset': t.presetId,
+              'name': t.name,
+              'server': t.serverCtrl.text.trim(),
+            })
+        .toList());
     await _persist();
     try {
       final session = await LoopPushSession.start(
-        target,
+        configs,
         items: _items,
         loop: _loop,
         onChanged: () {
@@ -411,34 +456,116 @@ class _LoopPushPageState extends State<LoopPushPage> {
                   },
           ),
           const Divider(),
-          TextField(
-            controller: _serverCtrl,
-            enabled: !_active,
-            decoration: InputDecoration(
-              labelText: S.tr('推流服务器地址'),
-              hintText: 'rtmp://…',
-              helperText: S.tr('在你直播间后台的「开播设置」里获取'),
-              border: const OutlineInputBorder(),
+          Text(S.tr('推流通道（可同时推多个直播间）'),
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          for (var ti = 0; ti < _targets.length; ti++) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _targets[ti].presetId,
+                    decoration: InputDecoration(
+                      labelText: S.tr('平台'),
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final preset in pushPresets)
+                        DropdownMenuItem(
+                          value: preset.id,
+                          child: Text(S.tr(preset.name)),
+                        ),
+                    ],
+                    onChanged: _active
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setState(() {
+                              _targets[ti].presetId = v;
+                              final preset =
+                                  pushPresets.firstWhere((p) => p.id == v);
+                              if (preset.server.isNotEmpty) {
+                                _targets[ti].serverCtrl.text = preset.server;
+                              }
+                            });
+                          },
+                  ),
+                ),
+                if (_targets.length > 1)
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: _active
+                        ? null
+                        : () => setState(() {
+                              _targets.removeAt(ti).dispose();
+                            }),
+                  ),
+              ],
             ),
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _keyCtrl,
-            enabled: !_active,
-            obscureText: !_keyVisible,
-            decoration: InputDecoration(
-              labelText: S.tr('推流码'),
-              helperText: S.tr('只保存在内存里，不会存到手机上'),
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                icon: Icon(
-                    _keyVisible ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _keyVisible = !_keyVisible),
+            const SizedBox(height: 4),
+            Text(
+              S.tr(pushPresets
+                  .firstWhere((p) => p.id == _targets[ti].presetId,
+                      orElse: () => pushPresets.last)
+                  .guidance),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _targets[ti].serverCtrl,
+              enabled: !_active,
+              decoration: InputDecoration(
+                labelText: S.tr('推流服务器地址'),
+                hintText: 'rtmp://…',
+                border: const OutlineInputBorder(),
               ),
+              keyboardType: TextInputType.url,
+              autocorrect: false,
             ),
-            autocorrect: false,
+            const SizedBox(height: 8),
+            TextField(
+              controller: _targets[ti].keyCtrl,
+              enabled: !_active,
+              obscureText: !_targets[ti].keyVisible,
+              decoration: InputDecoration(
+                labelText: S.tr('推流码'),
+                helperText: S.tr('只保存在内存里，不会存到手机上'),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(_targets[ti].keyVisible
+                      ? Icons.visibility_off
+                      : Icons.visibility),
+                  onPressed: () => setState(
+                      () => _targets[ti].keyVisible = !_targets[ti].keyVisible),
+                ),
+              ),
+              autocorrect: false,
+            ),
+            if (_active && session != null && ti < session.channels.length)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  session.channels[ti].live
+                      ? S.tr('● {n} 推流中', {'n': session.channels[ti].name})
+                      : S.tr('○ {n} 已断开，自动重连中：{e}', {
+                          'n': session.channels[ti].name,
+                          'e': session.channels[ti].status
+                        }),
+                  style: TextStyle(
+                    color: session.channels[ti].live
+                        ? Colors.green
+                        : Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 16),
+          ],
+          OutlinedButton.icon(
+            onPressed: _active
+                ? null
+                : () => setState(() => _targets.add(_TargetDraft())),
+            icon: const Icon(Icons.add),
+            label: Text(S.tr('添加推流通道')),
           ),
           const SizedBox(height: 16),
           if (_error != null) ...[
@@ -459,7 +586,7 @@ class _LoopPushPageState extends State<LoopPushPage> {
                 subtitle: Text(
                   '${engine.currentItem?.title ?? ''} · '
                   '${S.tr('本条已推 {t}', {'t': _formatDuration(engine.itemElapsed)})}\n'
-                  '${session.target.masked}',
+                  '${session.targets.map((t) => '${t.name} ${t.target.masked}').join('\n')}',
                 ),
               ),
             ),

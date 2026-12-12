@@ -130,6 +130,61 @@ void main() {
     });
   });
 
+  group('PushFanout 多通道', () {
+    test('单路失败不影响其他路，全部断开才抛', () {
+      final sent = <String>[];
+      final bad = FanoutChannel(
+        name: 'bad',
+        sendVideo: (_, __) => throw Exception('down'),
+        sendAudio: (_, __) => throw Exception('down'),
+        delay: (_) async {},
+      );
+      final good = FanoutChannel(
+        name: 'good',
+        sendVideo: (_, __) => sent.add('v'),
+        sendAudio: (_, __) => sent.add('a'),
+        delay: (_) async {},
+      );
+      final fanout = PushFanout([bad, good]);
+      fanout.emitVideo(0, Uint8List(1));
+      fanout.emitAudio(0, Uint8List(1));
+      expect(sent, ['v', 'a']);
+      expect(bad.live, isFalse);
+      expect(good.live, isTrue);
+      good.live = false;
+      expect(() => fanout.emitVideo(0, Uint8List(1)),
+          throwsA(isA<LoopConnectionException>()));
+    });
+
+    test('断开通道后台退避重连恢复', () async {
+      var reconnects = 0;
+      final ch = FanoutChannel(
+        name: 'x',
+        sendVideo: (_, __) => throw Exception('down'),
+        sendAudio: (_, __) {},
+        reconnect: () async => reconnects++,
+        delay: (_) async {},
+      );
+      expect(ch.trySendVideo(0, Uint8List(1)), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(reconnects, 1);
+      expect(ch.live, isTrue);
+    });
+
+    test('平台预设：抖音/快手/视频号无假地址，只有权限引导', () {
+      for (final id in ['douyin', 'kuaishou', 'channels']) {
+        final preset = pushPresets.firstWhere((p) => p.id == id);
+        expect(preset.server, isEmpty);
+        expect(preset.guidance, contains('权限'));
+      }
+      expect(pushPresets.firstWhere((p) => p.id == 'youtube').server,
+          contains('rtmp.youtube.com'));
+      expect(pushPresets.firstWhere((p) => p.id == 'twitch').server,
+          contains('twitch.tv'));
+    });
+  });
+
   group('parseMp4', () {
     test('合成 avc1+mp4a 文件解析样本与参数集', () {
       final bytes = buildSyntheticMp4();

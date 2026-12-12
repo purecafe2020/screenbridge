@@ -113,12 +113,197 @@ class LoopPlaylistStore {
   }
 }
 
+/// 推流通道配置持久化（预设+名称+服务器地址；推流码永不落盘）。
+class PushTargetsStore {
+  PushTargetsStore._();
+  static const String _file = '.sb_push_targets.json';
+
+  static Future<List<Map<String, String>>> load() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}${Platform.pathSeparator}$_file');
+      if (!f.existsSync()) return const [];
+      final list = jsonDecode(f.readAsStringSync()) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map((j) => j.map((k, v) => MapEntry(k, '$v')))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> save(List<Map<String, String>> targets) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await File('${dir.path}${Platform.pathSeparator}$_file')
+          .writeAsString(jsonEncode(targets));
+    } catch (_) {}
+  }
+}
+
 /// 推流连接断开（区别于条目源错误：断开走重连，源错误走跳过）。
 class LoopConnectionException implements Exception {
   LoopConnectionException(this.message);
   final String message;
   @override
   String toString() => message;
+}
+
+/// 平台预设（仅填服务器地址模板 + 引导，推流码永远用户自填）。
+/// 抖音/快手/视频号不提供假一键：这些平台第三方 RTMP 推流需
+/// 平台直播权限/白名单，只能按自定义地址填平台给的地址。
+class PushPreset {
+  const PushPreset(this.id, this.name, this.server, this.guidance);
+  final String id;
+  final String name;
+  final String server;
+  final String guidance;
+}
+
+const List<PushPreset> pushPresets = [
+  PushPreset('bilibili', '哔哩哔哩', 'rtmp://live-push.bilivideo.com/live-bvc/',
+      '在 B 站直播中心开播后复制推流地址与推流码（地址可能因账号而异，以后台为准）'),
+  PushPreset('youtube', 'YouTube', 'rtmp://a.rtmp.youtube.com/live2',
+      '在 YouTube 直播控制室复制串流网址与串流密钥'),
+  PushPreset('twitch', 'Twitch', 'rtmp://live.twitch.tv/app/',
+      '在 Twitch 创作者仪表板复制主串流密钥'),
+  PushPreset('douyin', '抖音（需平台权限）', '',
+      '抖音第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里'),
+  PushPreset('kuaishou', '快手（需平台权限）', '',
+      '快手第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里'),
+  PushPreset('channels', '微信视频号（需平台权限）', '',
+      '视频号第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里'),
+  PushPreset('custom', '自定义地址', '', '填你自己直播间/服务器的 RTMP 地址'),
+];
+
+/// 一个推流目标通道（多通道 fan-out 的一路）。
+class FanoutChannel {
+  FanoutChannel({
+    required this.name,
+    required this.sendVideo,
+    required this.sendAudio,
+    this.reconnect,
+    this.onChanged,
+    this.delay = _realDelay,
+  });
+
+  final String name;
+  final void Function(int tsMs, Uint8List payload) sendVideo;
+  final void Function(int tsMs, Uint8List payload) sendAudio;
+
+  /// 重连动作（重建该路 RTMP 连接）；成功返回后通道恢复 live。
+  final Future<void> Function()? reconnect;
+  final void Function()? onChanged;
+  final Future<void> Function(Duration d) delay;
+  static Future<void> _realDelay(Duration d) => Future<void>.delayed(d);
+
+  bool live = true;
+  String status = '';
+  int reconnectAttempt = 0;
+  bool _reconnecting = false;
+  bool _stopped = false;
+
+  /// 尝试发送；失败标记 down 并后台退避重连，不抛给其他通道。
+  bool trySendVideo(int ts, Uint8List payload) =>
+      _try(() => sendVideo(ts, payload));
+  bool trySendAudio(int ts, Uint8List payload) =>
+      _try(() => sendAudio(ts, payload));
+
+  bool _try(void Function() send) {
+    if (!live) return false;
+    try {
+      send();
+      return true;
+    } catch (e) {
+      live = false;
+      status = '$e';
+      onChanged?.call();
+      _scheduleReconnect();
+      return false;
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (_reconnecting || _stopped || reconnect == null) return;
+    _reconnecting = true;
+    unawaited(() async {
+      while (!_stopped && !live) {
+        await delay(reconnectBackoff(reconnectAttempt++));
+        if (_stopped) break;
+        try {
+          await reconnect!();
+          live = true;
+          status = '';
+          reconnectAttempt = 0;
+        } catch (e) {
+          status = '$e';
+        }
+        onChanged?.call();
+      }
+      _reconnecting = false;
+    }());
+  }
+
+  /// 引擎全断线时同步重连一次（返回是否恢复）。
+  Future<bool> reconnectNow() async {
+    if (live) return true;
+    if (reconnect == null) return false;
+    try {
+      await reconnect!();
+      live = true;
+      status = '';
+      reconnectAttempt = 0;
+      onChanged?.call();
+      return true;
+    } catch (e) {
+      status = '$e';
+      onChanged?.call();
+      return false;
+    }
+  }
+
+  void stop() {
+    _stopped = true;
+    live = false;
+  }
+
+  /// 初始连接失败：标记 down 并启动后台退避重连。
+  void markDown(String status) {
+    live = false;
+    this.status = status;
+    _scheduleReconnect();
+  }
+}
+
+/// 多目标 fan-out：同一 FLV 流同时发往多个 RTMP 目标，
+/// 单路失败不影响其他路；全部断开才抛 LoopConnectionException
+/// 交引擎退避重连。
+class PushFanout {
+  PushFanout(this.channels);
+  final List<FanoutChannel> channels;
+
+  bool get anyLive => channels.any((c) => c.live);
+
+  void emitVideo(int ts, Uint8List payload) {
+    var sent = false;
+    for (final c in channels) {
+      if (c.trySendVideo(ts, payload)) sent = true;
+    }
+    if (!sent && channels.isNotEmpty) {
+      throw LoopConnectionException(S.tr('全部推流通道已断开'));
+    }
+  }
+
+  void emitAudio(int ts, Uint8List payload) {
+    var sent = false;
+    for (final c in channels) {
+      if (c.trySendAudio(ts, payload)) sent = true;
+    }
+    if (!sent && channels.isNotEmpty) {
+      throw LoopConnectionException(S.tr('全部推流通道已断开'));
+    }
+  }
 }
 
 /// 条目播放时往外发帧的出口：把条目内时间戳映射到会话单调
@@ -133,12 +318,19 @@ class LoopPushSink {
   int _lastTs = 0;
   int get lastTs => _lastTs;
 
+  /// 最近的 AVC/AAC sequence header（多通道中途重连时补发）。
+  Uint8List? lastVideoSeqHeader;
+  Uint8List? lastAudioSeqHeader;
+
   /// 新条目开始：base 推进到上一条末尾 + 小间隔。
   void beginItem() {
     _baseTs = _lastTs == 0 ? 0 : _lastTs + 100;
   }
 
   void emitVideo(int itemTsMs, Uint8List payload) {
+    if (payload.length > 1 && payload[1] == 0x00) {
+      lastVideoSeqHeader = payload;
+    }
     final ts = _baseTs + (itemTsMs < 0 ? 0 : itemTsMs);
     if (ts > _lastTs) _lastTs = ts;
     try {
@@ -149,6 +341,9 @@ class LoopPushSink {
   }
 
   void emitAudio(int itemTsMs, Uint8List payload) {
+    if (payload.length > 1 && payload[1] == 0x00) {
+      lastAudioSeqHeader = payload;
+    }
     final ts = _baseTs + (itemTsMs < 0 ? 0 : itemTsMs);
     if (ts > _lastTs) _lastTs = ts;
     try {
@@ -314,14 +509,23 @@ class LoopPushEngine {
   }
 }
 
-/// 一次无人推流会话：RTMP 连接 + 播单引擎 + 保活（wakelock）。
-class LoopPushSession {
-  LoopPushSession._(this.target, this.engine);
-
+/// 一个推流目标配置（名称 + 已解析的 RTMP 目标；推流码在
+/// RtmpTarget 里，仅内存）。
+class LoopTargetConfig {
+  const LoopTargetConfig({required this.name, required this.target});
+  final String name;
   final RtmpTarget target;
+}
+
+/// 一次无人推流会话：多目标 RTMP fan-out + 播单引擎 + 保活。
+class LoopPushSession {
+  LoopPushSession._(this.targets, this.engine, this.channels);
+
+  final List<LoopTargetConfig> targets;
   final LoopPushEngine engine;
+  final List<FanoutChannel> channels;
   final PushStateMachine state = PushStateMachine();
-  RtmpPublisher? _publisher;
+  final Map<FanoutChannel, RtmpPublisher> _publishers = {};
   DateTime? _liveSince;
 
   static LoopPushSession? _active;
@@ -330,10 +534,12 @@ class LoopPushSession {
 
   Duration get liveDuration =>
       _liveSince == null ? Duration.zero : DateTime.now().difference(_liveSince!);
-  double get bitrateKbps => 0; // 播单模式不采样码率，界面显示轮次/条目
+
+  /// 兼容单目标显示（首个目标）。
+  RtmpTarget get target => targets.first.target;
 
   static Future<LoopPushSession> start(
-    RtmpTarget target, {
+    List<LoopTargetConfig> targets, {
     required List<LoopItem> items,
     required bool loop,
     void Function()? onChanged,
@@ -348,25 +554,48 @@ class LoopPushSession {
           ? S.tr('无人推流直播是注册版功能')
           : S.tr('请先确认转推合规声明'));
     }
+    if (targets.isEmpty) {
+      throw StreamSourceException(S.tr('至少添加一个推流通道'));
+    }
     if (items.where((i) => i.enabled).isEmpty) {
       throw StreamSourceException(S.tr('播单里没有启用的条目'));
     }
     late final LoopPushSession session;
+    final channels = <FanoutChannel>[];
+    for (final cfg in targets) {
+      late final FanoutChannel channel;
+      channel = FanoutChannel(
+        name: cfg.name,
+        sendVideo: (ts, payload) {
+          final pub = session._publishers[channel];
+          if (pub == null || pub.isClosed) {
+            throw RtmpTargetException(S.tr('推流连接已断开'));
+          }
+          pub.sendVideo(ts, payload);
+        },
+        sendAudio: (ts, payload) {
+          final pub = session._publishers[channel];
+          if (pub == null || pub.isClosed) {
+            throw RtmpTargetException(S.tr('推流连接已断开'));
+          }
+          pub.sendAudio(ts, payload);
+        },
+        reconnect: () async {
+          await session._publishers[channel]?.close();
+          final pub = RtmpPublisher(cfg.target);
+          session._publishers[channel] = pub;
+          await pub.connectAndPublish();
+          // 中途重连的通道要补发 sequence header 才能解码
+          session._replaySeqHeaders(channel);
+        },
+        onChanged: onChanged,
+      );
+      channels.add(channel);
+    }
+    final fanout = PushFanout(channels);
     final sink = LoopPushSink(
-      sendVideo: (ts, payload) {
-        final pub = session._publisher;
-        if (pub == null || pub.isClosed) {
-          throw RtmpTargetException(S.tr('推流连接已断开'));
-        }
-        pub.sendVideo(ts, payload);
-      },
-      sendAudio: (ts, payload) {
-        final pub = session._publisher;
-        if (pub == null || pub.isClosed) {
-          throw RtmpTargetException(S.tr('推流连接已断开'));
-        }
-        pub.sendAudio(ts, payload);
-      },
+      sendVideo: fanout.emitVideo,
+      sendAudio: fanout.emitAudio,
     );
     final engine = LoopPushEngine(
       items: items,
@@ -374,26 +603,46 @@ class LoopPushSession {
       sink: sink,
       playItem: playLoopItem,
       reconnect: () async {
-        await session._publisher?.close();
-        final pub = RtmpPublisher(target);
-        session._publisher = pub;
-        await pub.connectAndPublish();
+        var any = false;
+        for (final c in channels) {
+          if (await c.reconnectNow()) any = true;
+        }
+        if (!any) throw Exception(S.tr('全部推流通道重连失败'));
       },
       onChanged: onChanged,
     );
-    session = LoopPushSession._(target, engine);
+    session = LoopPushSession._(targets, engine, channels);
+    // 缓存 sequence header 供中途重连通道补发
+    session._sink = sink;
     _active = session;
     PushActivity.claim(session);
     session.state.beginConnect();
     onChanged?.call();
     try {
-      final pub = RtmpPublisher(target);
-      session._publisher = pub;
-      await pub.connectAndPublish();
+      var connected = 0;
+      Object? lastError;
+      for (var i = 0; i < targets.length; i++) {
+        try {
+          final pub = RtmpPublisher(targets[i].target);
+          session._publishers[channels[i]] = pub;
+          await pub.connectAndPublish();
+          channels[i].live = true;
+          channels[i].status = '';
+          connected++;
+        } catch (e) {
+          lastError = e;
+          channels[i].live = false;
+          channels[i].status = e is RtmpTargetException ? e.message : '$e';
+          // 该路后台退避重连，不拖垮其他路
+          channels[i].markDown(channels[i].status);
+        }
+        onChanged?.call();
+      }
+      if (connected == 0) {
+        throw lastError ?? Exception(S.tr('全部推流通道连接失败'));
+      }
       session.state.markLive();
       session._liveSince = DateTime.now();
-      // 保活：推流期间保持屏幕/系统唤醒（Windows 上同时防睡眠）。
-      // Android 无专用前台服务，退后台仍可能被系统回收，界面明示。
       try {
         await WakelockPlus.enable();
       } catch (_) {}
@@ -402,6 +651,12 @@ class LoopPushSession {
       return session;
     } catch (e) {
       session.state.markError(e is RtmpTargetException ? e.message : '$e');
+      for (final c in channels) {
+        c.stop();
+      }
+      for (final pub in session._publishers.values) {
+        await pub.close();
+      }
       if (identical(_active, session)) _active = null;
       PushActivity.release(session);
       onChanged?.call();
@@ -409,9 +664,19 @@ class LoopPushSession {
     }
   }
 
+  LoopPushSink? _sink;
+
+  void _replaySeqHeaders(FanoutChannel channel) {
+    final sink = _sink;
+    if (sink == null) return;
+    final v = sink.lastVideoSeqHeader;
+    if (v != null) channel.trySendVideo(sink.lastTs, v);
+    final a = sink.lastAudioSeqHeader;
+    if (a != null) channel.trySendAudio(sink.lastTs, a);
+  }
+
   Future<void> _runEngine(void Function()? onChanged) async {
     await engine.run();
-    // 引擎自然结束（单次播完/全部跳过）或被 stop：收尾
     if (state.phase == PushPhase.live) {
       await stop();
     }
@@ -422,8 +687,13 @@ class LoopPushSession {
     if (state.phase == PushPhase.idle) return;
     state.beginStop();
     engine.stop();
-    await _publisher?.close();
-    _publisher = null;
+    for (final c in channels) {
+      c.stop();
+    }
+    for (final pub in _publishers.values) {
+      await pub.close();
+    }
+    _publishers.clear();
     try {
       await WakelockPlus.disable();
     } catch (_) {}
