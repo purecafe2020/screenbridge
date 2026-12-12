@@ -11,6 +11,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -19,8 +20,9 @@ import org.json.JSONObject
  * 为什么需要它：抖音 Web 接口要求浏览器实时计算 a_bogus 签名，
  * 服务端模拟签名已被风控封死。这里只做一件事——用系统 WebView
  * 打开用户自己粘贴的分享链接，让页面自己的 JS 正常运行，
- * 然后把渲染后的 HTML 交回 Dart 侧提取页面已暴露的播放地址。
- * 不伪造签名、不注入脚本改页面、不导出 Cookie。
+ * 然后把页面自身数据交回 Dart 侧提取播放地址。
+ * 不伪造签名、不改页面行为、不导出 Cookie；探针只读评估
+ * 全局变量/<video>/已加载资源列表。
  * WebView 用完即销毁；Cookie 只留在 WebView 默认会话里（用户自己
  * 登录过才有，我们不读取、不落盘）。
  */
@@ -28,10 +30,33 @@ class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHa
 
     companion object {
         const val CHANNEL = "screenbridge/douyin_web"
-        private const val MOBILE_UA =
+        private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
-        private const val MAX_HTML_CHARS = 2_000_000
+        private const val MAX_HTML_CHARS = 1_500_000
+
+        // 只读探针：与 douyin_web_windows.dart 的 douyinProbeJs 同一份，
+        // 两边改动必须同步。
+        private const val PROBE_JS = """
+(function(){function cap(s,n){return s&&s.length>n?s.slice(0,n):(s||'');}
+function g(name){try{var v=window[name];if(v==null)return '';
+return cap(typeof v==='string'?v:JSON.stringify(v),600000);}catch(e){return '';}}
+var html=document.documentElement?document.documentElement.outerHTML:'';
+var v=document.querySelector('video');
+var vs=v?(v.currentSrc||v.src||''):'';
+var res=[];try{var es=performance.getEntriesByType('resource');
+for(var i=0;i<es.length;i++){var n=es[i].name;
+if(n.indexOf('douyinvod')>=0||n.indexOf('bytecdn')>=0||
+n.indexOf('/aweme/v1/play')>=0)res.push(n);}}catch(e){}
+var globals={_ROUTER_DATA:g('_ROUTER_DATA'),RENDER_DATA:g('RENDER_DATA'),
+__UNIVERSAL_DATA_FOR_REHYDRATION__:g('__UNIVERSAL_DATA_FOR_REHYDRATION__')};
+var playable=!!vs||html.indexOf('"play_addr"')>=0||
+(globals._ROUTER_DATA+globals.RENDER_DATA+
+globals.__UNIVERSAL_DATA_FOR_REHYDRATION__).indexOf('play_addr')>=0;
+return JSON.stringify({href:location.href,title:document.title||'',
+html:cap(html,1500000),videoSrc:vs,globals:globals,
+resources:res.slice(0,30),playable:playable});})()
+"""
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -41,25 +66,34 @@ class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHa
         when (call.method) {
             "fetchPage" -> {
                 val url = call.argument<String>("url") ?: ""
-                val timeoutMs = call.argument<Int>("timeoutMs") ?: 25_000
+                val timeoutMs = call.argument<Int>("timeoutMs") ?: 20_000
+                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_UA
                 if (!url.startsWith("http")) {
                     result.error("BAD_URL", "url must be http(s)", null)
                     return
                 }
-                fetchPage(url, timeoutMs.toLong(), result)
+                fetchPage(url, timeoutMs.toLong(), userAgent, result)
             }
             else -> result.notImplemented()
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun fetchPage(url: String, timeoutMs: Long, result: MethodChannel.Result) {
+    private fun fetchPage(
+        url: String,
+        timeoutMs: Long,
+        userAgent: String,
+        result: MethodChannel.Result,
+    ) {
         // 同一时刻只跑一个解析：新的请求先拆掉旧的，避免泄漏与串话。
         destroyActive()
 
         val webView = WebView(context)
         activeWebView = webView
         var finished = false
+        var polling = false
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + timeoutMs
 
         fun finish(payload: Map<String, Any?>?, errorCode: String?, errorMsg: String?) {
             if (finished) return
@@ -83,44 +117,78 @@ class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHa
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
-            userAgentString = MOBILE_UA
+            userAgentString = userAgent
             loadsImagesAutomatically = false
             mediaPlaybackRequiresUserGesture = true
             cacheMode = WebSettings.LOAD_DEFAULT
         }
 
-        val deadline = System.currentTimeMillis() + timeoutMs
-
-        // 页面加载完成后轮询：页面数据（_ROUTER_DATA / RENDER_DATA /
-        // play_addr）出现即回传 HTML；到截止时间仍没有也回传最后一版
-        // HTML，由 Dart 侧如实判定登录墙/已删除/提取失败。
+        // 轮询只读探针：可播放数据出现即回传；页面已渲染但约 9 秒
+        // 仍无数据（瘦身壳页/落错形态）也回传，Dart 侧换策略重试；
+        // 硬超时回传最后一版，由 Dart 如实判定原因。
         fun poll() {
-            if (finished) return
-            val js = """
-                (function() {
-                  var html = document.documentElement ? document.documentElement.outerHTML : '';
-                  return JSON.stringify({href: location.href, html: html});
-                })()
-            """.trimIndent()
-            webView.evaluateJavascript(js) { raw ->
+            if (finished || polling) return
+            polling = true
+            webView.evaluateJavascript(PROBE_JS) { raw ->
+                polling = false
                 if (finished) return@evaluateJavascript
-                var href = webView.url ?: url
-                var html = ""
+                var payload: Map<String, Any?> = mapOf(
+                    "finalUrl" to (webView.url ?: url),
+                    "html" to "",
+                )
+                var playable = false
+                var htmlLength = 0
                 try {
+                    // evaluateJavascript 的回调值是 JSON 编码的：
+                    // JS 返回字符串时，这里拿到的是带引号转义的
+                    // JSON 字符串字面量，必须先解一层再当对象解析
+                    // （v0.19.0 直接 JSONObject(raw) 恒抛异常，
+                    // html 永远为空，是真机提取失败的根因）。
                     if (raw != null && raw != "null") {
-                        val obj = JSONObject(raw)
-                        href = obj.optString("href", href)
-                        html = obj.optString("html", "")
+                        val decoded = JSONArray("[" + raw + "]").optString(0, "")
+                        if (decoded.isNotEmpty()) {
+                            val obj = JSONObject(decoded)
+                            val html = obj.optString("html", "")
+                            htmlLength = html.length
+                            playable = obj.optBoolean("playable", false)
+                            val globals = mutableMapOf<String, String>()
+                            val rawGlobals = obj.optJSONObject("globals")
+                            if (rawGlobals != null) {
+                                val keys = rawGlobals.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = rawGlobals.optString(k, "")
+                                    if (v.isNotEmpty()) globals[k] = v
+                                }
+                            }
+                            val resources = mutableListOf<String>()
+                            val rawRes = obj.optJSONArray("resources")
+                            if (rawRes != null) {
+                                for (idx in 0 until rawRes.length()) {
+                                    val r = rawRes.optString(idx, "")
+                                    if (r.isNotEmpty()) resources.add(r)
+                                }
+                            }
+                            payload = mapOf(
+                                "finalUrl" to obj.optString("href", webView.url ?: url),
+                                "title" to obj.optString("title", ""),
+                                "html" to if (html.length > MAX_HTML_CHARS) {
+                                    html.substring(0, MAX_HTML_CHARS)
+                                } else {
+                                    html
+                                },
+                                "videoSrc" to obj.optString("videoSrc", ""),
+                                "globals" to globals,
+                                "resources" to resources,
+                            )
+                        }
                     }
                 } catch (_: Exception) {
                 }
-                val hasData = html.contains("play_addr") ||
-                    html.contains("_ROUTER_DATA") ||
-                    html.contains("RENDER_DATA")
-                if (hasData || System.currentTimeMillis() >= deadline) {
-                    val capped =
-                        if (html.length > MAX_HTML_CHARS) html.substring(0, MAX_HTML_CHARS) else html
-                    finish(mapOf("finalUrl" to href, "html" to capped), null, null)
+                val now = System.currentTimeMillis()
+                val shellEarlyExit = htmlLength > 0 && now - startedAt > 9_000
+                if (playable || shellEarlyExit || now >= deadline) {
+                    finish(payload, null, null)
                 } else {
                     mainHandler.postDelayed({ poll() }, 800)
                 }
@@ -148,10 +216,14 @@ class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHa
             }
         }
 
-        // 硬超时兜底：页面迟迟不触发 onPageFinished 时也回传/报错。
-        mainHandler.postDelayed({
-            if (!finished) poll()
-        }, timeoutMs)
+        // 兜底轮询：短链跳转链上 onPageFinished 可能只在中间页触发，
+        // 定时探针保证最终页也被读到；硬超时由 poll 内部判定。
+        fun tick() {
+            if (finished) return
+            poll()
+            mainHandler.postDelayed({ tick() }, 1_500)
+        }
+        mainHandler.postDelayed({ tick() }, 1_500)
 
         webView.loadUrl(url)
     }

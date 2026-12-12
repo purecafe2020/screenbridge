@@ -595,6 +595,11 @@ class S {
         'This Douyin video may have been deleted or made private; the page has no playable address.',
     '没能从抖音页面里提取到播放地址（页面结构可能已变化）。可以稍后重试，或在抖音里复制直链后粘贴播放。':
         'Could not extract a playable address from the Douyin page (its structure may have changed). Retry later, or copy a direct link in Douyin and paste it here.',
+    '抖音对这次访问弹出了验证码，App 内解析被风控拦下。稍等一会儿再试，或先在抖音 App 里打开这个视频再回来贴链接。':
+        'Douyin showed a captcha for this visit, so in-app parsing was blocked by risk control. Wait a while and retry, or open the video in the Douyin app first, then paste the link again.',
+    '抖音分享页只给了下载 App 的引导页，没有暴露播放地址。稍后重试，或在抖音里复制直链后粘贴播放。':
+        'The Douyin share page only offered an app-download landing page with no playable address. Retry later, or copy a direct link in Douyin and paste it here.',
+    '诊断：{d}': 'Diagnostics: {d}',
     '没有在这条链接里找到 BV 号，请贴完整的 B 站视频链接。':
         'No BV id found in this link. Paste a full Bilibili video link.',
     '这个视频不存在或不可见，可能已被删除或设为私密。':
