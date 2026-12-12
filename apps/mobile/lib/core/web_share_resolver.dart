@@ -1,0 +1,523 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+
+import 'hls_recorder.dart';
+import 'l10n.dart';
+import 'stream_resolver.dart';
+import 'web_page.dart';
+
+/// 通用分享页解析器：X / Instagram / Facebook / Reddit / TikTok /
+/// Threads / Twitch 与快手 / 微博 / 小红书 / 西瓜 / 头条 / 皮皮虾 /
+/// 学习强国 / 央视频等平台的分享链接，统一走 App 内 WebView 打开
+/// 分享页、提取页面已暴露的播放地址（与抖音同一机制，见
+/// web_page.dart）。提取不到时自动转交用户配置的解析服务，
+/// 仍失败才如实报错并附诊断摘要。
+///
+/// 合规底线（与 docs/parsing-compliance.md 对应）：
+/// - 只打开用户主动粘贴的单个分享链接，不批量、不爬取；
+/// - 只提取页面自己暴露给访客/用户会话的播放地址：不伪造签名、
+///   不注入脚本、不读 Cookie、不绕登录墙/付费墙/地区限制；
+/// - 需要登录才能看的内容提取不到就如实说明，引导用户用自己的
+///   账号在官方 App 打开或配置自建解析服务（Cookie 在用户服务器）；
+/// - 优酷/爱奇艺/芒果TV/腾讯视频等 DRM/付费墙平台不在此认领，
+///   交解析服务/引导，不假装能解（见 docs/parsing-coverage.md）。
+class WebShareResolver implements StreamResolver {
+  const WebShareResolver();
+
+  static const mobileUa =
+      'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36';
+  static const desktopUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36';
+
+  @override
+  String get label => S.tr('平台分享链接');
+
+  @override
+  String get inputHint => S.tr('贴各平台视频分享链接');
+
+  @override
+  bool canHandle(String url) {
+    if (!webViewResolverSupported(
+        isAndroid: Platform.isAndroid, isWindows: Platform.isWindows)) {
+      return false;
+    }
+    return webSharePlatformFor(url) != null;
+  }
+
+  @override
+  Future<ResolvedStream> resolve(String url) async {
+    final target = url.trim();
+    final platform = webSharePlatformFor(target);
+    if (platform == null) {
+      throw StreamSourceException(S.tr('这个链接不属于已支持的平台分享页。'));
+    }
+    final uas = platform.preferDesktopUa
+        ? const [desktopUa, mobileUa]
+        : const [mobileUa, desktopUa];
+    WebPageData? lastPage;
+    Object? lastLoadError;
+    for (final ua in uas) {
+      final WebPageData page;
+      try {
+        page = await fetchWebPage(target, ua, const Duration(seconds: 20));
+      } on PlatformException catch (e) {
+        if (e.code == 'WEBVIEW2_MISSING') {
+          throw StreamSourceException(S.tr(
+            '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析分享链接。请安装微软 WebView2 Runtime 后重试；也可以在平台里复制直链后粘贴播放。',
+          ));
+        }
+        lastLoadError = e;
+        continue;
+      } catch (e) {
+        lastLoadError = e;
+        continue;
+      }
+      lastPage = page;
+      final video = extractWebShareVideo(page, platform);
+      if (video != null) {
+        var chosen = video.candidates.first;
+        // Reddit 的 og:video 是无声的 DASH 分离画面流；同 id 的
+        // HLSPlaylist 是音画合一清单，验证可达才用，否则回退原地址。
+        final hls = deriveRedditHlsUrl(chosen);
+        if (hls != null && await _isReachable(hls, platform)) {
+          chosen = hls;
+        }
+        return ResolvedStream(
+          channels: [
+            StreamChannel(
+              name: video.title.isNotEmpty
+                  ? video.title
+                  : S.tr('{p}视频', {'p': S.tr(platform.displayName)}),
+              url: chosen,
+              group: S.tr(platform.displayName),
+              headers: {
+                'Referer': platform.referer,
+                'User-Agent': ua,
+              },
+            ),
+          ],
+          sourceUrl: target,
+        );
+      }
+      // 明确不可恢复（已删除/验证码）不再换 UA 重试激怒风控。
+      final kind = classifyWebSharePage(page);
+      if (kind == WebSharePageKind.unavailable ||
+          kind == WebSharePageKind.captcha) {
+        break;
+      }
+    }
+    final failure = lastPage != null
+        ? StreamSourceException(_failureMessage(platform, lastPage))
+        : StreamSourceException(S.tr(
+            '{p}页面加载失败（{e}）。请检查网络后重试；也可以在平台里复制直链后粘贴播放。',
+            {
+              'p': S.tr(platform.displayName),
+              'e': lastLoadError is PlatformException
+                  ? (lastLoadError.message ?? lastLoadError.code)
+                  : '$lastLoadError',
+            },
+          ));
+    // App 内提取不到 → 转交用户自己的解析服务；没有配置或同样
+    // 失败才把诚实错误（含诊断）抛给用户。
+    return resolveViaBackendOrThrow(target, failure);
+  }
+
+  String _failureMessage(WebSharePlatform platform, WebPageData page) {
+    final kind = classifyWebSharePage(page);
+    final name = S.tr(platform.displayName);
+    final base = switch (kind) {
+      WebSharePageKind.loginWall => S.tr(
+          '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。',
+          {'p': name},
+        ),
+      WebSharePageKind.unavailable => S.tr(
+          '这个{p}内容可能已被删除或设为私密，页面里没有可播放地址。',
+          {'p': name},
+        ),
+      WebSharePageKind.captcha => S.tr(
+          '{p}对这次访问弹出了验证码，App 内解析被风控拦下。稍等一会儿再试，或先在{p}里打开这个内容再回来贴链接。',
+          {'p': name},
+        ),
+      WebSharePageKind.unknown => S.tr(
+          '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。',
+          {'p': name},
+        ),
+    };
+    final diag = WebPageDiagnostics.fromPage(page).format();
+    return '$base\n${S.tr('诊断：{d}', {'d': diag})}';
+  }
+
+  Future<bool> _isReachable(String url, WebSharePlatform platform) async {
+    try {
+      final head = await http.head(Uri.parse(url), headers: {
+        'Referer': platform.referer,
+        'User-Agent': desktopUa,
+      }).timeout(const Duration(seconds: 6));
+      if (head.statusCode == 200 || head.statusCode == 206) return true;
+      if (head.statusCode != 405 && head.statusCode != 403) return false;
+      final get = await http.get(Uri.parse(url), headers: {
+        'Referer': platform.referer,
+        'User-Agent': desktopUa,
+        'Range': 'bytes=0-0',
+      }).timeout(const Duration(seconds: 6));
+      return get.statusCode == 200 || get.statusCode == 206;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// 一个受支持的分享页平台（纯数据，可单测）。
+class WebSharePlatform {
+  const WebSharePlatform({
+    required this.id,
+    required this.displayName,
+    required this.hostHints,
+    required this.referer,
+    this.preferDesktopUa = false,
+  });
+
+  final String id;
+
+  /// 中文名（同时是 l10n key 与频道分组名）。
+  final String displayName;
+  final List<String> hostHints;
+  final String referer;
+  final bool preferDesktopUa;
+}
+
+const webSharePlatforms = <WebSharePlatform>[
+  // —— 国外 ——
+  WebSharePlatform(
+    id: 'x',
+    displayName: 'X',
+    hostHints: ['x.com', 'twitter.com'],
+    referer: 'https://x.com/',
+    preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'instagram',
+    displayName: 'Instagram',
+    hostHints: ['instagram.com'],
+    referer: 'https://www.instagram.com/',
+  ),
+  WebSharePlatform(
+    id: 'facebook',
+    displayName: 'Facebook',
+    hostHints: ['facebook.com', 'fb.watch', 'fb.com'],
+    referer: 'https://www.facebook.com/',
+    preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'reddit',
+    displayName: 'Reddit',
+    hostHints: ['reddit.com', 'redd.it'],
+    referer: 'https://www.reddit.com/',
+    preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'tiktok',
+    displayName: 'TikTok',
+    hostHints: ['tiktok.com'],
+    referer: 'https://www.tiktok.com/',
+  ),
+  WebSharePlatform(
+    id: 'threads',
+    displayName: 'Threads',
+    hostHints: ['threads.net', 'threads.com'],
+    referer: 'https://www.threads.net/',
+  ),
+  WebSharePlatform(
+    id: 'twitch',
+    displayName: 'Twitch',
+    hostHints: ['twitch.tv'],
+    referer: 'https://www.twitch.tv/',
+    preferDesktopUa: true,
+  ),
+  // —— 国内 ——
+  WebSharePlatform(
+    id: 'kuaishou',
+    displayName: '快手',
+    hostHints: ['kuaishou.com', 'gifshow.com'],
+    referer: 'https://www.kuaishou.com/',
+  ),
+  WebSharePlatform(
+    id: 'weibo',
+    displayName: '微博',
+    hostHints: ['weibo.com', 'weibo.cn'],
+    referer: 'https://weibo.com/',
+  ),
+  WebSharePlatform(
+    id: 'xiaohongshu',
+    displayName: '小红书',
+    hostHints: ['xiaohongshu.com', 'xhslink.com'],
+    referer: 'https://www.xiaohongshu.com/',
+  ),
+  WebSharePlatform(
+    id: 'ixigua',
+    displayName: '西瓜视频',
+    hostHints: ['ixigua.com'],
+    referer: 'https://www.ixigua.com/',
+    preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'toutiao',
+    displayName: '今日头条',
+    hostHints: ['toutiao.com'],
+    referer: 'https://www.toutiao.com/',
+  ),
+  WebSharePlatform(
+    id: 'pipix',
+    displayName: '皮皮虾',
+    hostHints: ['pipix.com'],
+    referer: 'https://h5.pipix.com/',
+  ),
+  WebSharePlatform(
+    id: 'xuexi',
+    displayName: '学习强国',
+    hostHints: ['xuexi.cn'],
+    referer: 'https://www.xuexi.cn/',
+    preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'yangshipin',
+    displayName: '央视频',
+    hostHints: ['yangshipin.cn'],
+    referer: 'https://www.yangshipin.cn/',
+    preferDesktopUa: true,
+  ),
+];
+
+/// 按域名判定分享页平台（纯函数）。抖音/B站/YouTube 有专用解析器，
+/// 不在这里认领；Vimeo 走官方直链引导。
+WebSharePlatform? webSharePlatformFor(String url) {
+  // 按 host 精确匹配（子串匹配会误伤：pipix.com 含 x.com/）。
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return null;
+  for (final p in webSharePlatforms) {
+    for (final domain in p.hostHints) {
+      if (host == domain || host.endsWith('.$domain')) return p;
+    }
+  }
+  return null;
+}
+
+class WebShareVideo {
+  const WebShareVideo({required this.candidates, this.title = ''});
+
+  /// 按偏好排序的候选播放地址（高清键在前）。
+  final List<String> candidates;
+  final String title;
+}
+
+enum WebSharePageKind { loginWall, unavailable, captcha, unknown }
+
+/// 页面分类（纯函数）：提取失败时给诚实原因。
+WebSharePageKind classifyWebSharePage(WebPageData page) {
+  final html = page.html;
+  final lower = html.toLowerCase();
+  if (html.contains('内容不存在') ||
+      html.contains('视频不存在') ||
+      html.contains('已被删除') ||
+      lower.contains('page not found') ||
+      lower.contains('this post is unavailable') ||
+      lower.contains('content unavailable') ||
+      lower.contains('video unavailable')) {
+    return WebSharePageKind.unavailable;
+  }
+  if (html.contains('验证码') ||
+      html.contains('滑块验证') ||
+      lower.contains('captcha') ||
+      page.finalUrl.contains('/checkpoint')) {
+    return WebSharePageKind.captcha;
+  }
+  if (page.finalUrl.contains('/login') ||
+      page.finalUrl.contains('accounts/login') ||
+      html.contains('登录后观看') ||
+      html.contains('请先登录') ||
+      lower.contains('log in to') ||
+      lower.contains('sign in to')) {
+    return WebSharePageKind.loginWall;
+  }
+  return WebSharePageKind.unknown;
+}
+
+/// 平台 JSON 里常见的播放地址键（高清在前）。只认页面自己暴露的
+/// 键值，不构造、不猜测地址（Reddit HLS 派生是唯一例外且需验证）。
+const webShareVideoKeys = <String>[
+  'playable_url_quality_hd',
+  'browser_native_hd_url',
+  'playable_url',
+  'browser_native_sd_url',
+  'playAddr',
+  'video_url',
+  'masterUrl',
+  'mp4Url',
+  'mp4_hd_url',
+  'stream_url',
+  'play_url',
+  'video_play_url',
+  'playback_url',
+  'streamUrl',
+  'hls_url',
+  'm3u8_url',
+  'mp4_sd_url',
+  'downloadAddr',
+];
+
+/// 从分享页数据提取播放地址（纯函数，可单测）：
+/// 平台 JSON 键 → og:video/twitter meta → JSON-LD contentUrl →
+/// <video> src → 页面已加载媒体资源 → 文本媒体地址扫描。
+WebShareVideo? extractWebShareVideo(
+    WebPageData page, WebSharePlatform platform) {
+  final texts = [page.html, ...page.globals.values];
+  final candidates = <String>[];
+  void add(String? raw) {
+    if (raw == null) return;
+    final url = unescapeWebUrl(raw);
+    if (!isPlayableMediaUrl(url)) return;
+    if (!candidates.contains(url)) candidates.add(url);
+  }
+
+  // 1) 平台 JSON 键（按高清优先的键序收集）
+  for (final key in webShareVideoKeys) {
+    final re = RegExp('"$key"\\s*:\\s*"([^"]+)"');
+    for (final text in texts) {
+      for (final m in re.allMatches(text)) {
+        add(m.group(1));
+      }
+    }
+  }
+  // 2) og:video / twitter:player:stream meta
+  for (final metaKey in [
+    'og:video:secure_url',
+    'og:video:url',
+    'og:video',
+    'twitter:player:stream',
+  ]) {
+    for (final text in texts) {
+      add(_metaContent(text, metaKey));
+    }
+  }
+  // 3) JSON-LD VideoObject contentUrl
+  for (final text in texts) {
+    for (final m
+        in RegExp(r'"contentUrl"\s*:\s*"([^"]+)"').allMatches(text)) {
+      add(m.group(1));
+    }
+  }
+  // 4) <video> 元素
+  add(page.videoSrc);
+  for (final text in texts) {
+    final m = RegExp(r'<video[^>]+src="([^"]+)"').firstMatch(text);
+    add(m?.group(1));
+  }
+  // 5) 页面已加载的媒体资源
+  for (final r in page.resources) {
+    add(r);
+  }
+  // 6) 文本扫描媒体地址（X 的 video.twimg.com 变体等）
+  final scanned = <String>[];
+  for (final text in texts) {
+    for (final m in RegExp(r'https?:\\?/\\?/[^"\\\s<>]+').allMatches(text)) {
+      final url = unescapeWebUrl(m.group(0)!);
+      if (isPlayableMediaUrl(url) && !scanned.contains(url)) {
+        scanned.add(url);
+      }
+    }
+  }
+  scanned.sort((a, b) => mediaUrlScore(b).compareTo(mediaUrlScore(a)));
+  for (final url in scanned) {
+    if (!candidates.contains(url)) candidates.add(url);
+  }
+
+  if (candidates.isEmpty) return null;
+  return WebShareVideo(
+    candidates: candidates,
+    title: extractWebShareTitle(page),
+  );
+}
+
+String? _metaContent(String html, String key) {
+  final m1 = RegExp(
+    '<meta[^>]+(?:property|name)="$key"[^>]+content="([^"]+)"',
+  ).firstMatch(html);
+  if (m1 != null) return m1.group(1);
+  final m2 = RegExp(
+    '<meta[^>]+content="([^"]+)"[^>]+(?:property|name)="$key"',
+  ).firstMatch(html);
+  return m2?.group(1);
+}
+
+/// 标题：og:title 优先，其次页面 title；截断防超长。
+String extractWebShareTitle(WebPageData page) {
+  var title = _metaContent(page.html, 'og:title')?.trim() ?? '';
+  if (title.isEmpty) title = page.title.trim();
+  title = title.replaceAll('&amp;', '&').replaceAll('&quot;', '"');
+  if (title.length > 80) title = '${title.substring(0, 80)}…';
+  return title;
+}
+
+/// 是否可直接播放的媒体地址（纯函数）：mp4/m3u8 或已知媒体 CDN
+/// 路径；排除图片/预览图/精灵图。
+bool isPlayableMediaUrl(String url) {
+  final u = url.toLowerCase();
+  if (!u.startsWith('http')) return false;
+  if (u.contains('.jpg') ||
+      u.contains('.jpeg') ||
+      u.contains('.png') ||
+      u.contains('.webp') ||
+      u.contains('.gif') ||
+      u.contains('.mp3') ||
+      u.contains('preview') ||
+      u.contains('thumbnail') ||
+      u.contains('/sprite')) {
+    return false;
+  }
+  final path = u.split('?').first;
+  if (path.endsWith('.mp4') || path.endsWith('.m3u8')) return true;
+  if (u.contains('.mp4?') || u.contains('.m3u8?')) return true;
+  // 无扩展名的已知媒体地址形态
+  return u.contains('video.twimg.com/') ||
+      u.contains('v.redd.it/') ||
+      u.contains('/aweme/v1/play');
+}
+
+/// 媒体地址排序分（纯函数）：URL 里带的码率/高度数字越大越优先
+/// （X 变体路径含码率，Reddit 含 DASH_720 等）。
+int mediaUrlScore(String url) {
+  var score = 0;
+  final bitrate =
+      RegExp(r'/vid/(?:avc1|h264)/(\d+)/').firstMatch(url)?.group(1);
+  if (bitrate != null) score += int.parse(bitrate) ~/ 1000;
+  for (final h in [2160, 1440, 1080, 720, 540, 480, 360, 270, 240]) {
+    if (url.contains('$h')) {
+      score += h;
+      break;
+    }
+  }
+  if (url.toLowerCase().contains('.m3u8')) score += 10;
+  return score;
+}
+
+/// Reddit 无声 DASH 画面流 → 音画合一 HLS 清单（纯函数）。
+/// 派生地址必须经可达性验证才用，失败回退原地址。
+String? deriveRedditHlsUrl(String url) {
+  final m = RegExp(r'^(https://v\.redd\.it/[A-Za-z0-9]+)/').firstMatch(url);
+  if (m == null) return null;
+  if (url.contains('HLSPlaylist')) return null;
+  return '${m.group(1)}/HLSPlaylist.m3u8';
+}
+
+/// 还原 JSON/HTML 转义（只还原编码，不改写地址本身）。
+String unescapeWebUrl(String u) => u
+    .replaceAll(r'\u002F', '/')
+    .replaceAll(r'\u002f', '/')
+    .replaceAll(r'\u0026', '&')
+    .replaceAll(r'\/', '/')
+    .replaceAll('&amp;', '&')
+    .trim();

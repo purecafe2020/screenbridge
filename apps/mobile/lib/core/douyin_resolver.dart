@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
-import 'douyin_web_windows.dart';
+import 'web_page.dart';
 import 'hls_recorder.dart';
 import 'l10n.dart';
 import 'stream_resolver.dart';
@@ -33,8 +33,6 @@ import 'stream_resolver.dart';
 /// - 登录墙、验证码、私密/已删除视频提取不到就如实报错，不绕过。
 class DouyinResolver implements StreamResolver {
   const DouyinResolver();
-
-  static const _channel = MethodChannel('screenbridge/douyin_web');
 
   static const mobileUa =
       'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
@@ -67,6 +65,23 @@ class DouyinResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    try {
+      return await _resolveInApp(url);
+    } on _DouyinFailure catch (e) {
+      // 登录墙/验证码/已删除：后端同样解不了，不转交、不激怒风控；
+      // 其余失败（壳页/结构变化/加载失败）转交用户自己的解析服务。
+      if (e.kind == DouyinPageKind.loginWall ||
+          e.kind == DouyinPageKind.captcha ||
+          e.kind == DouyinPageKind.unavailable) {
+        rethrow;
+      }
+      return resolveViaBackendOrThrow(url.trim(), e);
+    } on StreamSourceException catch (e) {
+      return resolveViaBackendOrThrow(url.trim(), e);
+    }
+  }
+
+  Future<ResolvedStream> _resolveInApp(String url) async {
     final target = url.trim();
     final plan = douyinAttemptPlan(target, douyinVideoIdFromUrl(target));
     DouyinPageData? lastPage;
@@ -115,7 +130,7 @@ class DouyinResolver implements StreamResolver {
       if (kind == DouyinPageKind.unavailable ||
           kind == DouyinPageKind.captcha ||
           kind == DouyinPageKind.loginWall) {
-        throw StreamSourceException(_failureMessage(kind, page));
+        throw _DouyinFailure(kind, _failureMessage(kind, page));
       }
       // unknown / appDownload：可能是瘦身壳页或落错页面形态，
       // 用最终 URL 里拿到的视频 id 补齐后续策略再试。
@@ -129,7 +144,7 @@ class DouyinResolver implements StreamResolver {
     if (lastPage != null) {
       final kind =
           classifyDouyinPage(lastPage.html, finalUrl: lastPage.finalUrl);
-      throw StreamSourceException(_failureMessage(kind, lastPage));
+      throw _DouyinFailure(kind, _failureMessage(kind, lastPage));
     }
     if (lastLoadError is PlatformException) {
       final e = lastLoadError;
@@ -191,6 +206,12 @@ class DouyinResolver implements StreamResolver {
   }
 }
 
+/// 带页面分类的抖音失败（决定是否转交解析服务）。
+class _DouyinFailure extends StreamSourceException {
+  const _DouyinFailure(this.kind, super.message);
+  final DouyinPageKind kind;
+}
+
 /// 一次解析尝试：目标 URL + UA 形态。
 class DouyinAttempt {
   const DouyinAttempt(this.url, this.userAgent);
@@ -224,88 +245,16 @@ String? douyinVideoIdFromUrl(String url) {
   return m?.group(1);
 }
 
-/// 桥回传的页面数据：渲染后 HTML + 只读探针拿到的页面自身数据。
-class DouyinPageData {
-  const DouyinPageData({
-    this.html = '',
-    this.finalUrl = '',
-    this.title = '',
-    this.videoSrc = '',
-    this.globals = const {},
-    this.resources = const [],
-  });
+/// 抖音页面数据即通用分享页数据（见 web_page.dart）。
+typedef DouyinPageData = WebPageData;
 
-  final String html;
-  final String finalUrl;
-  final String title;
-
-  /// 页面 <video> 元素的 currentSrc（桌面页 XHR 渲染后的播放地址）。
-  final String videoSrc;
-
-  /// window 全局变量序列化文本：_ROUTER_DATA / RENDER_DATA /
-  /// __UNIVERSAL_DATA_FOR_REHYDRATION__（只读评估页面自身数据）。
-  final Map<String, String> globals;
-
-  /// 页面自己加载过的视频 CDN 资源 URL（performance 资源列表，
-  /// 只读观察，不发任何请求）。
-  final List<String> resources;
-
-  factory DouyinPageData.fromMap(Map<dynamic, dynamic>? map) {
-    if (map == null) return const DouyinPageData();
-    final globals = <String, String>{};
-    final rawGlobals = map['globals'];
-    if (rawGlobals is Map) {
-      rawGlobals.forEach((k, v) {
-        if (k is String && v is String && v.isNotEmpty) globals[k] = v;
-      });
-    }
-    final resources = <String>[];
-    final rawRes = map['resources'];
-    if (rawRes is List) {
-      for (final r in rawRes) {
-        if (r is String && r.isNotEmpty) resources.add(r);
-      }
-    }
-    String s(String key) => map[key] is String ? map[key] as String : '';
-    return DouyinPageData(
-      html: s('html'),
-      finalUrl: s('finalUrl'),
-      title: s('title'),
-      videoSrc: s('videoSrc'),
-      globals: globals,
-      resources: resources,
-    );
-  }
-}
-
-/// 按平台取分享页数据：Android 走原生 WebView 桥（MethodChannel），
-/// Windows 走 WebView2 隐藏加载。两边契约一致：轮询到可播放数据
-/// 出现、壳页稳定无数据、或硬超时后回传。
-Future<DouyinPageData> _fetchPage(DouyinAttempt attempt) async {
-  if (Platform.isWindows) {
-    return DouyinWebWindows.fetchPage(
-      attempt.url,
-      attempt.userAgent,
-      const Duration(seconds: 20),
-    );
-  }
-  final page = await DouyinResolver._channel
-      .invokeMapMethod<dynamic, dynamic>(
-        'fetchPage',
-        {
-          'url': attempt.url,
-          'timeoutMs': 20000,
-          'userAgent': attempt.userAgent,
-        },
-      )
-      .timeout(const Duration(seconds: 30));
-  return DouyinPageData.fromMap(page);
-}
+Future<DouyinPageData> _fetchPage(DouyinAttempt attempt) =>
+    fetchWebPage(attempt.url, attempt.userAgent, const Duration(seconds: 20));
 
 /// 抖音 App 内解析支持的平台（纯函数，可单测）。
 bool douyinResolverSupported(
         {required bool isAndroid, required bool isWindows}) =>
-    isAndroid || isWindows;
+    webViewResolverSupported(isAndroid: isAndroid, isWindows: isWindows);
 
 /// WebView2 运行时缺失的错误码判定（纯函数，可单测）。
 bool isWebView2MissingCode(String? code) => code == 'WEBVIEW2_MISSING';

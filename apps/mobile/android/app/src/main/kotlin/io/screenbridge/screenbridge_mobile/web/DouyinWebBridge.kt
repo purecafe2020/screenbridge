@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 抖音分享页加载桥（v0.19）。
+ * 分享页加载桥（v0.19 抖音首用，v0.20 泛化到各平台分享页）。
  *
  * 为什么需要它：抖音 Web 接口要求浏览器实时计算 a_bogus 签名，
  * 服务端模拟签名已被风控封死。这里只做一件事——用系统 WebView
@@ -35,24 +35,28 @@ class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHa
                 "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
         private const val MAX_HTML_CHARS = 1_500_000
 
-        // 只读探针：与 douyin_web_windows.dart 的 douyinProbeJs 同一份，
+        // 只读探针：与 web_page.dart 的 webPageProbeJs 同一份，
         // 两边改动必须同步。
         private const val PROBE_JS = """
 (function(){function cap(s,n){return s&&s.length>n?s.slice(0,n):(s||'');}
 function g(name){try{var v=window[name];if(v==null)return '';
 return cap(typeof v==='string'?v:JSON.stringify(v),600000);}catch(e){return '';}}
 var html=document.documentElement?document.documentElement.outerHTML:'';
-var v=document.querySelector('video');
-var vs=v?(v.currentSrc||v.src||''):'';
+var vs='';try{var vids=document.querySelectorAll('video');
+for(var i=0;i<vids.length;i++){var s=vids[i].currentSrc||vids[i].src||'';
+if(s.indexOf('http')===0){vs=s;break;}if(!vs)vs=s;}}catch(e){}
 var res=[];try{var es=performance.getEntriesByType('resource');
-for(var i=0;i<es.length;i++){var n=es[i].name;
-if(n.indexOf('douyinvod')>=0||n.indexOf('bytecdn')>=0||
-n.indexOf('/aweme/v1/play')>=0)res.push(n);}}catch(e){}
+for(var i=0;i<es.length;i++){var n=es[i].name;var l=n.toLowerCase();
+if(l.indexOf('.mp4')>=0||l.indexOf('.m3u8')>=0||
+l.indexOf('douyinvod')>=0||l.indexOf('bytecdn')>=0||
+l.indexOf('/aweme/v1/play')>=0||l.indexOf('video.twimg.com')>=0||
+l.indexOf('v.redd.it')>=0)res.push(n);}}catch(e){}
 var globals={_ROUTER_DATA:g('_ROUTER_DATA'),RENDER_DATA:g('RENDER_DATA'),
-__UNIVERSAL_DATA_FOR_REHYDRATION__:g('__UNIVERSAL_DATA_FOR_REHYDRATION__')};
-var playable=!!vs||html.indexOf('"play_addr"')>=0||
-(globals._ROUTER_DATA+globals.RENDER_DATA+
-globals.__UNIVERSAL_DATA_FOR_REHYDRATION__).indexOf('play_addr')>=0;
+__UNIVERSAL_DATA_FOR_REHYDRATION__:g('__UNIVERSAL_DATA_FOR_REHYDRATION__'),
+__INITIAL_STATE__:g('__INITIAL_STATE__'),__NEXT_DATA__:g('__NEXT_DATA__')};
+var all=html;for(var k in globals)all+=globals[k];
+var playable=(vs.indexOf('http')===0)||res.length>0||
+all.indexOf('"play_addr"')>=0||all.indexOf('og:video')>=0;
 return JSON.stringify({href:location.href,title:document.title||'',
 html:cap(html,1500000),videoSrc:vs,globals:globals,
 resources:res.slice(0,30),playable:playable});})()

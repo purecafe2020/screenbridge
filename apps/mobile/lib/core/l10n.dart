@@ -600,6 +600,32 @@ class S {
     '抖音分享页只给了下载 App 的引导页，没有暴露播放地址。稍后重试，或在抖音里复制直链后粘贴播放。':
         'The Douyin share page only offered an app-download landing page with no playable address. Retry later, or copy a direct link in Douyin and paste it here.',
     '诊断：{d}': 'Diagnostics: {d}',
+    // —— 通用平台分享页解析 ——
+    '平台分享链接': 'Platform share links',
+    '贴各平台视频分享链接': 'Paste a video share link from any platform',
+    '这个链接不属于已支持的平台分享页。':
+        'This link is not a supported platform share page.',
+    '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析分享链接。请安装微软 WebView2 Runtime 后重试；也可以在平台里复制直链后粘贴播放。':
+        'This Windows PC does not have the WebView2 Runtime installed, so share links cannot be parsed in-app. Install the Microsoft WebView2 Runtime and retry, or copy a direct link on the platform and paste it here.',
+    '{p}视频': '{p} video',
+    '{p}页面加载失败（{e}）。请检查网络后重试；也可以在平台里复制直链后粘贴播放。':
+        'Failed to load the {p} page ({e}). Check your network and retry, or copy a direct link on the platform and paste it here.',
+    '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。':
+        'This {p} content requires login, so in-app parsing cannot get a playable address. Open it with your own account on {p} first, then copy a direct link and paste it here; or configure your own parser service with your cookies on the server side.',
+    '这个{p}内容可能已被删除或设为私密，页面里没有可播放地址。':
+        'This {p} content may have been deleted or made private; the page has no playable address.',
+    '{p}对这次访问弹出了验证码，App 内解析被风控拦下。稍等一会儿再试，或先在{p}里打开这个内容再回来贴链接。':
+        '{p} showed a captcha for this visit, so in-app parsing was blocked by risk control. Wait a while and retry, or open the content on {p} first, then paste the link again.',
+    '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。':
+        'Could not extract a playable address from the {p} page (its structure may have changed, or the content does not expose a playable address to visitors). Retry later, or copy a direct link on {p} and paste it here.',
+    '快手': 'Kuaishou',
+    '微博': 'Weibo',
+    '小红书': 'Xiaohongshu',
+    '西瓜视频': 'Xigua Video',
+    '今日头条': 'Toutiao',
+    '皮皮虾': 'Pipixia',
+    '学习强国': 'Xuexi Qiangguo',
+    '央视频': 'Yangshipin',
     '没有在这条链接里找到 BV 号，请贴完整的 B 站视频链接。':
         'No BV id found in this link. Paste a full Bilibili video link.',
     '这个视频不存在或不可见，可能已被删除或设为私密。':

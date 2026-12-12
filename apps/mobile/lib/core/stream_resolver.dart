@@ -7,6 +7,7 @@ import 'douyin_resolver.dart';
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
+import 'web_share_resolver.dart';
 import 'youtube_resolver.dart';
 
 /// 一条链接解析后的结果：可播放地址 + 可选频道列表。
@@ -179,8 +180,11 @@ const List<String> socialShareHostHints = <String>[
 ];
 
 bool looksLikeSocialShare(String url) {
-  final u = url.toLowerCase();
-  return socialShareHostHints.any(u.contains);
+  // 按 host 精确匹配，避免 x.com 误伤 pipix.com 这类域名。
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return false;
+  return socialShareHostHints
+      .any((d) => host == d || host.endsWith('.$d'));
 }
 
 /// 解析服务（可选后端）：把分享链接交给用户配置的解析服务
@@ -393,11 +397,13 @@ class StreamResolvers {
   static const bilibili = BilibiliResolver();
   static const youtube = YoutubeResolver();
   static const douyin = DouyinResolver();
+  static const webShare = WebShareResolver();
   static const remote = RemoteParserResolver();
 
-  /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站（App 内直解，
-  /// 优先于解析服务：本机能解的就不发去任何第三方）→ YouTube（App 内直解，
-  /// 同样优先于解析服务）→ 解析服务
+  /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站/YouTube/抖音
+  /// （App 内直解，优先于解析服务：本机能解的就不发去任何第三方）→
+  /// 通用平台分享页（App 内 WebView 提取）→ 解析服务。
+  /// App 内解析失败时各解析器内部还会自动转交解析服务（回退链）。
   static const all = <StreamResolver>[
     m3u,
     platform,
@@ -405,6 +411,7 @@ class StreamResolvers {
     bilibili,
     youtube,
     douyin,
+    webShare,
     remote
   ];
 

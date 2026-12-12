@@ -38,6 +38,16 @@ class BilibiliResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    try {
+      return await _resolveInApp(url);
+    } on StreamSourceException catch (e) {
+      // App 内直解失败（风控/地区/只有 DASH 等）→ 转交用户自己的
+      // 解析服务再试；没有配置或同样失败才抛原始诚实错误。
+      return resolveViaBackendOrThrow(url, e);
+    }
+  }
+
+  Future<ResolvedStream> _resolveInApp(String url) async {
     var bvid = extractBvid(url);
     if (bvid == null && url.toLowerCase().contains('b23.tv')) {
       // 短链先在本机跟随跳转拿到真实地址，再提取 BV 号

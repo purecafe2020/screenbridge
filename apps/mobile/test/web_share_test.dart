@@ -1,0 +1,219 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/stream_resolver.dart';
+import 'package:screenbridge_mobile/core/web_page.dart';
+import 'package:screenbridge_mobile/core/web_share_resolver.dart';
+
+WebPageData page(String html,
+        {String finalUrl = '', String title = '', String videoSrc = ''}) =>
+    WebPageData(
+        html: html, finalUrl: finalUrl, title: title, videoSrc: videoSrc);
+
+void main() {
+  group('platform routing table', () {
+    test('foreign platforms claim their share domains', () {
+      expect(webSharePlatformFor('https://x.com/user/status/123')?.id, 'x');
+      expect(webSharePlatformFor('https://twitter.com/user/status/123')?.id,
+          'x');
+      expect(
+          webSharePlatformFor('https://www.instagram.com/reel/abc/')?.id,
+          'instagram');
+      expect(webSharePlatformFor('https://fb.watch/abc/')?.id, 'facebook');
+      expect(webSharePlatformFor('https://www.facebook.com/watch/?v=1')?.id,
+          'facebook');
+      expect(webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')
+          ?.id, 'reddit');
+      expect(webSharePlatformFor('https://v.redd.it/abc')?.id, 'reddit');
+      expect(webSharePlatformFor('https://www.tiktok.com/@u/video/1')?.id,
+          'tiktok');
+      expect(webSharePlatformFor('https://www.threads.net/@u/post/1')?.id,
+          'threads');
+      expect(webSharePlatformFor('https://www.twitch.tv/videos/1')?.id,
+          'twitch');
+    });
+
+    test('domestic platforms claim their share domains', () {
+      expect(webSharePlatformFor('https://v.kuaishou.com/abc')?.id,
+          'kuaishou');
+      expect(webSharePlatformFor('https://weibo.com/123/abc')?.id, 'weibo');
+      expect(webSharePlatformFor('https://www.xiaohongshu.com/explore/1')?.id,
+          'xiaohongshu');
+      expect(webSharePlatformFor('http://xhslink.com/abc')?.id,
+          'xiaohongshu');
+      expect(webSharePlatformFor('https://www.ixigua.com/123')?.id, 'ixigua');
+      expect(webSharePlatformFor('https://www.toutiao.com/video/1/')?.id,
+          'toutiao');
+      expect(webSharePlatformFor('https://h5.pipix.com/s/abc/')?.id, 'pipix');
+      expect(
+          webSharePlatformFor('https://www.xuexi.cn/lgpage/detail/index.html?id=1')
+              ?.id,
+          'xuexi');
+      expect(webSharePlatformFor('https://www.yangshipin.cn/video?type=0')
+          ?.id, 'yangshipin');
+    });
+
+    test('dedicated-resolver and DRM platforms are not claimed here', () {
+      expect(webSharePlatformFor('https://v.douyin.com/abc/'), isNull);
+      expect(webSharePlatformFor('https://www.bilibili.com/video/BV1'), isNull);
+      expect(webSharePlatformFor('https://youtu.be/abcdefghijk'), isNull);
+      expect(webSharePlatformFor('https://vimeo.com/123'), isNull);
+      expect(webSharePlatformFor('https://www.iqiyi.com/v_1.html'), isNull);
+      expect(webSharePlatformFor('https://v.qq.com/x/cover/1.html'), isNull);
+      expect(webSharePlatformFor('https://example.com/video/1'), isNull);
+    });
+
+    test('resolver order: webShare before remote backend', () {
+      const all = StreamResolvers.all;
+      expect(all.indexOf(StreamResolvers.webShare),
+          lessThan(all.indexOf(StreamResolvers.remote)));
+      expect(all.indexOf(StreamResolvers.douyin),
+          lessThan(all.indexOf(StreamResolvers.webShare)));
+    });
+  });
+
+  group('extraction per platform shape', () {
+    test('facebook playable_url_quality_hd beats sd', () {
+      final p = webSharePlatformFor('https://www.facebook.com/watch/?v=1')!;
+      final v = extractWebShareVideo(
+        page('{"playable_url":"https:\\/\\/scontent.fbcdn.net\\/sd.mp4",'
+            '"playable_url_quality_hd":"https:\\/\\/scontent.fbcdn.net\\/hd.mp4"}'),
+        p,
+      );
+      expect(v!.candidates.first, 'https://scontent.fbcdn.net/hd.mp4');
+    });
+
+    test('instagram video_url from embedded JSON', () {
+      final p = webSharePlatformFor('https://www.instagram.com/reel/a/')!;
+      final v = extractWebShareVideo(
+        page('{"video_url":"https://scontent.cdninstagram.com/v/reel.mp4?x=1"}'),
+        p,
+      );
+      expect(v!.candidates.first,
+          'https://scontent.cdninstagram.com/v/reel.mp4?x=1');
+    });
+
+    test('x twimg variants: highest bitrate first', () {
+      final p = webSharePlatformFor('https://x.com/u/status/1')!;
+      final v = extractWebShareVideo(
+        page('"variants":[{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/632000/360.mp4"},'
+            '{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/2176000/720.mp4"}]'),
+        p,
+      );
+      expect(v!.candidates.first, contains('2176000'));
+    });
+
+    test('reddit og:video + HLS derivation', () {
+      final p = webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')!;
+      final v = extractWebShareVideo(
+        page('<meta property="og:video" content="https://v.redd.it/abc123/DASH_720.mp4?source=fallback">'
+            '<meta property="og:title" content="A clip">'),
+        p,
+      );
+      expect(v!.candidates.first, contains('DASH_720'));
+      expect(v.title, 'A clip');
+      expect(deriveRedditHlsUrl(v.candidates.first),
+          'https://v.redd.it/abc123/HLSPlaylist.m3u8');
+      expect(deriveRedditHlsUrl('https://example.com/a.mp4'), isNull);
+    });
+
+    test('tiktok playAddr before downloadAddr', () {
+      final p = webSharePlatformFor('https://www.tiktok.com/@u/video/1')!;
+      final v = extractWebShareVideo(
+        page('{"playAddr":"https://v16.tiktokcdn.com/play.mp4",'
+            '"downloadAddr":"https://v16.tiktokcdn.com/dl.mp4"}'),
+        p,
+      );
+      expect(v!.candidates.first, 'https://v16.tiktokcdn.com/play.mp4');
+    });
+
+    test('xiaohongshu masterUrl, kuaishou mp4Url, weibo stream_url', () {
+      final xhs = webSharePlatformFor('https://www.xiaohongshu.com/explore/1')!;
+      expect(
+          extractWebShareVideo(
+                  page('{"masterUrl":"https://sns-video.xhscdn.com/a.mp4"}'),
+                  xhs)!
+              .candidates
+              .first,
+          'https://sns-video.xhscdn.com/a.mp4');
+      final ks = webSharePlatformFor('https://v.kuaishou.com/a')!;
+      expect(
+          extractWebShareVideo(
+                  page('{"mp4Url":"https://v.kuaishou.com/a.mp4"}'), ks)!
+              .candidates
+              .first,
+          'https://v.kuaishou.com/a.mp4');
+      final wb = webSharePlatformFor('https://weibo.com/1/a')!;
+      expect(
+          extractWebShareVideo(
+                  page('{"stream_url":"https://f.video.weibocdn.com/a.mp4"}'),
+                  wb)!
+              .candidates
+              .first,
+          'https://f.video.weibocdn.com/a.mp4');
+    });
+
+    test('xuexi/yangshipin generic m3u8 in page and video tag', () {
+      final xx = webSharePlatformFor('https://www.xuexi.cn/a')!;
+      final v = extractWebShareVideo(
+        page('<video src="https://vod.xuexi.cn/a/index.m3u8"></video>'),
+        xx,
+      );
+      expect(v!.candidates.first, 'https://vod.xuexi.cn/a/index.m3u8');
+    });
+
+    test('json-ld contentUrl and og:video meta', () {
+      final p = webSharePlatformFor('https://www.twitch.tv/videos/1')!;
+      final v = extractWebShareVideo(
+        page('<script type="application/ld+json">'
+            '{"@type":"VideoObject","contentUrl":"https://cdn.example.com/v.m3u8"}'
+            '</script>'),
+        p,
+      );
+      expect(v!.candidates.first, 'https://cdn.example.com/v.m3u8');
+    });
+
+    test('images and previews are never candidates', () {
+      final p = webSharePlatformFor('https://x.com/u/status/1')!;
+      final v = extractWebShareVideo(
+        page('<meta property="og:image" content="https://pbs.twimg.com/a.jpg">'
+            '"https://video.twimg.com/preview.mp4"'),
+        p,
+      );
+      expect(v, isNull);
+    });
+
+    test('empty page extracts nothing', () {
+      final p = webSharePlatformFor('https://x.com/u/status/1')!;
+      expect(extractWebShareVideo(page('<html>hello</html>'), p), isNull);
+    });
+  });
+
+  group('classification', () {
+    test('login wall / unavailable / captcha / unknown', () {
+      expect(
+          classifyWebSharePage(page('Log in to Instagram',
+              finalUrl: 'https://www.instagram.com/accounts/login/')),
+          WebSharePageKind.loginWall);
+      expect(classifyWebSharePage(page('内容不存在')),
+          WebSharePageKind.unavailable);
+      expect(classifyWebSharePage(page('请完成滑块验证')),
+          WebSharePageKind.captcha);
+      expect(classifyWebSharePage(page('<html>hi</html>')),
+          WebSharePageKind.unknown);
+    });
+  });
+
+  group('media url helpers', () {
+    test('isPlayableMediaUrl', () {
+      expect(isPlayableMediaUrl('https://a.com/v.mp4?x=1'), isTrue);
+      expect(isPlayableMediaUrl('https://a.com/v.m3u8'), isTrue);
+      expect(isPlayableMediaUrl('https://a.com/v.jpg'), isFalse);
+      expect(isPlayableMediaUrl('blob:https://a.com/1'), isFalse);
+      expect(isPlayableMediaUrl('https://a.com/watch?v=1'), isFalse);
+    });
+
+    test('unescapeWebUrl restores encoding only', () {
+      expect(unescapeWebUrl(r'https:\/\/a.com\/v.mp4?a=1\u0026b=2'),
+          'https://a.com/v.mp4?a=1&b=2');
+    });
+  });
+}
