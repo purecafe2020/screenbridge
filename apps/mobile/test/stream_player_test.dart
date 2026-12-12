@@ -44,4 +44,79 @@ void main() {
       expect(formatPlaybackTime(const Duration(seconds: -5)), '0:00');
     });
   });
+
+  group('mergePlaybackHeaders 播放头合并', () {
+    test('画面头与声音头合并，声音头覆盖同名', () {
+      final merged = mergePlaybackHeaders(
+        {'Referer': 'https://a/', 'User-Agent': 'ua-video'},
+        {'User-Agent': 'ua-audio'},
+      );
+      expect(merged, {'Referer': 'https://a/', 'User-Agent': 'ua-audio'});
+    });
+    test('键名大小写不敏感去重，不留重复 UA', () {
+      final merged = mergePlaybackHeaders(
+        {'user-agent': 'ua-1'},
+        {'User-Agent': 'ua-2'},
+      );
+      expect(merged.length, 1);
+      expect(merged.values.single, 'ua-2');
+    });
+    test('空输入返回空表', () {
+      expect(mergePlaybackHeaders(null, null), isEmpty);
+    });
+  });
+
+  group('splitPlaybackHeaders UA/Referer 走 mpv 属性', () {
+    test('UA 与 Referer 被拆出，其余留在 header-fields', () {
+      final split = splitPlaybackHeaders({
+        'User-Agent': 'ua',
+        'Referer': 'https://www.douyin.com/',
+        'X-Custom': '1',
+      });
+      expect(split.userAgent, 'ua');
+      expect(split.referrer, 'https://www.douyin.com/');
+      expect(split.rest, {'X-Custom': '1'});
+    });
+    test('大小写不敏感，referrer 拼法也认', () {
+      final split = splitPlaybackHeaders(
+          {'user-agent': 'ua', 'referrer': 'https://x/'});
+      expect(split.userAgent, 'ua');
+      expect(split.referrer, 'https://x/');
+      expect(split.rest, isEmpty);
+    });
+    test('无 UA/Referer 时为 null（播放器复位）', () {
+      final split = splitPlaybackHeaders(const {});
+      expect(split.userAgent, isNull);
+      expect(split.referrer, isNull);
+    });
+  });
+
+  group('formatPlaybackError 播放失败诊断', () {
+    test('403 归类 + 合流频道 + 主机，不含完整签名地址', () {
+      final msg = formatPlaybackError(
+        'Failed to open https://rr1.googlevideo.com/videoplayback?sig=secret. HTTP error 403 Forbidden',
+        url: 'https://rr1.googlevideo.com/videoplayback?sig=secret',
+        separateAudio: true,
+      );
+      expect(msg, contains('403'));
+      expect(msg, contains('合流频道'));
+      expect(msg, contains('rr1.googlevideo.com'));
+    });
+    test('404 与网络错误分别归类', () {
+      expect(
+          formatPlaybackError('HTTP error 404 Not Found',
+              url: 'https://cdn.example.com/a.mp4', group: '抖音'),
+          contains('404'));
+      expect(
+          formatPlaybackError('Connection timed out',
+              url: 'https://cdn.example.com/a.mp4'),
+          contains('连不上'));
+    });
+    test('未知错误保留原文截断', () {
+      final msg = formatPlaybackError('x' * 200,
+          url: 'https://cdn.example.com/a.mp4');
+      expect(msg, contains('播放器报错'));
+      expect(msg.length, lessThan(220));
+    });
+  });
 }

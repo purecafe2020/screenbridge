@@ -228,6 +228,25 @@ void main() {
           contains('/playwm/'));
     });
 
+    test('fallback is exposed original when derived chosen', () {
+      final video = DouyinVideo(
+        candidates: orderDouyinCandidates(
+            ['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=a'],
+            const []),
+        exposedUrls: {'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=a'},
+      );
+      // 首选派生无水印变体时，备选是页面暴露的带水印原地址
+      expect(
+          douyinFallbackCandidate(
+              video, 'https://aweme.snssdk.com/aweme/v1/play/?video_id=a'),
+          contains('/playwm/'));
+      // 首选已是唯一暴露地址时无备选
+      expect(
+          douyinFallbackCandidate(
+              video, 'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=a'),
+          isEmpty);
+    });
+
     test('exposed unwatermarked skips reachability check', () async {
       var checked = false;
       const video = DouyinVideo(

@@ -16,6 +16,7 @@ class StreamChannel {
     this.headers = const {},
     this.audioUrl = '',
     this.audioHeaders = const {},
+    this.fallbackUrl = '',
   });
 
   final String name;
@@ -36,6 +37,11 @@ class StreamChannel {
 
   /// 是否合流频道（画面/声音分离，播放时需外挂音轨）。
   bool get hasSeparateAudio => audioUrl.isNotEmpty;
+
+  /// 备选播放地址：[url] 在播放器里加载失败时自动改播这个
+  /// （如抖音派生无水印变体验证可达却被播放器请求拒绝时，
+  /// 回退页面原样暴露的带水印地址）。为空表示无备选。
+  final String fallbackUrl;
 
   /// 台标地址（EXTINF 的 tvg-logo），可空。
   final String logo;

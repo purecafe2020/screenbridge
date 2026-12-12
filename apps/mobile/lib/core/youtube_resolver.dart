@@ -64,7 +64,8 @@ class YoutubeResolver implements StreamResolver {
         lastFailure = e;
         continue;
       }
-      final outcome = tryParseYoutubePlayerResponse(json);
+      final outcome =
+          tryParseYoutubePlayerResponse(json, userAgent: client.userAgent);
       final stream = outcome.stream;
       if (stream != null) {
         if (stream.isPair) {
@@ -100,7 +101,15 @@ class YoutubeResolver implements StreamResolver {
             name: name,
             url: stream.url,
             group: 'YouTube',
+            // googlevideo 地址与签发客户端绑定：播放请求必须带
+            // 同一客户端 UA，否则 403（合流/合成流都一样）。
+            headers: stream.userAgent.isEmpty
+                ? const {}
+                : {'User-Agent': stream.userAgent},
             audioUrl: stream.audioUrl,
+            audioHeaders: stream.userAgent.isEmpty
+                ? const {}
+                : {'User-Agent': stream.userAgent},
           )
         ],
         sourceUrl: url,
@@ -162,12 +171,17 @@ class YoutubeStream {
     required this.qualityLabel,
     this.height = 0,
     this.audioUrl = '',
+    this.userAgent = '',
   });
   final String title;
   final String url;
   final String qualityLabel;
   final int height;
   final String audioUrl;
+
+  /// 签发这条流的 Innertube 客户端 UA；播放时必须原样带上，
+  /// googlevideo 会校验（UA 不符返回 403）。
+  final String userAgent;
 
   bool get isPair => audioUrl.isNotEmpty;
 }
@@ -201,15 +215,17 @@ class YoutubeParseOutcome {
 /// 解析 Innertube player 接口 JSON，取可播放流地址（纯函数，可单测）。
 /// 优先带声音的合成流；只有分离音视频流时取合流配对；
 /// 无权播放/凑不齐配对时如实抛错，绝不解密签名、绝不绕过。
-YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json) {
-  final outcome = tryParseYoutubePlayerResponse(json);
+YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json,
+    {String userAgent = ''}) {
+  final outcome = tryParseYoutubePlayerResponse(json, userAgent: userAgent);
   final stream = outcome.stream;
   if (stream != null) return stream;
   throw StreamSourceException(outcome.failureMessage);
 }
 
 /// outcome 版：失败不抛错，带分类返回，供多客户端重试决策。
-YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
+YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
+    {String userAgent = ''}) {
   final ps = json['playabilityStatus'] as Map<String, dynamic>?;
   final status = (ps?['status'] as String? ?? '').toUpperCase();
   if (status != 'OK') {
@@ -243,6 +259,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
         title: title.isEmpty ? 'YouTube' : title,
         url: hls,
         qualityLabel: S.tr('直播'),
+        userAgent: userAgent,
       ));
     }
     return YoutubeParseOutcome.fail(
@@ -296,7 +313,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
     // 没有合成流：试真合流配对（adaptiveFormats 里带直接 url 的
     // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
     // signatureCipher 等）才如实失败，转交解析服务。
-    final pair = selectAdaptivePair(sd, title);
+    final pair = selectAdaptivePair(sd, title, userAgent: userAgent);
     if (pair != null) return YoutubeParseOutcome.ok(pair);
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
@@ -309,6 +326,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
     url: url,
     qualityLabel: (best['qualityLabel'] as String?) ?? '',
     height: bestHeight,
+    userAgent: userAgent,
   ));
 }
 
@@ -322,7 +340,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
 /// （无 audioTrack 或 isDefault，避开 AI 配音轨），
 /// 同档优先 mp4a/aac，其次 opus，码率取高。
 /// 任一侧凑不齐返回 null，调用方如实失败/转交解析服务。
-YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title) {
+YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
+    {String userAgent = ''}) {
   final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
   Map<String, dynamic>? bestVideo;
   var bestVideoScore = -1;
@@ -375,6 +394,7 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title) {
     audioUrl: bestAudio['url'] as String,
     qualityLabel: label.isEmpty ? S.tr('合流') : '$label · ${S.tr('合流')}',
     height: height,
+    userAgent: userAgent,
   );
 }
 

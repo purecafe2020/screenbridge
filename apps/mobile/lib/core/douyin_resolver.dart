@@ -120,6 +120,9 @@ class DouyinResolver implements StreamResolver {
               url: chosen,
               group: S.tr('抖音'),
               headers: douyinPlaybackHeaders,
+              // 派生无水印变体 HEAD 可达 ≠ 播放器 GET 可播；
+              // 播放失败时自动回退页面原样暴露的地址再试。
+              fallbackUrl: douyinFallbackCandidate(video, chosen),
             ),
           ],
           sourceUrl: target,
@@ -339,6 +342,18 @@ Future<String> selectDouyinCandidate(
     if (video.exposedUrls.contains(candidate)) return candidate;
   }
   return video.candidates.first;
+}
+
+/// 播放失败时的备选地址（纯函数）：优先页面原样暴露、且不同于
+/// [chosen] 的候选（派生变体被播放器拒绝时回退带水印原地址；
+/// 已选暴露地址时换另一个 CDN 候选）。没有可用备选返回空串。
+String douyinFallbackCandidate(DouyinVideo video, String chosen) {
+  for (final candidate in video.candidates) {
+    if (candidate != chosen && video.exposedUrls.contains(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
 }
 
 enum DouyinPageKind { loginWall, unavailable, captcha, appDownload, unknown }

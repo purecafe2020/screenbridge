@@ -16,6 +16,7 @@ class PlayHistoryEntry {
     this.headers = const {},
     this.audioUrl = '',
     this.audioHeaders = const {},
+    this.fallbackUrl = '',
     this.positionSec = 0,
     this.durationSec = 0,
     this.updatedAt = 0,
@@ -30,6 +31,9 @@ class PlayHistoryEntry {
   /// 旧版本记录没有这两个字段，加载时按空处理，向后兼容。
   final String audioUrl;
   final Map<String, String> audioHeaders;
+
+  /// 播放失败备选地址（如抖音带水印原地址）；旧记录无此字段按空处理。
+  final String fallbackUrl;
   final int positionSec;
   final int durationSec;
   final int updatedAt; // epoch ms
@@ -41,6 +45,7 @@ class PlayHistoryEntry {
         'headers': headers,
         if (audioUrl.isNotEmpty) 'audioUrl': audioUrl,
         if (audioHeaders.isNotEmpty) 'audioHeaders': audioHeaders,
+        if (fallbackUrl.isNotEmpty) 'fallbackUrl': fallbackUrl,
         'pos': positionSec,
         'dur': durationSec,
         'at': updatedAt,
@@ -56,6 +61,7 @@ class PlayHistoryEntry {
         audioUrl: j['audioUrl'] as String? ?? '',
         audioHeaders: ((j['audioHeaders'] as Map?) ?? const {})
             .map((k, v) => MapEntry('$k', '$v')),
+        fallbackUrl: j['fallbackUrl'] as String? ?? '',
         positionSec: (j['pos'] as num?)?.toInt() ?? 0,
         durationSec: (j['dur'] as num?)?.toInt() ?? 0,
         updatedAt: (j['at'] as num?)?.toInt() ?? 0,
@@ -121,6 +127,7 @@ class PlayHistory {
     Map<String, String> headers = const {},
     String audioUrl = '',
     Map<String, String> audioHeaders = const {},
+    String fallbackUrl = '',
     required int positionSec,
     required int durationSec,
   }) async {
@@ -135,6 +142,7 @@ class PlayHistory {
         headers: headers,
         audioUrl: audioUrl,
         audioHeaders: audioHeaders,
+        fallbackUrl: fallbackUrl,
         positionSec: keep ? positionSec : 0,
         durationSec: durationSec,
         updatedAt: DateTime.now().millisecondsSinceEpoch,

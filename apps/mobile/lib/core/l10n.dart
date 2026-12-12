@@ -209,6 +209,25 @@ class S {
     '播放失败：{e}（地址失效或格式不支持时会出现）':
         'Playback failed: {e} (expired URL or unsupported format)',
     '播放控制失败：{e}': 'Playback control failed: {e}',
+    '清空地址': 'Clear address',
+    '首选地址播放失败，正在自动改播备选地址…':
+        'Primary URL failed, switching to the backup URL…',
+    '播放地址可能已过期，正在重新解析…':
+        'Playback URL may have expired, resolving again…',
+    '播放失败：{kind}（{type}，{host}）。诊断：{raw}':
+        'Playback failed: {kind} ({type}, {host}). Diagnostics: {raw}',
+    '服务器拒绝了播放请求（403，地址可能已过期或防盗链拦截）':
+        'Server refused playback (403, URL may have expired or hotlink protection)',
+    '播放地址不存在（404，内容可能已删除或地址已失效）':
+        'Playback URL not found (404, content may be deleted or URL expired)',
+    '连不上播放服务器（网络问题或地址已失效）':
+        'Cannot reach playback server (network issue or expired URL)',
+    '播放服务器证书校验失败': 'Playback server certificate check failed',
+    '播放器打不开这个地址（格式不支持或地址已失效）':
+        'Player cannot open this URL (unsupported format or expired URL)',
+    '播放器报错': 'Player error',
+    '合流频道': 'merged A/V channel',
+    '普通频道': 'channel',
     '共 {n} 个频道，点一个开始播放': '{n} channels, tap one to play',
     '共': 'Total',
     '个频道，点一个开始播放': 'channels, tap one to play',

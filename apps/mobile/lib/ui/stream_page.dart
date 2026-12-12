@@ -53,6 +53,7 @@ class StreamPage extends StatefulWidget {
 class _StreamPageState extends State<StreamPage>
     with WidgetsBindingObserver {
   final TextEditingController _urlCtrl = TextEditingController();
+  final FocusNode _urlFocus = FocusNode();
   StreamPlayer? _player;
   VideoController? _controller;
   HlsRecorder? _recorder;
@@ -91,6 +92,12 @@ class _StreamPageState extends State<StreamPage>
   Timer? _hideTimer; // 控制层自动隐藏
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  // 播放失败恢复：本次选频道是否已真正出画/出声、备选地址与
+  // 重新解析各只自动试一次，防错误流反复触发死循环。
+  bool _playbackStarted = false;
+  bool _fallbackTried = false;
+  bool _reResolveTried = false;
+  bool _recovering = false;
   bool _buffering = false;
   double _rate = 1.0;
   double? _dragValue; // 拖动进度条时的临时值（0~1）
@@ -201,6 +208,7 @@ class _StreamPageState extends State<StreamPage>
       _pushBgState();
     }));
     _subs.add(p.positionStream.listen((pos) {
+      if (pos > Duration.zero) _playbackStarted = true;
       if (!mounted) return;
       // 睡眠定时「播完本集」：接近结尾自动暂停
       if (_sleepAtEnd &&
@@ -221,9 +229,13 @@ class _StreamPageState extends State<StreamPage>
       }
     }));
     _subs.add(p.durationStream.listen((dur) {
+      if (dur > Duration.zero) _playbackStarted = true;
       if (!mounted) return;
       setState(() => _duration = dur);
     }));
+    // 播放器错误：不再黑屏沉默。未开始播放时先自动回退备选地址，
+    // 再不行重新解析一次拿新地址；都失败把诊断写进状态栏。
+    _subs.add(p.errorStream.listen(_onPlayerError));
     _subs.add(p.bufferingStream.listen((b) {
       if (!mounted) return;
       setState(() => _buffering = b);
@@ -281,6 +293,7 @@ class _StreamPageState extends State<StreamPage>
     _recorder?.stop();
     _player?.dispose();
     _urlCtrl.dispose();
+    _urlFocus.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -429,6 +442,9 @@ class _StreamPageState extends State<StreamPage>
       _resultPath = null;
       _previewIsVideo = false;
       _stats = null;
+      _playbackStarted = false;
+      _fallbackTried = false;
+      _reResolveTried = false;
     });
     try {
       final resolved = await resolver.resolve(url);
@@ -470,13 +486,15 @@ class _StreamPageState extends State<StreamPage>
       headers: channel.headers,
       audioUrl: channel.audioUrl,
       audioHeaders: channel.audioHeaders,
+      fallbackUrl: channel.fallbackUrl,
       positionSec: _position.inSeconds,
       durationSec: _duration.inSeconds,
     );
   }
 
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
-  Future<void> _selectChannel(StreamChannel c) async {
+  Future<void> _selectChannel(StreamChannel c,
+      {bool keepRecovery = false}) async {
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
       return;
@@ -496,6 +514,11 @@ class _StreamPageState extends State<StreamPage>
       _duration = Duration.zero;
       _rate = 1.0;
       _status = S.tr('正在连接「{name}」…', {'name': c.name});
+      _playbackStarted = false;
+      if (!keepRecovery) {
+        _fallbackTried = false;
+        _reResolveTried = false;
+      }
     });
     try {
       final audioOk = await player.open(
@@ -539,6 +562,71 @@ class _StreamPageState extends State<StreamPage>
         _status = S.tr('播放失败：{e}（地址失效或格式不支持时会出现）', {'e': '$e'});
       });
     }
+  }
+
+  /// 播放器报错处理：已经在播的只报诊断不打断；还没播起来时
+  /// 依次自动试备选地址、重新解析（地址过期 403 的常见解法），
+  /// 各一次；都失败把带诊断的失败原因写进状态栏供截图反馈。
+  Future<void> _onPlayerError(String error) async {
+    if (!mounted || _recovering) return;
+    final channel = _selected;
+    if (channel == null || !_playing) return;
+    final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
+    if (_playbackStarted) {
+      setState(() => _status = formatPlaybackError(error,
+          url: url,
+          separateAudio: channel.hasSeparateAudio,
+          group: channel.group));
+      return;
+    }
+    if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
+      _fallbackTried = true;
+      _recovering = true;
+      setState(() => _status = S.tr('首选地址播放失败，正在自动改播备选地址…'));
+      try {
+        await _selectChannel(
+          StreamChannel(
+            name: channel.name,
+            url: channel.fallbackUrl,
+            group: channel.group,
+            logo: channel.logo,
+            headers: channel.headers,
+          ),
+          keepRecovery: true,
+        );
+      } finally {
+        _recovering = false;
+      }
+      return;
+    }
+    final source = extractFirstUrl(_urlCtrl.text);
+    if (!_reResolveTried && source.startsWith('http')) {
+      _reResolveTried = true;
+      _recovering = true;
+      setState(() => _status = S.tr('播放地址可能已过期，正在重新解析…'));
+      try {
+        final resolver = StreamResolvers.detect(source);
+        final resolved = await resolver?.resolve(source);
+        if (!mounted) return;
+        if (resolved != null && resolved.channels.isNotEmpty) {
+          setState(() => _channels = resolved.channels);
+          await _selectChannel(resolved.channels.first, keepRecovery: true);
+          return;
+        }
+      } catch (_) {
+        // 重新解析也失败：落到下面的诊断呈现，不吞原始播放错误
+      } finally {
+        _recovering = false;
+      }
+      if (!mounted) return;
+    }
+    setState(() {
+      _playing = false;
+      _status = formatPlaybackError(error,
+          url: url,
+          separateAudio: channel.hasSeparateAudio,
+          group: channel.group);
+    });
   }
 
   /// 播放 / 暂停切换。暂停时仍可截图（定格画面更容易截到想要的帧）。
@@ -1963,11 +2051,25 @@ class _StreamPageState extends State<StreamPage>
           // 三合一：一个地址栏，自动识别来源（M3U / 平台直链 / 网盘直链）
           TextField(
             controller: _urlCtrl,
+            focusNode: _urlFocus,
             decoration: InputDecoration(
               labelText: S.tr('视频地址（自动识别）'),
               hintText: S.tr('粘贴 M3U、m3u8、mp4 或网盘/平台直链'),
               prefixIcon: const Icon(Icons.link),
+              // 一键清空旧地址，方便直接粘贴新链接
+              suffixIcon: _urlCtrl.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: S.tr('清空地址'),
+                      onPressed: () {
+                        _urlCtrl.clear();
+                        _urlFocus.requestFocus();
+                        setState(() {});
+                      },
+                    ),
             ),
+            onChanged: (_) => setState(() {}),
           ),
           // 历史记录：点一下填回地址栏，长按删除
           if (UrlHistory.items.isNotEmpty)

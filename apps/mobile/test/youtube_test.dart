@@ -339,6 +339,27 @@ tryParseYoutubePlayerResponse({
 YoutubeFailureKind.unavailable);
 });
 
+test('client user agent travels with muxed and pair streams', () {
+final muxed = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028, mp4a.40.2"', 'height': 720, 'qualityLabel': '720p', 'url': 'https://e/720.mp4'},
+],
+},
+}, userAgent: 'client-ua');
+expect(muxed.userAgent, 'client-ua');
+final pair = selectAdaptivePair({
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'qualityLabel': '1080p', 'url': 'https://e/v.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'url': 'https://e/a.m4a'},
+],
+}, 'x', userAgent: 'vr-ua');
+expect(pair?.userAgent, 'vr-ua');
+expect(pair?.isPair, isTrue);
+});
+
 test('client profiles cover the no-PO-token fallbacks in order', () {
 expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
 ['ANDROID', 'ANDROID_VR', 'WEB_EMBEDDED_PLAYER', 'IOS']);

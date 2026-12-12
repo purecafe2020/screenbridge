@@ -338,6 +338,7 @@ class _HomePageState extends State<HomePage> {
           headers: e.headers,
           audioUrl: e.audioUrl,
           audioHeaders: e.audioHeaders,
+          fallbackUrl: e.fallbackUrl,
         ),
       ),
     ));
