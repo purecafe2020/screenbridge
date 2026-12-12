@@ -22,9 +22,11 @@ import 'stream_resolver.dart';
 /// - 只解析用户主动粘贴的单条视频链接，不批量抓取、不爬频道/搜索；
 /// - playabilityStatus 非 OK（需登录、会员、年龄验证、私密/已删除）
 ///   时如实报错，不尝试任何绕过（不伪造身份、不借用他人 Cookie）；
-/// - 只取带声音的合成流（formats 里带直接 url 的 muxed 流）或
-///   直播的 hlsManifestUrl；只有分离音视频流时换客户端再试、
-///   再转交用户自己的解析服务，不解密签名、不硬拼合流；
+/// - 优先取带声音的合成流（formats 里带直接 url 的 muxed 流）或
+///   直播的 hlsManifestUrl；各客户端都只有分离音视频流时，取
+///   adaptiveFormats 里带直接 url 的画面流+声音流做真合流播放
+///   （播放器外挂音轨同播）；带 signatureCipher 的格式不解密、
+///   不取，连合流配对都凑不齐时才转交用户自己的解析服务；
 /// - 解析全程在本机直连 YouTube 公开接口，不经任何第三方服务器。
 class YoutubeResolver implements StreamResolver {
   const YoutubeResolver();
@@ -51,7 +53,8 @@ class YoutubeResolver implements StreamResolver {
           '没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
     final api = _YoutubeApi();
-    YoutubeStream? best;
+    YoutubeStream? bestMuxed;
+    YoutubeStream? bestPair;
     StreamSourceException? lastFailure;
     for (final client in youtubeClientProfiles) {
       final Map<String, dynamic> json;
@@ -64,25 +67,41 @@ class YoutubeResolver implements StreamResolver {
       final outcome = tryParseYoutubePlayerResponse(json);
       final stream = outcome.stream;
       if (stream != null) {
-        if (best == null || stream.height > best.height) best = stream;
+        if (stream.isPair) {
+          if (bestPair == null || stream.height > bestPair.height) {
+            bestPair = stream;
+          }
+        } else if (bestMuxed == null || stream.height > bestMuxed.height) {
+          bestMuxed = stream;
+        }
         // 拿到 360p 以上合成流就够播，不再逐个客户端耗时间；
-        // 只有更低清晰度时继续试，取各客户端里最好的。
-        if (best.height >= 360) break;
+        // 只有低清合成流或合流配对时继续试，合成流优先于合流。
+        if (bestMuxed != null && bestMuxed.height >= 360) break;
         continue;
       }
       lastFailure = StreamSourceException(outcome.failureMessage);
       // 明确不可播（已删除/私密等 ERROR）换客户端也不会变，
-      // 直接停；登录墙/无合成流则继续换客户端试。
+      // 直接停；登录墙/无可用流则继续换客户端试。
       if (outcome.failureKind == YoutubeFailureKind.unavailable) break;
     }
-    if (best != null) {
-      final stream = best;
+    // 决策：≥360p 合成流优先（管线最简单）；其次合流配对
+    // （清晰度通常远高于低清合成流）；再其次低清合成流。
+    final chosen = (bestMuxed != null && bestMuxed.height >= 360)
+        ? bestMuxed
+        : (bestPair ?? bestMuxed);
+    if (chosen != null) {
+      final stream = chosen;
       final name = stream.qualityLabel.isEmpty
           ? stream.title
           : '${stream.title} · ${stream.qualityLabel}';
       return ResolvedStream(
         channels: [
-          StreamChannel(name: name, url: stream.url, group: 'YouTube')
+          StreamChannel(
+            name: name,
+            url: stream.url,
+            group: 'YouTube',
+            audioUrl: stream.audioUrl,
+          )
         ],
         sourceUrl: url,
       );
@@ -133,18 +152,24 @@ String? extractYoutubeVideoId(String text) {
   return m?.group(1);
 }
 
-/// 解析出的可播放合成流（纯函数，可单测）。
+/// 解析出的可播放流（纯函数，可单测）。
+/// [audioUrl] 非空表示合流配对：[url] 是纯画面流、[audioUrl] 是
+/// 纯声音流，播放时外挂音轨同播；为空表示音画合一的合成流/直播。
 class YoutubeStream {
   const YoutubeStream({
     required this.title,
     required this.url,
     required this.qualityLabel,
     this.height = 0,
+    this.audioUrl = '',
   });
   final String title;
   final String url;
   final String qualityLabel;
   final int height;
+  final String audioUrl;
+
+  bool get isPair => audioUrl.isNotEmpty;
 }
 
 enum YoutubeFailureKind {
@@ -173,8 +198,9 @@ class YoutubeParseOutcome {
   final String failureMessage;
 }
 
-/// 解析 Innertube player 接口 JSON，取带声音的合成流地址（纯函数，可单测）。
-/// 没有合成流（只有分离音视频流 / 无权播放）时如实抛错，绝不硬拼、绝不绕过。
+/// 解析 Innertube player 接口 JSON，取可播放流地址（纯函数，可单测）。
+/// 优先带声音的合成流；只有分离音视频流时取合流配对；
+/// 无权播放/凑不齐配对时如实抛错，绝不解密签名、绝不绕过。
 YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json) {
   final outcome = tryParseYoutubePlayerResponse(json);
   final stream = outcome.stream;
@@ -267,9 +293,14 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
     }
   }
   if (best == null) {
+    // 没有合成流：试真合流配对（adaptiveFormats 里带直接 url 的
+    // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
+    // signatureCipher 等）才如实失败，转交解析服务。
+    final pair = selectAdaptivePair(sd, title);
+    if (pair != null) return YoutubeParseOutcome.ok(pair);
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
-      S.tr('YouTube 没有给出可直接播放的合成流：这个视频只有分离的音视频流。本工具不解密签名、不硬拼；配置自建解析服务后可自动转交处理。'),
+      S.tr('YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。'),
     );
   }
   final url = best['url'] as String;
@@ -279,6 +310,72 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json) {
     qualityLabel: (best['qualityLabel'] as String?) ?? '',
     height: bestHeight,
   ));
+}
+
+/// 从 adaptiveFormats 里选合流配对（纯函数，可单测）。
+///
+/// 画面流：只取带直接 url 的纯视频格式（signatureCipher 不解密），
+/// 偏好 ≤1080p 里最高的（设备解码与带宽平衡），同清晰度优先
+/// mp4/avc1（硬解兼容最好），其次 webm/vp9，av01 垫底；
+/// 只有 >1080p 时取其中最低的。
+/// 声音流：只取带直接 url 的纯音频格式，优先原声轨
+/// （无 audioTrack 或 isDefault，避开 AI 配音轨），
+/// 同档优先 mp4a/aac，其次 opus，码率取高。
+/// 任一侧凑不齐返回 null，调用方如实失败/转交解析服务。
+YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title) {
+  final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
+  Map<String, dynamic>? bestVideo;
+  var bestVideoScore = -1;
+  Map<String, dynamic>? bestAudio;
+  var bestAudioScore = -1;
+  for (final f in adaptive) {
+    if (f is! Map) continue;
+    final m = f.cast<String, dynamic>();
+    final url = m['url'] as String?;
+    if (url == null || url.isEmpty) continue; // 签名加密格式不取
+    final mime = (m['mimeType'] as String? ?? '').toLowerCase();
+    if (mime.contains('video/')) {
+      // 纯画面流的 codecs 只有视频 codec；带音频 codec 的不是分离流
+      if (mime.contains('mp4a') || mime.contains('opus')) continue;
+      final height = (m['height'] as num?)?.toInt() ?? 0;
+      if (height <= 0) continue;
+      // 清晰度分：≤1080 越高越好；>1080 越低越好（封顶惩罚）
+      final heightScore = height <= 1080 ? height : 1080 - (height - 1080);
+      final codecScore = mime.contains('avc1')
+          ? 3
+          : mime.contains('vp9') || mime.contains('vp09')
+              ? 2
+              : 1; // av01 等
+      final score = heightScore * 10 + codecScore;
+      if (score > bestVideoScore) {
+        bestVideoScore = score;
+        bestVideo = m;
+      }
+    } else if (mime.contains('audio/')) {
+      final track = m['audioTrack'];
+      final isOriginal = track is! Map || track['isDefault'] == true;
+      final codecScore = mime.contains('mp4a') ? 2 : 1; // opus 等垫底
+      final bitrate = (m['bitrate'] as num?)?.toInt() ?? 0;
+      // 原声轨压倒一切，其次 codec，最后码率（码率封顶防溢出权重）
+      final score =
+          (isOriginal ? 1 << 30 : 0) + codecScore * 1000000 + bitrate ~/ 1000;
+      if (score > bestAudioScore) {
+        bestAudioScore = score;
+        bestAudio = m;
+      }
+    }
+  }
+  if (bestVideo == null || bestAudio == null) return null;
+  final height = (bestVideo['height'] as num?)?.toInt() ?? 0;
+  final label = (bestVideo['qualityLabel'] as String?) ??
+      (height > 0 ? '${height}p' : '');
+  return YoutubeStream(
+    title: title.isEmpty ? 'YouTube' : title,
+    url: bestVideo['url'] as String,
+    audioUrl: bestAudio['url'] as String,
+    qualityLabel: label.isEmpty ? S.tr('合流') : '$label · ${S.tr('合流')}',
+    height: height,
+  );
 }
 
 /// Innertube 游客客户端配置。顺序按「给合成流的概率」排：

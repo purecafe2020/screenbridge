@@ -14,6 +14,8 @@ class PlayHistoryEntry {
     required this.name,
     this.logo = '',
     this.headers = const {},
+    this.audioUrl = '',
+    this.audioHeaders = const {},
     this.positionSec = 0,
     this.durationSec = 0,
     this.updatedAt = 0,
@@ -23,6 +25,11 @@ class PlayHistoryEntry {
   final String name;
   final String logo;
   final Map<String, String> headers;
+
+  /// 合流频道的独立声音轨（真合流）；为空表示音画合一。
+  /// 旧版本记录没有这两个字段，加载时按空处理，向后兼容。
+  final String audioUrl;
+  final Map<String, String> audioHeaders;
   final int positionSec;
   final int durationSec;
   final int updatedAt; // epoch ms
@@ -32,6 +39,8 @@ class PlayHistoryEntry {
         'name': name,
         'logo': logo,
         'headers': headers,
+        if (audioUrl.isNotEmpty) 'audioUrl': audioUrl,
+        if (audioHeaders.isNotEmpty) 'audioHeaders': audioHeaders,
         'pos': positionSec,
         'dur': durationSec,
         'at': updatedAt,
@@ -43,6 +52,9 @@ class PlayHistoryEntry {
         name: j['name'] as String? ?? '',
         logo: j['logo'] as String? ?? '',
         headers: ((j['headers'] as Map?) ?? const {})
+            .map((k, v) => MapEntry('$k', '$v')),
+        audioUrl: j['audioUrl'] as String? ?? '',
+        audioHeaders: ((j['audioHeaders'] as Map?) ?? const {})
             .map((k, v) => MapEntry('$k', '$v')),
         positionSec: (j['pos'] as num?)?.toInt() ?? 0,
         durationSec: (j['dur'] as num?)?.toInt() ?? 0,
@@ -107,6 +119,8 @@ class PlayHistory {
     required String name,
     String logo = '',
     Map<String, String> headers = const {},
+    String audioUrl = '',
+    Map<String, String> audioHeaders = const {},
     required int positionSec,
     required int durationSec,
   }) async {
@@ -119,6 +133,8 @@ class PlayHistory {
         name: name,
         logo: logo,
         headers: headers,
+        audioUrl: audioUrl,
+        audioHeaders: audioHeaders,
         positionSec: keep ? positionSec : 0,
         durationSec: durationSec,
         updatedAt: DateTime.now().millisecondsSinceEpoch,

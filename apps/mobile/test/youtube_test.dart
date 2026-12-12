@@ -238,19 +238,54 @@ isA<YoutubeResolver>(),
 });
 
 group('multi-client outcome classification', () {
-test('no muxed formats -> noMuxed kind (retry next client / backend)', () {
+test('no muxed but adaptive pair with urls -> merged A/V stream', () {
 final outcome = tryParseYoutubePlayerResponse({
 'playabilityStatus': {'status': 'OK'},
 'videoDetails': {'title': 'x', 'isLiveContent': false},
 'streamingData': {
 'formats': [],
 'adaptiveFormats': [
-{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/v.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'qualityLabel': '1080p', 'url': 'https://e/v.mp4'},
 {'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
 ],
 },
 });
+expect(outcome.failureKind, isNull);
+expect(outcome.stream!.isPair, isTrue);
+expect(outcome.stream!.url, 'https://e/v.mp4');
+expect(outcome.stream!.audioUrl, 'https://e/a.m4a');
+expect(outcome.stream!.height, 1080);
+expect(outcome.stream!.qualityLabel, contains('1080p'));
+});
+
+test('adaptive formats without urls (ciphered) -> noMuxed, no deciphering',
+() {
+final outcome = tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [],
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'signatureCipher': 's=abc&url=https%3A%2F%2Fe%2Fv.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'signatureCipher': 's=def&url=https%3A%2F%2Fe%2Fa.m4a'},
+],
+},
+});
 expect(outcome.stream, isNull);
+expect(outcome.failureKind, YoutubeFailureKind.noMuxed);
+});
+
+test('adaptive pair missing audio side -> noMuxed', () {
+final outcome = tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [],
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 720, 'url': 'https://e/v.mp4'},
+],
+},
+});
 expect(outcome.failureKind, YoutubeFailureKind.noMuxed);
 });
 
@@ -307,6 +342,62 @@ YoutubeFailureKind.unavailable);
 test('client profiles cover the no-PO-token fallbacks in order', () {
 expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
 ['ANDROID', 'ANDROID_VR', 'WEB_EMBEDDED_PLAYER', 'IOS']);
+});
+});
+
+group('selectAdaptivePair 合流配对选择', () {
+Map<String, dynamic> sd(List<Map<String, dynamic>> adaptive) =>
+{'adaptiveFormats': adaptive};
+
+test('caps video at 1080p, prefers avc over vp9/av01 at same height', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/webm; codecs="vp9"', 'height': 2160, 'url': 'https://e/2160.webm'},
+{'mimeType': 'video/webm; codecs="vp9"', 'height': 1080, 'url': 'https://e/1080vp9.webm'},
+{'mimeType': 'video/mp4; codecs="av01.0.08M.08"', 'height': 1080, 'url': 'https://e/1080av1.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/1080avc.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.64001f"', 'height': 720, 'url': 'https://e/720.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'url': 'https://e/a.m4a'},
+]), 'x');
+expect(pair!.url, 'https://e/1080avc.mp4');
+expect(pair.height, 1080);
+});
+
+test('only >1080p video -> lowest above cap', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/mp4; codecs="avc1.640033"', 'height': 2160, 'url': 'https://e/2160.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.64002a"', 'height': 1440, 'url': 'https://e/1440.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+]), 'x');
+expect(pair!.url, 'https://e/1440.mp4');
+});
+
+test('audio prefers original track, then mp4a, then bitrate', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 720, 'url': 'https://e/v.mp4'},
+// AI 配音轨码率更高也不取
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 256000, 'url': 'https://e/dub.m4a', 'audioTrack': {'id': 'zh.1', 'isDefault': false}},
+{'mimeType': 'audio/webm; codecs="opus"', 'bitrate': 160000, 'url': 'https://e/a.webm'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'url': 'https://e/a.m4a'},
+]), 'x');
+expect(pair!.audioUrl, 'https://e/a.m4a');
+});
+
+test('muxed preferred over pair when both present', () {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [
+{'mimeType': 'video/mp4; codecs="avc1.64001f, mp4a.40.2"', 'height': 720, 'qualityLabel': '720p', 'url': 'https://e/muxed.mp4'},
+],
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/v.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+],
+},
+});
+expect(stream.isPair, isFalse);
+expect(stream.url, 'https://e/muxed.mp4');
 });
 });
 }

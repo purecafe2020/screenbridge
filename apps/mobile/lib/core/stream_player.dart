@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
@@ -21,10 +22,69 @@ class StreamPlayer {
     );
   }
 
+  /// 打开代次：快速切频道时让旧的合流音轨挂载流程自动作废，
+  /// 避免把上一条的声音轨挂到新画面上。
+  int _openGen = 0;
+
   /// 打开一个流地址并开始播放。master playlist 由 libmpv 自己选码率。
   /// [headers] 透传给 libmpv（如 B 站 CDN 要求的 Referer 防盗链头）。
-  Future<void> open(String url, {Map<String, String>? headers}) =>
-      player.open(Media(url, httpHeaders: headers));
+  ///
+  /// 真合流：[audioUrl] 非空时 [url] 是纯画面流，打开后以 libmpv
+  /// 外挂音轨（audio-add）挂上独立声音流同播，seek/倍速/熄屏由
+  /// libmpv 统一同步。[audioHeaders] 与 [headers] 合并透传
+  /// （libmpv 的 http-header-fields 是播放器级属性，音轨共用）。
+  /// 返回声音轨是否挂载成功：无需合流时恒 true；挂载失败返回
+  /// false，UI 必须如实提示，不能静默无声播放。
+  Future<bool> open(
+    String url, {
+    Map<String, String>? headers,
+    String audioUrl = '',
+    Map<String, String>? audioHeaders,
+  }) async {
+    final gen = ++_openGen;
+    final merged = <String, String>{
+      ...?headers,
+      ...?audioHeaders,
+    };
+    await player.open(Media(url, httpHeaders: merged.isEmpty ? null : merged));
+    if (audioUrl.isEmpty) return true;
+    return _attachExternalAudio(audioUrl, gen);
+  }
+
+  /// 等画面文件加载出轨信息后再 audio-add（文件未加载时 mpv 会
+  /// 拒绝外挂音轨），并以 mpv 实际轨列表验证挂载成功——
+  /// media_kit 的选中状态是乐观更新，不能当成功依据。
+  /// 纯画面流本身没有音频轨，轨列表出现音频轨即挂载成功。
+  Future<bool> _attachExternalAudio(String audioUrl, int gen) async {
+    bool audioPresent() => player.state.tracks.audio.isNotEmpty;
+    // 等文件加载（出现轨信息或时长）；超时也继续尝试挂载一次
+    final loadDeadline = DateTime.now().add(const Duration(seconds: 10));
+    while (DateTime.now().isBefore(loadDeadline)) {
+      if (gen != _openGen) return false;
+      if (player.state.tracks.video.isNotEmpty ||
+          player.state.duration > Duration.zero) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (gen != _openGen) return false;
+      try {
+        await player.setAudioTrack(
+          AudioTrack.uri(audioUrl, title: 'external-audio'),
+        );
+      } catch (_) {
+        // mpv 拒绝时下面轨列表验证会判失败，走重试/如实返回
+      }
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (DateTime.now().isBefore(deadline)) {
+        if (gen != _openGen) return false;
+        if (audioPresent()) return true;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+    return audioPresent();
+  }
 
   Future<void> play() => player.play();
   Future<void> pause() => player.pause();

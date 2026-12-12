@@ -14,6 +14,8 @@ class StreamChannel {
     this.logo = '',
     this.tvgId = '',
     this.headers = const {},
+    this.audioUrl = '',
+    this.audioHeaders = const {},
   });
 
   final String name;
@@ -23,6 +25,17 @@ class StreamChannel {
   /// 播放该频道时要附带的 HTTP 头（如防盗链 Referer）。
   /// 由解析器按来源填写，播放器透传；不含任何用户凭据。
   final Map<String, String> headers;
+
+  /// 合流播放的独立声音轨地址（真合流）：平台只给分离音视频流时
+  /// （如 YouTube adaptiveFormats），[url] 是纯画面流、这里是纯声音流，
+  /// 播放器以外挂音轨方式同播。为空表示 [url] 本身音画合一。
+  final String audioUrl;
+
+  /// 声音轨要附带的 HTTP 头（与 [headers] 合并后透传给播放器）。
+  final Map<String, String> audioHeaders;
+
+  /// 是否合流频道（画面/声音分离，播放时需外挂音轨）。
+  bool get hasSeparateAudio => audioUrl.isNotEmpty;
 
   /// 台标地址（EXTINF 的 tvg-logo），可空。
   final String logo;

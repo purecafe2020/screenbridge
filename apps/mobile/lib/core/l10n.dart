@@ -656,8 +656,21 @@ class S {
     '这个视频是直播，接口没有给出可播放的直播流。':
         'This is a live stream, but the API returned no playable live stream.',
     '直播': 'Live',
-    'YouTube 没有给出可直接播放的合成流：这个视频只有分离的音视频流。本工具不解密签名、不硬拼；配置自建解析服务后可自动转交处理。':
-        'YouTube returned no directly playable muxed stream: this video only has separate audio/video streams. This tool does not decipher signatures or force a merge; configure your own parser service and it will be handed off automatically.',
+    'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。':
+        'YouTube returned no directly playable stream: neither a muxed stream nor a pairable set of separate audio/video streams (signature-ciphered formats are not deciphered). Configure your own parser service and it will be handed off automatically.',
+    '合流': 'merged A/V',
+    '画面已播放，但合流声音轨加载失败（地址可能已过期），重新解析这条链接可重试':
+        'Video is playing, but the separate audio track failed to load (the address may have expired). Resolve the link again to retry.',
+    '合流声音轨加载失败，现在只有画面；重新解析链接可重试':
+        'Separate audio track failed to load; video only for now. Resolve the link again to retry.',
+    '这是合流播放源（画面与声音是两条流），录像只能录到无声画面，已拦下避免存出坏文件。截图可用；需要完整文件时，配置自建解析服务后重新解析可拿到音画合一的地址再下载。':
+        'This is a merged A/V source (video and audio are separate streams); recording would capture silent video, so it is blocked to avoid a broken file. Screenshots still work. For a complete file, resolve again via your self-hosted parser service to get a single audio+video address, then download.',
+    '合流播放源（画面与声音分离）不支持切片；截图可用。':
+        'Merged A/V sources (separate audio/video) do not support clipping; screenshots still work.',
+    '这是合流播放源（画面与声音是两条流），整文件下载只能下到无声画面，已拦下避免存出坏文件。配置自建解析服务后重新解析，可拿到音画合一的地址再下载。':
+        'This is a merged A/V source (video and audio are separate streams); a full-file download would be silent video, so it is blocked to avoid a broken file. Resolve again via your self-hosted parser service to get a single audio+video address, then download.',
+    '合流播放源（画面与声音分离）不支持转推；转推目前支持 HLS 直播源。':
+        'Merged A/V sources (separate audio/video) do not support relay; relay currently supports HLS live sources.',
     'YouTube 接口请求失败：HTTP {c}。': 'YouTube API request failed: HTTP {c}.',
     '连不上 YouTube 接口：{e}。请检查网络（海外站点常需代理）。':
         'Cannot reach the YouTube API: {e}. Check your network (overseas sites often need a proxy).',
@@ -668,8 +681,8 @@ class S {
         'Paste a video link (watch / youtu.be / Shorts); the app resolves a playable stream in-app.',
     '只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。':
         'Public videos only; content needing sign-in, membership or age verification is reported honestly — this tool does not bypass access controls.',
-    '取带声音的合成流；单个客户端只给分离流时会换客户端再试，仍不行且配置了自建解析服务时自动转交处理。':
-        'Muxed streams with audio; if one client only returns separate streams, other clients are tried, and with a self-hosted parser service configured the link is handed off automatically.',
+    '优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）；仍不行且配置了自建解析服务时自动转交处理。':
+        'Muxed streams with audio are preferred; when only separate audio/video streams exist they are played merged (two streams in sync); failing that, with a self-hosted parser service configured the link is handed off automatically.',
     // —— 一键分发队列 ——
     '可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。':
         'Select multiple platforms to prepare at once: captions adapt to each platform’s conventions and images get recommended-aspect variants.',

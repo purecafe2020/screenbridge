@@ -336,6 +336,8 @@ class _HomePageState extends State<HomePage> {
           url: e.url,
           logo: e.logo,
           headers: e.headers,
+          audioUrl: e.audioUrl,
+          audioHeaders: e.audioHeaders,
         ),
       ),
     ));

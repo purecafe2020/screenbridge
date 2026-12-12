@@ -13,6 +13,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../core/adb_bridge.dart';
 import '../core/background_audio.dart';
 import '../core/channel_fav.dart';
+import '../core/channel_features.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
@@ -376,7 +377,7 @@ class _StreamPageState extends State<StreamPage>
         const SizedBox(height: 10),
         Text(S.tr('只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。')),
         const SizedBox(height: 10),
-        Text(S.tr('取带声音的合成流；单个客户端只给分离流时会换客户端再试，仍不行且配置了自建解析服务时自动转交处理。')),
+        Text(S.tr('优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）；仍不行且配置了自建解析服务时自动转交处理。')),
         const SizedBox(height: 10),
         Text(S.tr('只播你有权保存的内容。'), style: const TextStyle(fontSize: 12)),
       ];
@@ -467,6 +468,8 @@ class _StreamPageState extends State<StreamPage>
       name: channel.name,
       logo: channel.logo,
       headers: channel.headers,
+      audioUrl: channel.audioUrl,
+      audioHeaders: channel.audioHeaders,
       positionSec: _position.inSeconds,
       durationSec: _duration.inSeconds,
     );
@@ -495,13 +498,23 @@ class _StreamPageState extends State<StreamPage>
       _status = S.tr('正在连接「{name}」…', {'name': c.name});
     });
     try {
-      await player.open(url, headers: c.headers.isEmpty ? null : c.headers);
+      final audioOk = await player.open(
+        url,
+        headers: c.headers.isEmpty ? null : c.headers,
+        audioUrl: c.audioUrl,
+        audioHeaders: c.audioHeaders.isEmpty ? null : c.audioHeaders,
+      );
       await player.play();
       if (!mounted) return;
       setState(() {
         _playing = true;
-        _status = S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name});
+        _status = audioOk
+            ? S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name})
+            : S.tr('画面已播放，但合流声音轨加载失败（地址可能已过期），重新解析这条链接可重试');
       });
+      if (!audioOk) {
+        _toast(S.tr('合流声音轨加载失败，现在只有画面；重新解析链接可重试'));
+      }
       _showControls();
       _pushBgState();
       // 直播切片缓冲：HLS 源在后台缓存最近分段，点「切片」截最近约 60 秒
@@ -795,6 +808,11 @@ class _StreamPageState extends State<StreamPage>
       _toast(S.tr('先点一个频道'));
       return;
     }
+    final block = channelFeatureBlockReason(channel, ChannelFeature.record);
+    if (block != null) {
+      _toast(block);
+      return;
+    }
     if (_recording) return;
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
     final recorder = HlsRecorder();
@@ -856,6 +874,14 @@ class _StreamPageState extends State<StreamPage>
   /// 直播切片（免费）：截取最近约 60 秒，进结果态走剪辑/分发。
   Future<void> _clipLastMinute() async {
     if (_clipping) return;
+    final selected = _selected;
+    if (selected != null) {
+      final block = channelFeatureBlockReason(selected, ChannelFeature.clip);
+      if (block != null) {
+        _toast(block);
+        return;
+      }
+    }
     if (!_clipBuffer.isRunning) {
       _toast(S.tr('切片目前支持 HLS 直播源；这个源可用「录像」手动截取'));
       return;
@@ -892,6 +918,11 @@ class _StreamPageState extends State<StreamPage>
       _toast(S.tr('先点一个频道'));
       return;
     }
+    final block = channelFeatureBlockReason(channel, ChannelFeature.relay);
+    if (block != null) {
+      _toast(block);
+      return;
+    }
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -912,6 +943,12 @@ class _StreamPageState extends State<StreamPage>
     }
     if (_selected == null) {
       _toast(S.tr('先点一个频道'));
+      return;
+    }
+    final block =
+        channelFeatureBlockReason(_selected!, ChannelFeature.record);
+    if (block != null) {
+      _toast(block);
       return;
     }
     if (_scheduleRemain > 0 || _recording) {
@@ -1010,6 +1047,11 @@ class _StreamPageState extends State<StreamPage>
   /// HLS 播放列表不是文件，如实引导走录像（同一条完整保存管线）。
   Future<void> _downloadChannel(StreamChannel c) async {
     if (_downloading || _recording) return;
+    final block = channelFeatureBlockReason(c, ChannelFeature.download);
+    if (block != null) {
+      _toast(block);
+      return;
+    }
     if (c.url.isEmpty) {
       _toast(S.tr('这个频道没有可下载的地址'));
       return;
@@ -2116,6 +2158,8 @@ class _StreamPageState extends State<StreamPage>
                     url: e.url,
                     logo: e.logo,
                     headers: e.headers,
+                    audioUrl: e.audioUrl,
+                    audioHeaders: e.audioHeaders,
                   )),
                   onLongPress: () async {
                     await PlayHistory.remove(e.url);
