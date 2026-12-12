@@ -27,7 +27,7 @@ ScreenBridge 的源流解析遵循以下边界，代码与产品行为均可核�
 |---|---|
 | 只解析用户粘贴的链接，不批量抓取 | 各 resolver 的 resolve() 只接受单条用户输入；B 站解析器不提供频道/搜索/批量入口，分集上限 20；YouTube 解析器只接受单条视频链接（watch / youtu.be / Shorts 等） |
 | 不碰 DRM | hls_recorder / stream_frame 对 SAMPLE-AES 等如实抛错；解析器不处理任何 DRM 方案 |
-| 不绕过付费墙/会员/地区限制 | B 站解析器只用游客身份（buvid 由公开指纹接口下发、仅存内存）；playurl 无 durl（需登录/大会员/付费）时如实报错，不伪造身份、不借用 Cookie；YouTube 解析器只用公开 Innertube 接口（多游客客户端依次重试：ANDROID/ANDROID_VR/WEB_EMBEDDED_PLAYER/IOS，无 API key、无登录态），playabilityStatus 非 OK（需登录/会员/年龄验证）或各客户端都无合成流时转交用户自己的解析服务、仍失败如实报错；不解密签名、不做音视频合流；直播只取接口给出的 hlsManifestUrl |
+| 不绕过付费墙/会员/地区限制 | B 站解析器只用游客身份（buvid 由公开指纹接口下发、仅存内存）；playurl 无 durl（需登录/大会员/付费）时如实报错，不伪造身份、不借用 Cookie；YouTube 解析器只用公开 Innertube 接口（多游客客户端依次重试：ANDROID/ANDROID_VR/WEB_EMBEDDED_PLAYER/IOS，无 API key、无登录态），playabilityStatus 非 OK（需登录/会员/年龄验证）或各客户端都无可用流时转交用户自己的解析服务、仍失败如实报错；不解密签名（signatureCipher 格式一律不取）；真合流播放只用接口直接给出的分离音视频流地址同播，不拼接、不改写地址；直播只取接口给出的 hlsManifestUrl |
 | 不代登录、不存凭据 | 全部解析器不要求用户输入任何平台账号密码；游客指纹不落盘、不跨启动；播放头只含公开防盗链 Referer/UA |
 | 带凭据的地址不发第三方 | RemoteParserResolver.canHandle 只认领明确的网盘/社交分享页域名；含凭据的播单走本地 M3U 解析（v0.14.0 回归修复） |
 | 本机能解的不外送 | detect 优先级：B 站、YouTube、抖音、通用平台分享页 App 内解析排在解析服务之前，本机直连 |
