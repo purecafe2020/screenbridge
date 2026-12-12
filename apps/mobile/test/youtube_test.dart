@@ -236,4 +236,77 @@ isA<YoutubeResolver>(),
 );
 });
 });
+
+group('multi-client outcome classification', () {
+test('no muxed formats -> noMuxed kind (retry next client / backend)', () {
+final outcome = tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [],
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/v.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+],
+},
+});
+expect(outcome.stream, isNull);
+expect(outcome.failureKind, YoutubeFailureKind.noMuxed);
+});
+
+test('video-only entry inside formats is not taken as muxed', () {
+final outcome = tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 720, 'url': 'https://e/vonly.mp4'},
+],
+},
+});
+expect(outcome.failureKind, YoutubeFailureKind.noMuxed);
+});
+
+test('only >720p muxed available -> still plays (lowest above cap)', () {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'formats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028, mp4a.40.2"', 'height': 1080, 'qualityLabel': '1080p', 'url': 'https://e/1080.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.640028, mp4a.40.2"', 'height': 1440, 'qualityLabel': '1440p', 'url': 'https://e/1440.mp4'},
+],
+},
+});
+expect(stream.url, 'https://e/1080.mp4');
+expect(stream.height, 1080);
+});
+
+test('live with hlsManifestUrl returns the HLS stream', () {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': '直播', 'isLiveContent': true},
+'streamingData': {'hlsManifestUrl': 'https://e/live.m3u8'},
+});
+expect(stream.url, 'https://e/live.m3u8');
+});
+
+test('login required and unavailable classify distinctly', () {
+expect(
+tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'LOGIN_REQUIRED'},
+}).failureKind,
+YoutubeFailureKind.loginRequired);
+expect(
+tryParseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'ERROR', 'reason': 'Video unavailable'},
+}).failureKind,
+YoutubeFailureKind.unavailable);
+});
+
+test('client profiles cover the no-PO-token fallbacks in order', () {
+expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
+['ANDROID', 'ANDROID_VR', 'WEB_EMBEDDED_PLAYER', 'IOS']);
+});
+});
 }

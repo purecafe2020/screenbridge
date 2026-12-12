@@ -627,18 +627,23 @@ class S {
     '这个视频不可播：{r}': 'This video is not playable: {r}',
     'YouTube 接口没有返回播放信息，解析停止。':
         'YouTube returned no playback info; parsing stopped.',
-    '这个视频是直播，直播流暂不支持解析。':
-        'This is a live stream; live streams are not supported yet.',
-    'YouTube 没有给出可直接播放的合成流：这个视频只有分离的音视频流，需要合流后才能带声播放，合流是二期。本工具不解密签名、不硬拼。':
-        'YouTube returned no directly playable muxed stream: this video only has separate audio/video streams, which need merging for playback with sound (merging is phase 2). This tool does not decipher signatures or force a merge.',
+    '这个视频是直播，接口没有给出可播放的直播流。':
+        'This is a live stream, but the API returned no playable live stream.',
+    '直播': 'Live',
+    'YouTube 没有给出可直接播放的合成流：这个视频只有分离的音视频流。本工具不解密签名、不硬拼；配置自建解析服务后可自动转交处理。':
+        'YouTube returned no directly playable muxed stream: this video only has separate audio/video streams. This tool does not decipher signatures or force a merge; configure your own parser service and it will be handed off automatically.',
     'YouTube 接口请求失败：HTTP {c}。': 'YouTube API request failed: HTTP {c}.',
+    '连不上 YouTube 接口：{e}。请检查网络（海外站点常需代理）。':
+        'Cannot reach the YouTube API: {e}. Check your network (overseas sites often need a proxy).',
+    '{m}（已自动转交你的解析服务，同样没有解析成功。）':
+        '{m} (Also handed off to your parser service automatically; it could not resolve it either.)',
     'YouTube（App 内直解）': 'YouTube (in-app)',
     '贴视频链接（watch / youtu.be / Shorts 都行），App 直接解析出可播放的画面。':
         'Paste a video link (watch / youtu.be / Shorts); the app resolves a playable stream in-app.',
     '只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。':
         'Public videos only; content needing sign-in, membership or age verification is reported honestly — this tool does not bypass access controls.',
-    '目前只取带声音的合成流（最高 720p）；只有分离音视频的高清流暂不支持合流，是二期。':
-        'Currently only muxed streams with audio (up to 720p); high-definition videos with separate audio/video streams are not merged yet (phase 2).',
+    '取带声音的合成流；单个客户端只给分离流时会换客户端再试，仍不行且配置了自建解析服务时自动转交处理。':
+        'Muxed streams with audio; if one client only returns separate streams, other clients are tried, and with a self-hosted parser service configured the link is handed off automatically.',
     // —— 一键分发队列 ——
     '可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。':
         'Select multiple platforms to prepare at once: captions adapt to each platform’s conventions and images get recommended-aspect variants.',

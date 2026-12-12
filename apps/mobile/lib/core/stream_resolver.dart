@@ -171,6 +171,11 @@ const List<String> socialShareHostHints = <String>[
   'douyin.com', 'kuaishou.com', 'bilibili.com', 'b23.tv',
   'xiaohongshu.com', 'xhslink.com', 'weibo.com', 'weibo.cn',
   'ixigua.com', 'toutiao.com', 'pipix.com',
+  'youtube.com', 'youtu.be', 'tiktok.com',
+  'x.com', 'twitter.com', 'instagram.com', 'facebook.com', 'fb.watch',
+  'reddit.com', 'redd.it', 'threads.net', 'twitch.tv',
+  'xuexi.cn', 'yangshipin.cn', 'v.qq.com', 'iqiyi.com', 'youku.com',
+  'mgtv.com',
 ];
 
 bool looksLikeSocialShare(String url) {
@@ -310,6 +315,32 @@ class RemoteParserResolver implements StreamResolver {
       return null;
     }
   }
+}
+
+
+/// 回退链：App 内解析失败时，若用户配置了自己的解析服务且链接属于
+/// 已知平台分享页，自动转交解析服务再试一次，而不是直接报错。
+/// 只转交已知平台域名——无扩展名播放列表（常内嵌凭据）永不外发。
+/// 解析服务也失败时，抛回 App 内原始错误并附带说明，不掩盖原因。
+Future<ResolvedStream> resolveViaBackendOrThrow(
+    String url, Object primaryError) async {
+  if (ParseBackend.configured && looksLikeSocialShare(url)) {
+    try {
+      return await const RemoteParserResolver().resolve(url);
+    } catch (_) {
+      // 落到下面抛原始错误
+    }
+  }
+  if (primaryError is StreamSourceException) {
+    if (ParseBackend.configured && looksLikeSocialShare(url)) {
+      throw StreamSourceException(S.tr(
+        '{m}（已自动转交你的解析服务，同样没有解析成功。）',
+        {'m': primaryError.message},
+      ));
+    }
+    throw primaryError;
+  }
+  throw StreamSourceException('$primaryError');
 }
 
 /// 从一段粘贴文本里截出第一个 http(s) 网址。各平台「分享」复制出来的

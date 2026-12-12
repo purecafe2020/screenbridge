@@ -376,7 +376,7 @@ class _StreamPageState extends State<StreamPage>
         const SizedBox(height: 10),
         Text(S.tr('只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。')),
         const SizedBox(height: 10),
-        Text(S.tr('目前只取带声音的合成流（最高 720p）；只有分离音视频的高清流暂不支持合流，是二期。')),
+        Text(S.tr('取带声音的合成流；单个客户端只给分离流时会换客户端再试，仍不行且配置了自建解析服务时自动转交处理。')),
         const SizedBox(height: 10),
         Text(S.tr('只播你有权保存的内容。'), style: const TextStyle(fontSize: 12)),
       ];
