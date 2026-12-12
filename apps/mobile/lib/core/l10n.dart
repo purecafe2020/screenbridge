@@ -585,6 +585,8 @@ class S {
     '贴抖音分享链接': 'Paste a Douyin share link',
     '抖音页面加载失败（{e}）。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。':
         'Failed to load the Douyin page ({e}). Check your network and retry, or copy a direct link in Douyin and paste it here.',
+    '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析抖音链接。请安装微软 WebView2 Runtime 后重试；也可以在抖音里复制直链后粘贴播放。':
+        'This Windows PC does not have the WebView2 Runtime installed, so Douyin links cannot be parsed in-app. Install the Microsoft WebView2 Runtime and retry, or copy a direct link in Douyin and paste it here.',
     '抖音页面加载超时。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。':
         'Loading the Douyin page timed out. Check your network and retry, or copy a direct link in Douyin and paste it here.',
     '这个抖音视频需要登录才能看，App 内解析拿不到播放地址。可以先在抖音 App 里打开确认能播，再复制直链粘贴到这里。':

@@ -23,6 +23,23 @@ void main() {
     });
   });
 
+  group('platform support', () {
+    test('claims Android and Windows only', () {
+      expect(douyinResolverSupported(isAndroid: true, isWindows: false),
+          isTrue);
+      expect(douyinResolverSupported(isAndroid: false, isWindows: true),
+          isTrue);
+      expect(douyinResolverSupported(isAndroid: false, isWindows: false),
+          isFalse);
+    });
+
+    test('webview2 missing code mapping', () {
+      expect(isWebView2MissingCode('WEBVIEW2_MISSING'), isTrue);
+      expect(isWebView2MissingCode('LOAD_FAILED'), isFalse);
+      expect(isWebView2MissingCode(null), isFalse);
+    });
+  });
+
   group('extractDouyinVideo', () {
     test('extracts from _ROUTER_DATA with title', () {
       final data = {

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'douyin_web_windows.dart';
 import 'hls_recorder.dart';
 import 'l10n.dart';
 import 'stream_resolver.dart';
@@ -40,22 +41,27 @@ class DouyinResolver implements StreamResolver {
 
   @override
   bool canHandle(String url) {
-    // WebView 桥只有 Android 实现；其他平台交回解析服务/引导，
-    // 不在这里认领后假装能解。
-    if (!Platform.isAndroid) return false;
+    // Android 走系统 WebView 桥，Windows 走 WebView2 隐藏加载；
+    // 其他平台交回解析服务/引导，不在这里认领后假装能解。
+    if (!douyinResolverSupported(
+        isAndroid: Platform.isAndroid, isWindows: Platform.isWindows)) {
+      return false;
+    }
     return isDouyinShareUrl(url);
   }
 
   @override
   Future<ResolvedStream> resolve(String url) async {
     final target = url.trim();
-    Map<dynamic, dynamic>? page;
+    final String html;
     try {
-      page = await _channel.invokeMapMethod<dynamic, dynamic>(
-        'fetchPage',
-        {'url': target, 'timeoutMs': 25000},
-      ).timeout(const Duration(seconds: 35));
+      html = await _fetchPageHtml(target);
     } on PlatformException catch (e) {
+      if (isWebView2MissingCode(e.code)) {
+        throw StreamSourceException(S.tr(
+          '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析抖音链接。请安装微软 WebView2 Runtime 后重试；也可以在抖音里复制直链后粘贴播放。',
+        ));
+      }
       throw StreamSourceException(S.tr(
         '抖音页面加载失败（{e}）。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。',
         {'e': e.message ?? e.code},
@@ -65,7 +71,6 @@ class DouyinResolver implements StreamResolver {
         '抖音页面加载超时。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。',
       ));
     }
-    final html = (page?['html'] as String?) ?? '';
     final extracted = extractDouyinVideo(html);
     if (extracted != null) {
       return ResolvedStream(
@@ -97,6 +102,31 @@ class DouyinResolver implements StreamResolver {
     }
   }
 }
+
+/// 按平台取分享页 HTML：Android 走原生 WebView 桥（MethodChannel），
+/// Windows 走 WebView2 隐藏加载。两边契约一致：轮询到页面数据出现
+/// 或硬超时后回传渲染后 HTML。
+Future<String> _fetchPageHtml(String target) async {
+  if (Platform.isWindows) {
+    return DouyinWebWindows.fetchPageHtml(
+        target, const Duration(seconds: 25));
+  }
+  final page = await DouyinResolver._channel
+      .invokeMapMethod<dynamic, dynamic>(
+        'fetchPage',
+        {'url': target, 'timeoutMs': 25000},
+      )
+      .timeout(const Duration(seconds: 35));
+  return (page?['html'] as String?) ?? '';
+}
+
+/// 抖音 App 内解析支持的平台（纯函数，可单测）。
+bool douyinResolverSupported(
+        {required bool isAndroid, required bool isWindows}) =>
+    isAndroid || isWindows;
+
+/// WebView2 运行时缺失的错误码判定（纯函数，可单测）。
+bool isWebView2MissingCode(String? code) => code == 'WEBVIEW2_MISSING';
 
 /// 是否抖音分享链接（不含 TikTok——TikTok 维持走解析服务，不扩大范围）。
 bool isDouyinShareUrl(String url) {
