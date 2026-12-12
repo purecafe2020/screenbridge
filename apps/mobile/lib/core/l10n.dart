@@ -686,6 +686,50 @@ class S {
     '抖音分享页只给了下载 App 的引导页，没有暴露播放地址。稍后重试，或在抖音里复制直链后粘贴播放。':
         'The Douyin share page only offered an app-download landing page with no playable address. Retry later, or copy a direct link in Douyin and paste it here.',
     '诊断：{d}': 'Diagnostics: {d}',
+    // —— 微信视频号解析 ——
+    '视频号': 'WeChat Channels',
+    '贴微信视频号分享链接': 'Paste a WeChat Channels share link',
+    '视频号视频': 'WeChat Channels video',
+    '登录腾讯元宝': 'Log in to Tencent Yuanbao',
+    '去登录': 'Log in',
+    '登录完成': 'Done logging in',
+    '在腾讯官方页面登录后，点右上角「登录完成」':
+        'After logging in on the official Tencent page, tap "Done logging in"',
+    '解析微信视频号需要借用腾讯元宝的解析能力：请用你自己的账号在腾讯官方页面登录一次。登录态只留在这台设备的浏览器会话里，App 不读取、不上传你的 Cookie；之后贴视频号链接即可解析播放/下载。只解你自己能看的公开内容，付费/私密内容不绕过。':
+        'Parsing WeChat Channels uses Tencent Yuanbao: log in once with your own account on the official Tencent page. Your session stays in this device\'s browser session — the app never reads or uploads your cookies. Then paste Channels links to play/download. Only public content you can view; paid/private content is never bypassed.',
+    '这台 Windows 电脑没有安装 WebView2 运行时，无法打开登录页。请安装微软 WebView2 Runtime 后重试。':
+        'This Windows PC does not have the WebView2 Runtime installed, so the login page cannot open. Install the Microsoft WebView2 Runtime and retry.',
+    '登录页打开失败：{e}': 'Failed to open the login page: {e}',
+    '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析视频号链接。请安装微软 WebView2 Runtime 后重试；也可以在微信里用官方保存后贴直链播放。':
+        'This Windows PC does not have the WebView2 Runtime installed, so Channels links cannot be parsed in-app. Install the Microsoft WebView2 Runtime and retry, or save via WeChat officially and paste a direct link.',
+    '视频号解析失败：连不上腾讯元宝页面（{e}）。请检查网络后重试。':
+        'Channels parsing failed: cannot reach Tencent Yuanbao ({e}). Check your network and retry.',
+    '视频号解析失败：连不上视频号接口（{e}）。请检查网络后重试。':
+        'Channels parsing failed: cannot reach the Channels API ({e}). Check your network and retry.',
+    '解析视频号需要先登录腾讯元宝（用你自己的账号，登录态只留在这台设备上）。登录后会自动重试。':
+        'Parsing Channels requires logging in to Tencent Yuanbao first (your own account; the session stays on this device). Parsing retries automatically after login.',
+    '腾讯元宝登录态已过期，需要重新登录（用你自己的账号）。登录后会自动重试。':
+        'Your Tencent Yuanbao session has expired; please log in again (your own account). Parsing retries automatically after login.',
+    '视频号解析失败：腾讯元宝没有返回可识别的结果（接口可能已变化）。可以稍后重试，或在微信里用官方保存。':
+        'Channels parsing failed: Yuanbao returned an unrecognized result (the API may have changed). Retry later, or save via WeChat officially.',
+    '视频号解析失败：腾讯元宝没有返回播放凭证（code={c}）。这个视频可能是付费/私密内容，或链接已过期；可以在微信里确认能播后再贴，或用官方保存。':
+        'Channels parsing failed: Yuanbao returned no playback credential (code={c}). The video may be paid/private or the link expired; confirm it plays in WeChat, then paste again, or save officially.',
+    '视频号解析失败：播放凭证不完整（接口可能已变化）。可以稍后重试，或在微信里用官方保存。':
+        'Channels parsing failed: incomplete playback credential (the API may have changed). Retry later, or save via WeChat officially.',
+    '视频号解析失败：视频号接口没有返回可识别的结果（HTTP {c}，接口可能已变化）。可以稍后重试，或在微信里用官方保存。':
+        'Channels parsing failed: the Channels API returned an unrecognized result (HTTP {c}; the API may have changed). Retry later, or save via WeChat officially.',
+    '这个视频号视频是付费/会员内容，App 内解析不绕过付费墙。请在微信里观看，或用官方保存。':
+        'This Channels video is paid/member content; in-app parsing never bypasses paywalls. Watch it in WeChat or save officially.',
+    '这个视频号视频是私密内容，App 内解析拿不到播放地址。请在微信里观看。':
+        'This Channels video is private; in-app parsing cannot get a playable address. Watch it in WeChat.',
+    '这个视频号视频可能已被删除或下架，拿不到播放地址。':
+        'This Channels video may have been deleted or taken down; no playable address.',
+    '这个视频号视频有地区限制，当前网络下拿不到播放地址（本工具不绕地区限制）。':
+        'This Channels video is region-restricted on the current network (this tool never bypasses region limits).',
+    '视频号播放凭证已失效或内容暂时无法播放。请重新复制分享链接再贴一次。':
+        'The Channels playback credential expired or the content is temporarily unavailable. Copy the share link again and paste it.',
+    '视频号解析失败：视频号接口没有返回播放地址（HTTP {c}{m}）。可能是付费/私密内容或接口已变化；可以在微信里确认能播后再贴，或用官方保存。':
+        'Channels parsing failed: the Channels API returned no playable address (HTTP {c}{m}). It may be paid/private content or the API changed; confirm it plays in WeChat, then paste again, or save officially.',
     // —— 通用平台分享页解析 ——
     '平台分享链接': 'Platform share links',
     '贴各平台视频分享链接': 'Paste a video share link from any platform',
@@ -1089,6 +1133,16 @@ class S {
     '源流可熄屏/后台播放（注册版，含睡眠定时、锁屏控制、断点续播）；电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Screen-off/background playback for streams (Pro, with sleep timer, lock-screen controls and resume); stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
     '电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
     '转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表': 'Relay currently supports HLS live sources; this URL is not an HLS playlist',
+    '全平台解析、合流播放与无人推流':
+        'All-platform parsing, merged playback & unattended streaming',
+    '解析覆盖 X/Facebook/Reddit/TikTok/快手/微博/小红书/西瓜/头条/学习强国等国内外平台（App 内 WebView 提取 + 自建解析服务兜底）；YouTube 分离音视频流真合流播放；循环播单无人推流直播、多通道同时推流、个人包装封面卡与片头片尾——源流解析 → 包装推流 → 无人直播一条链打通。':
+        'Parsing covers X/Facebook/Reddit/TikTok/Kuaishou/Weibo/Xiaohongshu/Xigua/Toutiao/Xuexi and more (in-app WebView extraction + self-hosted parser fallback); true merged playback for YouTube adaptive streams; loop-playlist unattended live streaming, multi-target push, personal branding cover cards and intro/outro — parse → brand → stream unattended, one chain.',
+    '播放与录制可靠性修复': 'Playback & recording reliability fixes',
+    'YouTube 证书校验与合流黑屏缓冲、Windows 海外 CDN 缓冲与播放 403 自动换形态恢复、X 等独立音轨平台录制/切片/转推无声修复；日韩国际流媒体（TVer/ABEMA/NHK 等）经解析服务覆盖，DRM 平台如实引导；阶梯式播放引导、缓冲进度条与按时间段定时录制。':
+        'YouTube TLS and merged-playback black-screen buffering, Windows overseas-CDN buffering and automatic 403 request-shape recovery, silent recording/clipping/relay on separate-audio platforms like X; JP/KR streaming (TVer/ABEMA/NHK…) via the parser service with honest DRM guidance; staged playback guidance, buffering progress and scheduled recording.',
+    '微信视频号 App 内解析': 'In-app WeChat Channels parsing',
+    '贴视频号分享链接直接解析播放/下载：用自己的腾讯元宝登录态（官方登录页，Cookie 不出设备）换播放凭证，本机解密代理出明文 MP4。只解自己能看的公开内容，付费/私密不绕过。':
+        'Paste a WeChat Channels share link to play/download: your own Tencent Yuanbao session (official login page, cookies never leave the device) exchanges a playback credential, and a local decrypting proxy serves plain MP4. Only public content you can view; paid/private never bypassed.',
     '首页改版': 'Home redesign',
     '首页去掉分发工作台（分享图片/视频），换成自建配置入口（带连接状态探活）与最近播放快捷；「源流录制」改名「源流解析·播放」。分发流程仍可从捕获结果与作品墙进入。': 'Home drops the distribution workbench (share photo/video) for a self-host setup entry with live connection status and a recently-played shortcut; "Stream capture" is renamed "Parse & play streams". Distribution remains reachable from capture results and the works wall.',
   };
