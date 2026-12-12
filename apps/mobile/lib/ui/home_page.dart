@@ -1,20 +1,21 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../core/adb_bridge.dart';
 import '../core/disclaimer.dart';
+import '../core/hls_recorder.dart';
+import '../core/parse_backend.dart';
+import '../core/play_history.dart';
+import '../core/stream_player.dart';
 import '../core/updater.dart';
-import '../core/watermark.dart';
 import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
 import 'profile_page.dart';
+import 'self_host_guide.dart';
 import 'settings_page.dart';
-import 'share_flow.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
 
@@ -34,12 +35,17 @@ class _HomePageState extends State<HomePage> {
   String? _status;
   Timer? _poll;
 
+  /// 自建解析后端探活结果：null=未配置或还没查完，true/false 如实显示。
+  bool? _backendOnline;
+  bool _checkingBackend = false;
+
   @override
   void initState() {
     super.initState();
     // 启动即加载上次设备并自动发现，省掉用户等待 30 秒手动扫描
     _loadLastDevice();
     _scan();
+    _checkBackend();
     Disclaimer.shouldShow().then((show) {
       if (show && mounted) Disclaimer.show(context, onAccepted: () {});
     });
@@ -288,10 +294,52 @@ class _HomePageState extends State<HomePage> {
   // -------------------------------------------------------------------------
 
   /// 跳转到统一设置页（语言/授权/水印/客服）。
-  void _showSettings() {
-    Navigator.of(context).push(MaterialPageRoute(
+  Future<void> _showSettings() async {
+    await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => const SettingsPage(),
     ));
+    // 设置里可能改了解析服务地址，回来重新探活刷新状态
+    if (mounted) _checkBackend();
+  }
+
+  /// 自建解析后端探活（轻量 /health，3 秒超时）。未配置不查。
+  Future<void> _checkBackend() async {
+    if (!ParseBackend.configured) {
+      if (mounted) setState(() => _backendOnline = null);
+      return;
+    }
+    if (mounted) setState(() => _checkingBackend = true);
+    final ok = await ParseBackend.checkHealth();
+    if (!mounted) return;
+    setState(() {
+      _backendOnline = ok;
+      _checkingBackend = false;
+    });
+  }
+
+  /// 首页「自建配置」入口：未配置先看自建引导，已配置去设置改地址。
+  Future<void> _openSelfHost() async {
+    if (ParseBackend.configured) {
+      await _showSettings();
+    } else {
+      await showSelfHostGuide(context);
+      if (mounted) _checkBackend();
+    }
+  }
+
+  /// 首页最近播放直达源流页并自动续播；回来刷新列表（可能已删除/更新断点）。
+  Future<void> _openRecent(PlayHistoryEntry e) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => StreamPage(
+        initialChannel: StreamChannel(
+          name: e.name,
+          url: e.url,
+          logo: e.logo,
+          headers: e.headers,
+        ),
+      ),
+    ));
+    if (mounted) setState(() {});
   }
 
   Future<void> _manualConnect() async {
@@ -456,7 +504,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 两条主路径的直观入口：直连大屏 vs 源流录制。
+  /// 两条主路径的直观入口：直连大屏 vs 源流解析·播放。
+  /// 下方是实用入口：自建配置（带探活状态）+ 最近播放直达。
+  /// 原「分发工作台」（选相册图/视频分享）已移除——没人会特意进
+  /// 本 App 分享相册内容；分发流程仍可从捕获结果与作品墙进入。
   Widget _buildModeSelector() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -486,46 +537,22 @@ class _HomePageState extends State<HomePage> {
                 child: _modeCard(
                   icon: Icons.link,
                   color: const Color(0xFF3DDC97),
-                  title: S.tr('源流录制'),
-                  subtitle: S.tr('贴 M3U 地址，录原画'),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const StreamPage()),
-                  ),
+                  title: S.tr('源流解析·播放'),
+                  subtitle: S.tr('贴链接或 M3U，解析播放'),
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const StreamPage()),
+                    );
+                    // 源流页可能新增/更新最近播放，回来刷新
+                    if (mounted) setState(() {});
+                  },
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              S.tr('分发工作台'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: _modeCard(
-                  icon: Icons.image_outlined,
-                  color: Colors.orange,
-                  title: S.tr('分享图片'),
-                  subtitle: S.tr('选一张图，加水印拼卡片'),
-                  onTap: () => _onPick(isVideo: false),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _modeCard(
-                  icon: Icons.video_library_outlined,
-                  color: Colors.teal,
-                  title: S.tr('分享视频'),
-                  subtitle: S.tr('选一段视频，带文案分享'),
-                  onTap: () => _onPick(isVideo: true),
-                ),
-              ),
-            ],
-          ),
+          const SizedBox(height: 10),
+          _selfHostCard(),
+          if (PlayHistory.items.isNotEmpty) _recentRow(),
         ],
       ),
     );
@@ -565,51 +592,130 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 分发工作台：选图或选视频分开走，各自调用明确的 API（稳妥优先）。
-  /// 所有来源（电视/源流/系统截屏）最终都在相册，这里统一收口分发。
-  Future<void> _onPick({required bool isVideo}) async {
-    try {
-      final picker = ImagePicker();
-      final XFile? picked = isVideo
-          ? await picker.pickVideo(source: ImageSource.gallery)
-          : await picker.pickImage(source: ImageSource.gallery, imageQuality: 100);
-      if (picked == null) return;
-      final path = picked.path;
+  /// 自建配置入口：显示解析后端配置与探活状态（不假装已连接）。
+  Widget _selfHostCard() {
+    final configured = ParseBackend.configured;
+    final (dotColor, status) = !configured
+        ? (Colors.grey, S.tr('未配置，点此看自建引导'))
+        : _checkingBackend
+            ? (Colors.orange, S.tr('正在检查连接…'))
+            : _backendOnline == true
+                ? (Colors.green, S.tr('已连接 · {u}', {'u': ParseBackend.url}))
+                : _backendOnline == false
+                    ? (Colors.red, S.tr('连不上 · {u}', {'u': ParseBackend.url}))
+                    : (Colors.grey, ParseBackend.url);
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest
+          .withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: _openSelfHost,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              const Icon(Icons.dns_outlined, size: 24),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(S.tr('自建配置'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 15)),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                              color: dotColor, shape: BoxShape.circle),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (configured)
+                IconButton(
+                  tooltip: S.tr('重新检查'),
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: _checkingBackend ? null : _checkBackend,
+                ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-      Uint8List? thumbBytes;
-      String sharePath = path;
-
-      if (isVideo) {
-        // 视频：取首帧做作品墙缩略图（Windows 上没有解码桥，留空）
-        if (Platform.isAndroid) {
-          try {
-            final frame = await _api.decodeVideoFrame(path);
-            if (frame.isNotEmpty) thumbBytes = await File(frame).readAsBytes();
-          } catch (_) {}
-        }
-      } else {
-        // 图片：打水印，另存文件用于分发
-        final raw = await File(path).readAsBytes();
-        thumbBytes = await Watermark.apply(raw);
-        final out = File(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          'sb_share_${DateTime.now().millisecondsSinceEpoch}.png',
-        );
-        await out.writeAsBytes(thumbBytes);
-        sharePath = out.path;
-      }
-
-      if (!mounted) return;
-      ShareFlow.show(
-        context,
-        path: sharePath,
-        bytes: thumbBytes,
-        isVideo: isVideo,
-        source: S.tr('相册'),
-      );
-    } catch (e) {
-      _toast(S.tr('读取失败：{e}', {'e': '$e'}));
-    }
+  /// 最近播放横排（首页快捷）：点一下直达源流页续播，长按删除。
+  Widget _recentRow() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Row(
+              children: [
+                Icon(Icons.history,
+                    size: 14,
+                    color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 4),
+                Text(S.tr('最近播放'),
+                    style: Theme.of(context).textTheme.labelSmall),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: PlayHistory.items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final e = PlayHistory.items[i];
+                final label = e.positionSec > 0
+                    ? '${e.name} · ${formatPlaybackTime(Duration(seconds: e.positionSec))}'
+                    : e.name;
+                return InkWell(
+                  onTap: () => _openRecent(e),
+                  onLongPress: () async {
+                    await PlayHistory.remove(e.url);
+                    if (mounted) setState(() {});
+                  },
+                  child: Chip(
+                    avatar: const Icon(Icons.play_arrow, size: 16),
+                    label: Text(
+                      label.length > 24
+                          ? '${label.substring(0, 24)}…'
+                          : label,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 点「截图/录屏」卡片：有已保存设备就直接连，否则引导扫描

@@ -101,6 +101,14 @@ class S {
     '连电视，抓当前画面': 'Connect TV, capture current screen',
     '源流录制': 'Stream capture',
     '贴 M3U 地址，录原画': 'Paste M3U link, record original stream',
+    '源流解析·播放': 'Parse & play streams',
+    '贴链接或 M3U，解析播放': 'Paste a link or M3U to parse and play',
+    '自建配置': 'Self-host setup',
+    '未配置，点此看自建引导': 'Not configured — tap for the self-host guide',
+    '正在检查连接…': 'Checking connection…',
+    '已连接 · {u}': 'Connected · {u}',
+    '连不上 · {u}': 'Unreachable · {u}',
+    '重新检查': 'Re-check',
     '设备连接指南': 'Device connection guide',
     '重新扫描': 'Rescan',
     '配对新设备': 'Pair new device',
@@ -829,6 +837,8 @@ class S {
     '源流可熄屏/后台播放（注册版，含睡眠定时、锁屏控制、断点续播）；电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Screen-off/background playback for streams (Pro, with sleep timer, lock-screen controls and resume); stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
     '电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
     '转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表': 'Relay currently supports HLS live sources; this URL is not an HLS playlist',
+    '首页改版': 'Home redesign',
+    '首页去掉分发工作台（分享图片/视频），换成自建配置入口（带连接状态探活）与最近播放快捷；「源流录制」改名「源流解析·播放」。分发流程仍可从捕获结果与作品墙进入。': 'Home drops the distribution workbench (share photo/video) for a self-host setup entry with live connection status and a recently-played shortcut; "Stream capture" is renamed "Parse & play streams". Distribution remains reachable from capture results and the works wall.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

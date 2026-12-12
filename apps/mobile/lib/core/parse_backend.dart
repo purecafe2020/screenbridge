@@ -27,6 +27,35 @@ class ParseBackend {
     } catch (_) {}
   }
 
+  /// 健康检查地址：网关根路径无主页，/health 才是探活端点。
+  /// 用户填的地址可能带尾斜杠，统一收口避免双斜杠。
+  static String healthUrl(String base) {
+    var b = base.trim();
+    while (b.endsWith('/')) {
+      b = b.substring(0, b.length - 1);
+    }
+    return '$b/health';
+  }
+
+  /// 探活：GET /health 返回 200 视为在线。未配置直接返回 false；
+  /// 超时/连不上如实返回 false，不假装已连接。
+  static Future<bool> checkHealth({
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    if (!configured) return false;
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(Uri.parse(healthUrl(_url))).timeout(timeout);
+      final resp = await req.close().timeout(timeout);
+      await resp.drain<void>();
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// 保存；传空串 = 清除（回引导模式）。
   static Future<void> save(String url) async {
     _url = url.trim();

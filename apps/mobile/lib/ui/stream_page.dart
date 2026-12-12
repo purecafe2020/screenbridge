@@ -40,7 +40,10 @@ enum _MediaState { player, result }
 
 /// 源流：内嵌开源播放器真正播放 IPTV/HLS，看着画面决定截图还是录像。
 class StreamPage extends StatefulWidget {
-  const StreamPage({super.key});
+  const StreamPage({super.key, this.initialChannel});
+
+  /// 从首页「最近播放」直达时带入的频道：进页即播（带断点续播）。
+  final StreamChannel? initialChannel;
 
   @override
   State<StreamPage> createState() => _StreamPageState();
@@ -114,6 +117,12 @@ class _StreamPageState extends State<StreamPage>
     _initPlayer();
     _registerBgHandler();
     _showHelpIfFirstTime();
+    final initial = widget.initialChannel;
+    if (initial != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _selectChannel(initial);
+      });
+    }
   }
 
   /// 把通知栏/锁屏/耳机按键的指挥接到本页播放器。
