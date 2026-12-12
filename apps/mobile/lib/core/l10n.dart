@@ -828,6 +828,18 @@ class S {
     '退出全屏': 'Exit fullscreen',
     '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像':
         'Playing "{name}" — tap the picture for controls: fullscreen / screenshot / record',
+    '缓冲中「{name}」…': 'Buffering "{name}"…',
+    '自动清晰度': 'Auto quality',
+    '合流声音轨加载失败（地址可能已过期），画面缓冲中；重新解析这条链接可重试':
+        'Merged audio track failed to load (link may have expired); picture is buffering. Re-resolve the link to retry',
+    '高清流一直缓冲不出画，正在改用低清晰度重试…':
+        'HD stream keeps buffering with no picture; retrying at lower quality…',
+    'App 内流一直缓冲不出画，正在转交解析服务重试…':
+        'In-app stream keeps buffering with no picture; handing off to your parse service…',
+    '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；配置自建解析服务后可自动转交处理。':
+        'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later. A self-hosted parse service enables automatic hand-off.',
+    '原始流': 'the original stream',
+    '低清晰度/解析服务回退': 'lower-quality / parse-service fallback',
     '源流播放器化': 'Stream playback becomes a real player',
     '源流播放补齐完整播放器操作：全屏横屏、点画面出控制层（上下频道/进度/倍速）、双击快进快退、直播标记、播放常亮；捕获按钮移到窗口下方不挡画面；大屏自动双栏，左播放右频道。':
         'Full player controls for stream playback: fullscreen landscape, tap for controls (prev/next channel, seek, speed), double-tap seek, LIVE badge, screen stays awake; capture buttons moved below the window; wide screens get a two-pane layout.',

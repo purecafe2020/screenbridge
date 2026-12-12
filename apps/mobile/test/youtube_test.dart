@@ -361,8 +361,44 @@ expect(pair?.isPair, isTrue);
 });
 
 test('client profiles cover the no-PO-token fallbacks in order', () {
+// VISIONOS 首选（无 n 限速、地址认 open-ended 请求）；
+// ANDROID_VR 垫底（地址只认有界 Range，播放器拉流易黑屏缓冲）
 expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
-['ANDROID', 'ANDROID_VR', 'WEB_EMBEDDED_PLAYER', 'IOS']);
+['VISIONOS', 'ANDROID', 'IOS', 'WEB_EMBEDDED_PLAYER', 'ANDROID_VR']);
+expect(youtubeClientProfiles.first.clientId, '101');
+});
+
+test('VOD hlsManifestUrl preferred over adaptive pair', () {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'hlsManifestUrl': 'https://e/index.m3u8',
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/v.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+],
+},
+});
+expect(stream.url, 'https://e/index.m3u8');
+expect(stream.isPair, isFalse);
+});
+
+test('capped resolve skips HLS and caps pair height', () {
+final stream = parseYoutubePlayerResponse({
+'playabilityStatus': {'status': 'OK'},
+'videoDetails': {'title': 'x', 'isLiveContent': false},
+'streamingData': {
+'hlsManifestUrl': 'https://e/index.m3u8',
+'adaptiveFormats': [
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/1080.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.64001f"', 'height': 480, 'url': 'https://e/480.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+],
+},
+}, maxHeight: 480);
+expect(stream.url, 'https://e/480.mp4');
+expect(stream.height, 480);
 });
 });
 
@@ -401,6 +437,34 @@ final pair = selectAdaptivePair(sd([
 {'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'bitrate': 128000, 'url': 'https://e/a.m4a'},
 ]), 'x');
 expect(pair!.audioUrl, 'https://e/a.m4a');
+});
+
+test('usable avc beats higher vp9 (soft-decode stall guard)', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/webm; codecs="vp9"', 'height': 1080, 'url': 'https://e/1080vp9.webm'},
+{'mimeType': 'video/mp4; codecs="avc1.64001f"', 'height': 720, 'url': 'https://e/720avc.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+]), 'x');
+expect(pair!.url, 'https://e/720avc.mp4');
+});
+
+test('no usable avc -> vp9 capped at 720p', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/webm; codecs="vp9"', 'height': 1080, 'url': 'https://e/1080vp9.webm'},
+{'mimeType': 'video/webm; codecs="vp9"', 'height': 720, 'url': 'https://e/720vp9.webm'},
+{'mimeType': 'video/mp4; codecs="avc1.64000c"', 'height': 144, 'url': 'https://e/144avc.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+]), 'x');
+expect(pair!.url, 'https://e/720vp9.webm');
+});
+
+test('maxHeight caps pair selection', () {
+final pair = selectAdaptivePair(sd([
+{'mimeType': 'video/mp4; codecs="avc1.640028"', 'height': 1080, 'url': 'https://e/1080.mp4'},
+{'mimeType': 'video/mp4; codecs="avc1.64001e"', 'height': 360, 'url': 'https://e/360.mp4'},
+{'mimeType': 'audio/mp4; codecs="mp4a.40.2"', 'url': 'https://e/a.m4a'},
+]), 'x', maxHeight: 480);
+expect(pair!.url, 'https://e/360.mp4');
 });
 
 test('muxed preferred over pair when both present', () {

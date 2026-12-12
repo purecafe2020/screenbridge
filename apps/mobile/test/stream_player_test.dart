@@ -136,4 +136,48 @@ void main() {
       expect(msg.length, lessThan(220));
     });
   });
+
+  group('watchdogNextStage 播放看门狗回退', () {
+    PlaybackFallbackStage? next(
+      PlaybackFallbackStage stage, {
+      int elapsedSec = 11,
+      bool advanced = false,
+      bool canLower = true,
+      bool backend = true,
+    }) =>
+        watchdogNextStage(
+          stage: stage,
+          elapsed: Duration(seconds: elapsedSec),
+          positionAdvanced: advanced,
+          canLowerQuality: canLower,
+          backendConfigured: backend,
+        );
+
+    test('位置已推进永不触发', () {
+      expect(next(PlaybackFallbackStage.primary, advanced: true), isNull);
+    });
+    test('未到 10 秒不触发', () {
+      expect(next(PlaybackFallbackStage.primary, elapsedSec: 9), isNull);
+    });
+    test('回退顺序：限高 -> 解析服务 -> 如实报错', () {
+      expect(next(PlaybackFallbackStage.primary),
+          PlaybackFallbackStage.lowerQuality);
+      expect(next(PlaybackFallbackStage.lowerQuality),
+          PlaybackFallbackStage.backend);
+      expect(next(PlaybackFallbackStage.backend),
+          PlaybackFallbackStage.giveUp);
+      expect(next(PlaybackFallbackStage.giveUp), isNull);
+    });
+    test('不支持限高时跳过该级', () {
+      expect(next(PlaybackFallbackStage.primary, canLower: false),
+          PlaybackFallbackStage.backend);
+    });
+    test('没配解析服务时跳过该级', () {
+      expect(next(PlaybackFallbackStage.lowerQuality, backend: false),
+          PlaybackFallbackStage.giveUp);
+      expect(
+          next(PlaybackFallbackStage.primary, canLower: false, backend: false),
+          PlaybackFallbackStage.giveUp);
+    });
+  });
 }

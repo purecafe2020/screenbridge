@@ -18,6 +18,7 @@ import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
 import '../core/media_save.dart';
+import '../core/parse_backend.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
 import '../core/save_location.dart';
@@ -100,6 +101,14 @@ class _StreamPageState extends State<StreamPage>
   bool _tlsRetryTried = false;
   bool _recovering = false;
   bool _buffering = false;
+  // 播放看门狗：open 后 10 秒位置没推进（黑屏一直缓冲）就
+  // 自动降级回退（限高重解析 → 解析服务 → 如实报错），
+  // 绝不无限转圈。状态栏在真正出画前只说「缓冲中」。
+  Timer? _watchdogTimer;
+  PlaybackFallbackStage _fallbackStage = PlaybackFallbackStage.primary;
+  DateTime? _openStartedAt;
+  bool _positionAdvanced = false;
+  bool _awaitingFirstFrame = false;
   double _rate = 1.0;
   double? _dragValue; // 拖动进度条时的临时值（0~1）
   String _seekFlash = ''; // 双击快进/快退的瞬时提示
@@ -210,6 +219,21 @@ class _StreamPageState extends State<StreamPage>
     }));
     _subs.add(p.positionStream.listen((pos) {
       if (pos > Duration.zero) _playbackStarted = true;
+      // 真正出画的证据是位置推进：此前状态栏只说「缓冲中」，
+      // 推进后才说「正在播放」，看门狗随之解除。
+      if (pos > const Duration(milliseconds: 500) && !_positionAdvanced) {
+        _positionAdvanced = true;
+        _watchdogTimer?.cancel();
+        if (_awaitingFirstFrame && mounted) {
+          _awaitingFirstFrame = false;
+          final name = _selected?.name ?? '';
+          setState(() => _status = S.tr(
+              '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
+              {'name': name}));
+        } else {
+          _awaitingFirstFrame = false;
+        }
+      }
       if (!mounted) return;
       // 睡眠定时「播完本集」：接近结尾自动暂停
       if (_sleepAtEnd &&
@@ -272,6 +296,7 @@ class _StreamPageState extends State<StreamPage>
     _hideTimer?.cancel();
     _flashTimer?.cancel();
     _sleepTimer?.cancel();
+    _watchdogTimer?.cancel();
     unawaited(_clipBuffer.stop());
     // 注销媒体会话指挥并撤下通知（页面没了，通知不能留着指挥空气）
     final handler = bgAudioHandler;
@@ -496,7 +521,9 @@ class _StreamPageState extends State<StreamPage>
 
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
   Future<void> _selectChannel(StreamChannel c,
-      {bool keepRecovery = false, bool tlsVerify = true}) async {
+      {bool keepRecovery = false,
+      bool tlsVerify = true,
+      PlaybackFallbackStage? stage}) async {
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
       return;
@@ -517,12 +544,21 @@ class _StreamPageState extends State<StreamPage>
       _rate = 1.0;
       _status = S.tr('正在连接「{name}」…', {'name': c.name});
       _playbackStarted = false;
+      _positionAdvanced = false;
+      _awaitingFirstFrame = true;
+      _openStartedAt = DateTime.now();
+      if (stage != null) {
+        _fallbackStage = stage;
+      } else if (!keepRecovery) {
+        _fallbackStage = PlaybackFallbackStage.primary;
+      }
       if (!keepRecovery) {
         _fallbackTried = false;
         _reResolveTried = false;
         _tlsRetryTried = false;
       }
     });
+    _armWatchdog();
     try {
       final audioOk = await player.open(
         url,
@@ -535,9 +571,14 @@ class _StreamPageState extends State<StreamPage>
       if (!mounted) return;
       setState(() {
         _playing = true;
-        _status = audioOk
-            ? S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name})
-            : S.tr('画面已播放，但合流声音轨加载失败（地址可能已过期），重新解析这条链接可重试');
+        // 还没出画就只说缓冲中；位置推进后由位置监听改成
+        // 「正在播放」。音轨失败如实提示不等待。
+        _status = !audioOk
+            ? S.tr('合流声音轨加载失败（地址可能已过期），画面缓冲中；重新解析这条链接可重试')
+            : (_positionAdvanced
+                ? S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
+                    {'name': c.name})
+                : S.tr('缓冲中「{name}」…', {'name': c.name}));
       });
       if (!audioOk) {
         _toast(S.tr('合流声音轨加载失败，现在只有画面；重新解析链接可重试'));
@@ -560,11 +601,128 @@ class _StreamPageState extends State<StreamPage>
         }
       }
     } catch (e) {
+      _watchdogTimer?.cancel();
+      _awaitingFirstFrame = false;
       if (!mounted) return;
       setState(() {
         _playing = false;
         _status = S.tr('播放失败：{e}（地址失效或格式不支持时会出现）', {'e': '$e'});
       });
+    }
+  }
+
+  /// 播放看门狗：open 后每秒检查位置是否推进；10 秒没推进
+  /// （黑屏一直缓冲）按阶段自动回退：限高重解析（YouTube）
+  /// → 转交解析服务 → 如实报错停转圈。
+  void _armWatchdog() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _positionAdvanced || _recovering) {
+        if (_positionAdvanced) _watchdogTimer?.cancel();
+        return;
+      }
+      final started = _openStartedAt;
+      if (started == null) return;
+      final source = extractFirstUrl(_urlCtrl.text);
+      final next = watchdogNextStage(
+        stage: _fallbackStage,
+        elapsed: DateTime.now().difference(started),
+        positionAdvanced: _positionAdvanced,
+        canLowerQuality: const YoutubeResolver().canHandle(source),
+        backendConfigured: ParseBackend.configured,
+      );
+      if (next == null) return;
+      _watchdogTimer?.cancel();
+      unawaited(_runWatchdogFallback(next, source));
+    });
+  }
+
+  Future<void> _runWatchdogFallback(
+      PlaybackFallbackStage stage, String source) async {
+    if (!mounted || _recovering) return;
+    final channel = _selected;
+    _recovering = true;
+    try {
+      if (stage == PlaybackFallbackStage.lowerQuality) {
+        setState(() => _status =
+            S.tr('高清流一直缓冲不出画，正在改用低清晰度重试…'));
+        try {
+          final resolved =
+              await const YoutubeResolver().resolveCapped(source, 480);
+          if (!mounted) return;
+          if (resolved.channels.isNotEmpty) {
+            setState(() => _channels = resolved.channels);
+            await _selectChannel(resolved.channels.first,
+                keepRecovery: true, stage: stage);
+            return;
+          }
+        } catch (_) {
+          // 限高也拿不到：落到下一级（解析服务/如实报错）
+        }
+        if (!mounted) return;
+        _fallbackStage = stage;
+        _recovering = false;
+        await _runWatchdogFallback(
+          ParseBackend.configured
+              ? PlaybackFallbackStage.backend
+              : PlaybackFallbackStage.giveUp,
+          source,
+        );
+        return;
+      }
+      if (stage == PlaybackFallbackStage.backend) {
+        setState(
+            () => _status = S.tr('App 内流一直缓冲不出画，正在转交解析服务重试…'));
+        try {
+          final resolved =
+              await const RemoteParserResolver().resolve(source);
+          if (!mounted) return;
+          if (resolved.channels.isNotEmpty) {
+            setState(() => _channels = resolved.channels);
+            await _selectChannel(resolved.channels.first,
+                keepRecovery: true, stage: stage);
+            return;
+          }
+        } catch (_) {
+          // 解析服务也失败：落到如实报错
+        }
+        if (!mounted) return;
+        _fallbackStage = stage;
+        _recovering = false;
+        await _runWatchdogFallback(PlaybackFallbackStage.giveUp, source);
+        return;
+      }
+      // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段）
+      _awaitingFirstFrame = false;
+      try {
+        await _player?.pause();
+      } catch (_) {}
+      if (!mounted) return;
+      final url = channel == null
+          ? source
+          : (channel.url.isEmpty ? source : channel.url);
+      final host = Uri.tryParse(url)?.host ?? '-';
+      setState(() {
+        _playing = false;
+        _buffering = false;
+        _status = S.tr(
+            '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。'
+            '多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；'
+            '配置自建解析服务后可自动转交处理。',
+            {
+              'type': channel?.hasSeparateAudio == true
+                  ? S.tr('合流频道')
+                  : (channel?.group.isNotEmpty == true
+                      ? channel!.group
+                      : S.tr('普通频道')),
+              'host': host,
+              'stages': _fallbackStage == PlaybackFallbackStage.primary
+                  ? S.tr('原始流')
+                  : S.tr('低清晰度/解析服务回退'),
+            });
+      });
+    } finally {
+      _recovering = false;
     }
   }
 

@@ -19,8 +19,10 @@ class StreamPlayer {
   StreamPlayer() {
     player = Player(
       configuration: const PlayerConfiguration(
-        // HLS 直播不需要从头缓存，降低首帧延迟
-        bufferSize: 16 * 1024 * 1024,
+        // demuxer 前后缓冲：16MB 对 1080p 合流（画面+声音两条
+        // 连接）太小，googlevideo 限速下容易反复缓冲；32MB
+        // 平衡内存与抗抖动。
+        bufferSize: 32 * 1024 * 1024,
       ),
     );
   }
@@ -49,6 +51,7 @@ class StreamPlayer {
     bool tlsVerify = true,
   }) async {
     final gen = ++_openGen;
+    await _applyNetworkProperties();
     await _applyTlsProperties(tlsVerify);
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
@@ -61,6 +64,11 @@ class StreamPlayer {
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
     if (audioUrl.isEmpty) return true;
+    // 画面先播起来再挂音轨：挂载验证最长数秒，不能让画面
+    // 等声音（合流黑屏缓冲的体感来源之一）。
+    try {
+      await player.play();
+    } catch (_) {}
     final ok = await _attachExternalAudio(audioUrl, gen);
     if (!ok && gen == _openGen) {
       // 音轨挂不上也不能把画面卡住：确保画面继续播，UI 如实提示无声。
@@ -69,6 +77,34 @@ class StreamPlayer {
       } catch (_) {}
     }
     return ok;
+  }
+
+  /// 网络/缓冲属性（播放器级，每次 open 复位）：
+  /// - network-timeout：media_kit 默认 5 秒，googlevideo 等
+  ///   海外 CDN 首字节慢时会被误杀，放宽到 15 秒；
+  /// - stream-lavf-o reconnect：连接被掐时 ffmpeg 自动重连
+  ///   续传，而不是整条流死掉一直缓冲；
+  /// - cache-pause-initial=no + cache-pause-wait=1：有首帧就
+  ///   先出画，不等缓冲攒满（mpv 默认 cache-pause 会等）；
+  /// - demuxer-readahead-secs：预读更积极，抗限速抖动。
+  /// 属性写入失败不拖垮播放，由看门狗/错误诊断兜底。
+  Future<void> _applyNetworkProperties() async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    const props = <String, String>{
+      'network-timeout': '15',
+      'stream-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
+      'cache-pause-initial': 'no',
+      'cache-pause-wait': '1',
+      'demuxer-readahead-secs': '10',
+      'cache-secs': '60',
+    };
+    for (final e in props.entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
   }
 
   /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
@@ -115,7 +151,7 @@ class StreamPlayer {
   Future<bool> _attachExternalAudio(String audioUrl, int gen) async {
     bool audioPresent() => player.state.tracks.audio.isNotEmpty;
     // 等文件加载（出现轨信息或时长）；超时也继续尝试挂载一次
-    final loadDeadline = DateTime.now().add(const Duration(seconds: 6));
+    final loadDeadline = DateTime.now().add(const Duration(seconds: 4));
     while (DateTime.now().isBefore(loadDeadline)) {
       if (gen != _openGen) return false;
       if (player.state.tracks.video.isNotEmpty ||
@@ -133,7 +169,7 @@ class StreamPlayer {
       } catch (_) {
         // mpv 拒绝时下面轨列表验证会判失败，走重试/如实返回
       }
-      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
       while (DateTime.now().isBefore(deadline)) {
         if (gen != _openGen) return false;
         if (audioPresent()) return true;
@@ -310,4 +346,51 @@ String formatPlaybackError(
     'host': host.isEmpty ? '-' : host,
     'raw': clipped,
   });
+}
+
+/// 播放看门狗回退阶段：出画失败时依次降级，绝不无限转圈。
+enum PlaybackFallbackStage {
+  /// 原始流（首选清晰度）。
+  primary,
+
+  /// 限高重解析（低清晰度配对/合成流）。
+  lowerQuality,
+
+  /// 转交用户自己的解析服务。
+  backend,
+
+  /// 全部失败，如实报错。
+  giveUp,
+}
+
+/// 看门狗判定（纯函数）：[elapsed] 为本次 open 后等待时长，
+/// [positionAdvanced] 表示播放位置已真正推进（出画证据）。
+/// 位置推进过就永不触发；等待超过 [timeout]（默认 10 秒）
+/// 还没推进，按当前阶段给出下一级回退动作。
+/// [canLowerQuality]：来源支持限高重解析（如 YouTube）；
+/// [backendConfigured]：用户配了解析服务。
+/// 不可用的阶段自动跳过。
+PlaybackFallbackStage? watchdogNextStage({
+  required PlaybackFallbackStage stage,
+  required Duration elapsed,
+  required bool positionAdvanced,
+  required bool canLowerQuality,
+  required bool backendConfigured,
+  Duration timeout = const Duration(seconds: 10),
+}) {
+  if (positionAdvanced) return null;
+  if (elapsed < timeout) return null;
+  switch (stage) {
+    case PlaybackFallbackStage.primary:
+      if (canLowerQuality) return PlaybackFallbackStage.lowerQuality;
+      if (backendConfigured) return PlaybackFallbackStage.backend;
+      return PlaybackFallbackStage.giveUp;
+    case PlaybackFallbackStage.lowerQuality:
+      if (backendConfigured) return PlaybackFallbackStage.backend;
+      return PlaybackFallbackStage.giveUp;
+    case PlaybackFallbackStage.backend:
+      return PlaybackFallbackStage.giveUp;
+    case PlaybackFallbackStage.giveUp:
+      return null;
+  }
 }

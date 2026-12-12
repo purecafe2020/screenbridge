@@ -8,11 +8,15 @@ import 'stream_resolver.dart';
 
 /// YouTube 解析器：把用户贴的 YouTube 视频链接解析成可播放的合成流。
 ///
-/// 实现路线与开源生态一致（yt-dlp / youtube_explode_dart 同路线）：
+/// 实现路线与开源生态一致（yt-dlp 同路线）：
 /// 公开的 Innertube player 接口，依次尝试多个游客客户端
-/// （ANDROID sdkless → ANDROID_VR → WEB_EMBEDDED_PLAYER → IOS）。
-/// 不同客户端给出的格式集不同：有的只给分离流、有的给合成流，
-/// 单客户端必然间歇失败（2026-12-12 真机实测）。只用游客身份，
+/// （VISIONOS → ANDROID → IOS → WEB_EMBEDDED_PLAYER →
+/// ANDROID_VR）。客户端选择不只是格式集差异：googlevideo 对
+/// 不同签发客户端的地址执行不同请求规则——ANDROID_VR 的地址
+/// 拒绝 open-ended 请求、只认有界 Range（播放器 open-ended
+/// 拉流会一直缓冲黑屏，2026-12-12 真机实测），VISIONOS 的
+/// 地址无 n 限速参数、无 cipher、各种请求形状都认，yt-dlp
+/// 已把它列为默认首选。只用游客身份，
 /// 不用 API key、不要求、不读取、更不保存用户的 YouTube 登录态；
 /// 全部客户端都拿不到合成流时，若用户配置了自己的解析服务，
 /// 自动转交解析服务（yt-dlp 在用户自己的服务器上处理），
@@ -46,7 +50,16 @@ class YoutubeResolver implements StreamResolver {
   }
 
   @override
-  Future<ResolvedStream> resolve(String url) async {
+  Future<ResolvedStream> resolve(String url) => _resolve(url);
+
+  /// 限高重解析（播放看门狗回退用）：高清合流一直缓冲不出画时，
+  /// 以更低清晰度上限重新取流（优先合成流/HLS 以外的低码率
+  /// 配对）。不转交解析服务——那是看门狗的下一级回退。
+  Future<ResolvedStream> resolveCapped(String url, int maxHeight) =>
+      _resolve(url, maxHeight: maxHeight, backendFallback: false);
+
+  Future<ResolvedStream> _resolve(String url,
+      {int? maxHeight, bool backendFallback = true}) async {
     final id = extractYoutubeVideoId(url);
     if (id == null) {
       throw StreamSourceException(S.tr(
@@ -64,8 +77,8 @@ class YoutubeResolver implements StreamResolver {
         lastFailure = e;
         continue;
       }
-      final outcome =
-          tryParseYoutubePlayerResponse(json, userAgent: client.userAgent);
+      final outcome = tryParseYoutubePlayerResponse(json,
+          userAgent: client.userAgent, maxHeight: maxHeight);
       final stream = outcome.stream;
       if (stream != null) {
         if (stream.isPair) {
@@ -116,12 +129,12 @@ class YoutubeResolver implements StreamResolver {
       );
     }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
-    // 没有配置或同样失败才如实报错。
-    return resolveViaBackendOrThrow(
-      url,
-      lastFailure ??
-          StreamSourceException(S.tr('YouTube 接口没有返回播放信息，解析停止。')),
-    );
+    // 没有配置或同样失败才如实报错。限高重解析不走这一级，
+    // 由播放看门狗决定何时转交解析服务。
+    final failure = lastFailure ??
+        StreamSourceException(S.tr('YouTube 接口没有返回播放信息，解析停止。'));
+    if (!backendFallback) throw failure;
+    return resolveViaBackendOrThrow(url, failure);
   }
 }
 
@@ -216,16 +229,20 @@ class YoutubeParseOutcome {
 /// 优先带声音的合成流；只有分离音视频流时取合流配对；
 /// 无权播放/凑不齐配对时如实抛错，绝不解密签名、绝不绕过。
 YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json,
-    {String userAgent = ''}) {
-  final outcome = tryParseYoutubePlayerResponse(json, userAgent: userAgent);
+    {String userAgent = '', int? maxHeight}) {
+  final outcome = tryParseYoutubePlayerResponse(json,
+      userAgent: userAgent, maxHeight: maxHeight);
   final stream = outcome.stream;
   if (stream != null) return stream;
   throw StreamSourceException(outcome.failureMessage);
 }
 
 /// outcome 版：失败不抛错，带分类返回，供多客户端重试决策。
+/// [maxHeight] 为清晰度上限（看门狗限高重解析用）：合成流与
+/// 合流配对都按上限选，HLS 清单在限高时不取（ABR 起始码率
+/// 不可控，限高重试要的是确定低码率）。
 YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
-    {String userAgent = ''}) {
+    {String userAgent = '', int? maxHeight}) {
   final ps = json['playabilityStatus'] as Map<String, dynamic>?;
   final status = (ps?['status'] as String? ?? '').toUpperCase();
   if (status != 'OK') {
@@ -250,18 +267,22 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   final vd = json['videoDetails'] as Map<String, dynamic>?;
   final title = (vd?['title'] as String? ?? '').trim();
   final sd = json['streamingData'] as Map<String, dynamic>?;
-  if (vd?['isLiveContent'] == true) {
-    // 直播给 hlsManifestUrl 就直接播（音画合一的 HLS 清单）；
-    // 没给才如实说明不支持。
-    final hls = sd?['hlsManifestUrl'] as String?;
-    if (hls != null && hls.isNotEmpty) {
-      return YoutubeParseOutcome.ok(YoutubeStream(
-        title: title.isEmpty ? 'YouTube' : title,
-        url: hls,
-        qualityLabel: S.tr('直播'),
-        userAgent: userAgent,
-      ));
-    }
+  final isLive = vd?['isLiveContent'] == true;
+  final hls = sd?['hlsManifestUrl'] as String?;
+  if (hls != null && hls.isNotEmpty && (isLive || maxHeight == null)) {
+    // HLS 清单优先（直播必走；点播时 VISIONOS/IOS 等客户端也给）：
+    // 音画合一、自适应码率，分段请求天然避开 googlevideo 对
+    // 单条 open-ended 请求的限速/拒绝，比合流配对稳得多。
+    // height 取名义 720 参与多客户端排序（实际由 ABR 决定）。
+    return YoutubeParseOutcome.ok(YoutubeStream(
+      title: title.isEmpty ? 'YouTube' : title,
+      url: hls,
+      qualityLabel: isLive ? S.tr('直播') : S.tr('自动清晰度'),
+      height: isLive ? 0 : 720,
+      userAgent: userAgent,
+    ));
+  }
+  if (isLive) {
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.other,
       S.tr('这个视频是直播，接口没有给出可播放的直播流。'),
@@ -275,11 +296,13 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   }
   final formats = (sd['formats'] as List?) ?? const [];
   // 只取带直接 url 的合成流：signatureCipher 的不解密、不取。
-  // 偏好 ≤720p 里最高的（带宽与清晰度平衡）；只有更高清晰度
-  // 合成流时取其中最低的；同清晰度优先 mp4。
+  // 偏好上限内最高的（默认 ≤720p，带宽与清晰度平衡；限高
+  // 重解析时上限更低）；只有更高清晰度合成流时取其中最低的；
+  // 同清晰度优先 mp4。
+  final cap = maxHeight ?? 720;
   Map<String, dynamic>? best;
   var bestHeight = -1;
-  int rank(int height) => height <= 720 ? height : 720 - (height - 720);
+  int rank(int height) => height <= cap ? height : cap - (height - cap);
   for (final f in formats) {
     if (f is! Map) continue;
     final m = f.cast<String, dynamic>();
@@ -313,7 +336,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     // 没有合成流：试真合流配对（adaptiveFormats 里带直接 url 的
     // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
     // signatureCipher 等）才如实失败，转交解析服务。
-    final pair = selectAdaptivePair(sd, title, userAgent: userAgent);
+    final pair = selectAdaptivePair(sd, title,
+        userAgent: userAgent, maxHeight: maxHeight);
     if (pair != null) return YoutubeParseOutcome.ok(pair);
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
@@ -333,18 +357,21 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
 /// 从 adaptiveFormats 里选合流配对（纯函数，可单测）。
 ///
 /// 画面流：只取带直接 url 的纯视频格式（signatureCipher 不解密），
-/// 偏好 ≤1080p 里最高的（设备解码与带宽平衡），同清晰度优先
-/// mp4/avc1（硬解兼容最好），其次 webm/vp9，av01 垫底；
-/// 只有 >1080p 时取其中最低的。
+/// 偏好上限内最高的（默认 ≤1080p，设备解码与带宽平衡）。
+/// codec 强偏好 avc1：有 ≥360p 的 avc1 时只在 avc1 里选
+/// （vp9/av01 在不少设备上只能软解，1080p 软解会卡成
+/// 一直缓冲黑屏）；没有可用 avc1 时 vp9/av01 封顶 720p。
+/// 只有超过上限的格式时取其中最低的。
 /// 声音流：只取带直接 url 的纯音频格式，优先原声轨
 /// （无 audioTrack 或 isDefault，避开 AI 配音轨），
 /// 同档优先 mp4a/aac，其次 opus，码率取高。
 /// 任一侧凑不齐返回 null，调用方如实失败/转交解析服务。
 YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
-    {String userAgent = ''}) {
+    {String userAgent = '', int? maxHeight}) {
   final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
-  Map<String, dynamic>? bestVideo;
-  var bestVideoScore = -1;
+  final cap = maxHeight == null || maxHeight > 1080 ? 1080 : maxHeight;
+  // 画面候选先全收集，再按 codec 规则收窄池子（见函数头注释）
+  final videoCandidates = <({Map<String, dynamic> format, int height, int codec})>[];
   Map<String, dynamic>? bestAudio;
   var bestAudioScore = -1;
   for (final f in adaptive) {
@@ -358,18 +385,12 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
       if (mime.contains('mp4a') || mime.contains('opus')) continue;
       final height = (m['height'] as num?)?.toInt() ?? 0;
       if (height <= 0) continue;
-      // 清晰度分：≤1080 越高越好；>1080 越低越好（封顶惩罚）
-      final heightScore = height <= 1080 ? height : 1080 - (height - 1080);
-      final codecScore = mime.contains('avc1')
+      final codec = mime.contains('avc1')
           ? 3
           : mime.contains('vp9') || mime.contains('vp09')
               ? 2
               : 1; // av01 等
-      final score = heightScore * 10 + codecScore;
-      if (score > bestVideoScore) {
-        bestVideoScore = score;
-        bestVideo = m;
-      }
+      videoCandidates.add((format: m, height: height, codec: codec));
     } else if (mime.contains('audio/')) {
       final track = m['audioTrack'];
       final isOriginal = track is! Map || track['isDefault'] == true;
@@ -382,6 +403,25 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
         bestAudioScore = score;
         bestAudio = m;
       }
+    }
+  }
+  // codec 收窄：有 ≥360p avc1 只选 avc1；否则 vp9/av01 封顶 720p
+  final hasUsableAvc =
+      videoCandidates.any((c) => c.codec == 3 && c.height >= 360);
+  final pool = hasUsableAvc
+      ? videoCandidates.where((c) => c.codec == 3).toList()
+      : videoCandidates;
+  final poolCap = hasUsableAvc ? cap : (cap < 720 ? cap : 720);
+  Map<String, dynamic>? bestVideo;
+  var bestVideoScore = -1;
+  for (final c in pool) {
+    // 清晰度分：上限内越高越好；超上限越低越好（封顶惩罚）
+    final heightScore =
+        c.height <= poolCap ? c.height : poolCap - (c.height - poolCap);
+    final score = heightScore * 10 + c.codec;
+    if (score > bestVideoScore) {
+      bestVideoScore = score;
+      bestVideo = c.format;
     }
   }
   if (bestVideo == null || bestAudio == null) return null;
@@ -398,14 +438,17 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
   );
 }
 
-/// Innertube 游客客户端配置。顺序按「给合成流的概率」排：
-/// ANDROID sdkless（youtube_explode_dart 默认）→ ANDROID_VR
-/// （yt-dlp 当前主力，无需 PO Token）→ WEB_EMBEDDED_PLAYER
-/// （仅可嵌入视频）→ IOS。任一客户端的格式集都可能只有分离流，
-/// 所以逐个试；全部失败再转交用户自己的解析服务。
+/// Innertube 游客客户端配置。顺序按「地址可播性」排（与 yt-dlp
+/// 当前默认一致）：VISIONOS（无 n 限速、无 cipher、无 PO
+/// Token，地址认各种请求形状）→ ANDROID → IOS（常给 HLS
+/// 清单）→ WEB_EMBEDDED_PLAYER（仅可嵌入视频）→ ANDROID_VR
+/// 垫底（地址拒绝 open-ended 请求、只认有界 Range，播放器
+/// 拉流易一直缓冲，仅作最后手段）。任一客户端的格式集都
+/// 可能只有分离流，所以逐个试；全部失败再转交解析服务。
 class YoutubeClientProfile {
   const YoutubeClientProfile({
     required this.clientName,
+    required this.clientId,
     required this.clientVersion,
     required this.userAgent,
     this.clientFields = const {},
@@ -413,6 +456,9 @@ class YoutubeClientProfile {
   });
 
   final String clientName;
+
+  /// X-Youtube-Client-Name 头的数字 id（yt-dlp 同款映射）。
+  final String clientId;
   final String clientVersion;
   final String userAgent;
   final Map<String, dynamic> clientFields;
@@ -421,14 +467,54 @@ class YoutubeClientProfile {
 
 const youtubeClientProfiles = <YoutubeClientProfile>[
   YoutubeClientProfile(
+    clientName: 'VISIONOS',
+    clientId: '101',
+    clientVersion: '1.02',
+    userAgent:
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+        'AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'Version/26.0 Safari/605.1.15',
+    clientFields: {
+      'deviceMake': 'Apple',
+      'deviceModel': 'RealityDevice17,1',
+      'osName': 'visionOS',
+      'osVersion': '26.5.23O471',
+    },
+  ),
+  YoutubeClientProfile(
     clientName: 'ANDROID',
+    clientId: '3',
     clientVersion: '20.10.38',
     userAgent:
         'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
     clientFields: {'osName': 'Android', 'osVersion': '11'},
   ),
   YoutubeClientProfile(
+    clientName: 'IOS',
+    clientId: '5',
+    clientVersion: '20.10.4',
+    userAgent:
+        'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 '
+        'like Mac OS X;)',
+    clientFields: {
+      'deviceMake': 'Apple',
+      'deviceModel': 'iPhone16,2',
+      'osName': 'iPhone',
+      'osVersion': '18.2.22C152',
+    },
+  ),
+  YoutubeClientProfile(
+    clientName: 'WEB_EMBEDDED_PLAYER',
+    clientId: '56',
+    clientVersion: '1.20250219.01.00',
+    userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36',
+    embedUrl: 'https://www.youtube.com/',
+  ),
+  YoutubeClientProfile(
     clientName: 'ANDROID_VR',
+    clientId: '28',
     clientVersion: '1.65.10',
     userAgent:
         'com.google.android.apps.youtube.vr.oculus/1.65.10 '
@@ -439,27 +525,6 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
       'androidSdkVersion': 32,
       'osName': 'Android',
       'osVersion': '12L',
-    },
-  ),
-  YoutubeClientProfile(
-    clientName: 'WEB_EMBEDDED_PLAYER',
-    clientVersion: '1.20250219.01.00',
-    userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36',
-    embedUrl: 'https://www.youtube.com/',
-  ),
-  YoutubeClientProfile(
-    clientName: 'IOS',
-    clientVersion: '20.10.4',
-    userAgent:
-        'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 '
-        'like Mac OS X;)',
-    clientFields: {
-      'deviceMake': 'Apple',
-      'deviceModel': 'iPhone16,2',
-      'osName': 'iPhone',
-      'osVersion': '18.2.22C152',
     },
   ),
 ];
@@ -498,7 +563,7 @@ class _YoutubeApi {
             headers: {
               'Content-Type': 'application/json',
               'User-Agent': client.userAgent,
-              'X-Youtube-Client-Name': client.clientName,
+              'X-Youtube-Client-Name': client.clientId,
               'X-Youtube-Client-Version': client.clientVersion,
               'Origin': 'https://www.youtube.com',
               'Sec-Fetch-Mode': 'navigate',
