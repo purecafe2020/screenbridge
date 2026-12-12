@@ -51,6 +51,14 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- 可见的官方登录页（视频号解析登录腾讯元宝；登录态只留
+             WebView 会话，App 不读取 Cookie） -->
+        <activity
+            android:name=".web.WebLoginActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 熄屏/后台播放：audio_service 前台服务（媒体播放类型） -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"

@@ -8,6 +8,7 @@ import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
 import 'web_share_resolver.dart';
+import 'wechat_channels_resolver.dart';
 import 'youtube_resolver.dart';
 
 /// 一条链接解析后的结果：可播放地址 + 可选频道列表。
@@ -404,6 +405,7 @@ class StreamResolvers {
   static const youtube = YoutubeResolver();
   static const douyin = DouyinResolver();
   static const webShare = WebShareResolver();
+  static const wechatChannels = WechatChannelsResolver();
   static const remote = RemoteParserResolver();
 
   /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站/YouTube/抖音
@@ -417,6 +419,7 @@ class StreamResolvers {
     bilibili,
     youtube,
     douyin,
+    wechatChannels,
     webShare,
     remote
   ];

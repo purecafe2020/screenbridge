@@ -120,6 +120,47 @@ Future<WebPageData> fetchWebPage(
   return WebPageData.fromMap(page);
 }
 
+/// 在页面上下文里执行一段 JS 并取回字符串结果（视频号解析用：
+/// 在腾讯元宝页面里以用户自己的登录态调元宝自己的解析接口，
+/// Cookie 由 WebView 会话自动携带，我们不读取、不导出）。
+///
+/// [jsExpression] 须是返回 string 或 Promise<string> 的 JS 表达式。
+/// 桥把结果存进 window.__sbEval 后轮询取回；超时/页面错误抛
+/// PlatformException。只用于用户主动贴链接触发的单次解析，
+/// 不注入改页面行为的脚本、不做批量请求。
+Future<String> evalWebPage(
+    String url, String userAgent, String jsExpression, Duration timeout) async {
+  if (Platform.isWindows) {
+    return WebPageWindows.evalOnPage(url, userAgent, jsExpression, timeout);
+  }
+  final result = await _channel.invokeMethod<String>(
+    'evalOnPage',
+    {
+      'url': url,
+      'timeoutMs': timeout.inMilliseconds,
+      'userAgent': userAgent,
+      'js': jsExpression,
+    },
+  ).timeout(timeout + const Duration(seconds: 10));
+  return result ?? '';
+}
+
+/// 打开可见的登录页（Android 原生 Activity / Windows 由 UI 层
+/// Webview 控件承载，见 yuanbao_login_page.dart）。用户在腾讯
+/// 官方页面里用自己的账号登录，登录态只留在 WebView 会话里。
+/// 返回 true 表示用户点「完成」关闭，false 表示取消。
+Future<bool> openWebLoginPage(String url, String userAgent) async {
+  if (Platform.isWindows) {
+    throw PlatformException(
+        code: 'USE_UI_LOGIN', message: 'Windows login uses UI Webview');
+  }
+  final ok = await _channel.invokeMethod<bool>(
+    'openLoginPage',
+    {'url': url, 'userAgent': userAgent},
+  );
+  return ok ?? false;
+}
+
 /// 失败诊断摘要：用户截图即可定位问题，不含 Cookie/签名等敏感信息。
 class WebPageDiagnostics {
   const WebPageDiagnostics({

@@ -15,6 +15,7 @@ import io.screenbridge.screenbridge_mobile.web.DouyinWebBridge
 class MainActivity : AudioServiceActivity() {
 
     private var storageBridge: StorageBridge? = null
+    private var webBridge: DouyinWebBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,13 +36,17 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MediaBridge.CHANNEL)
             .setMethodCallHandler(MediaBridge())
 
-        // 抖音分享页 WebView 加载桥（页面 JS 自行运行，Dart 侧提取播放地址）
+        // 分享页 WebView 加载桥（抖音/通用平台/视频号：页面 JS 自行
+        // 运行，Dart 侧提取播放地址；视频号另含元宝登录页入口）
+        val wb = DouyinWebBridge(this)
+        webBridge = wb
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DouyinWebBridge.CHANNEL)
-            .setMethodCallHandler(DouyinWebBridge(applicationContext))
+            .setMethodCallHandler(wb)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         storageBridge?.onActivityResult(requestCode, resultCode, data)
+        webBridge?.onActivityResult(requestCode, resultCode)
     }
 }

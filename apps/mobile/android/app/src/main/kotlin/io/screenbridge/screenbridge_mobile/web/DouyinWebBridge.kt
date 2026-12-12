@@ -1,7 +1,9 @@
 package io.screenbridge.screenbridge_mobile.web
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebResourceError
@@ -26,10 +28,14 @@ import org.json.JSONObject
  * WebView 用完即销毁；Cookie 只留在 WebView 默认会话里（用户自己
  * 登录过才有，我们不读取、不落盘）。
  */
-class DouyinWebBridge(private val context: Context) : MethodChannel.MethodCallHandler {
+class DouyinWebBridge(private val activity: Activity) : MethodChannel.MethodCallHandler {
+
+    private val context: Context get() = activity.applicationContext
+    private var loginResult: MethodChannel.Result? = null
 
     companion object {
         const val CHANNEL = "screenbridge/douyin_web"
+        private const val LOGIN_REQUEST_CODE = 0x5B17
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
@@ -78,8 +84,148 @@ resources:res.slice(0,30),playable:playable});})()
                 }
                 fetchPage(url, timeoutMs.toLong(), userAgent, result)
             }
+            "evalOnPage" -> {
+                // 在页面上下文执行 JS 取回字符串（视频号解析：在
+                // 腾讯元宝页面里以用户自己的登录态调元宝解析接口，
+                // Cookie 由 WebView 会话自动携带，不读取不导出）。
+                val url = call.argument<String>("url") ?: ""
+                val timeoutMs = call.argument<Int>("timeoutMs") ?: 30_000
+                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_UA
+                val js = call.argument<String>("js") ?: ""
+                if (!url.startsWith("http") || js.isEmpty()) {
+                    result.error("BAD_ARGS", "url/js required", null)
+                    return
+                }
+                evalOnPage(url, timeoutMs.toLong(), userAgent, js, result)
+            }
+            "openLoginPage" -> {
+                // 可见的官方登录页：用户用自己的账号登录，登录态
+                // 只留在 WebView 会话里（与隐藏桥共用）。
+                val url = call.argument<String>("url") ?: ""
+                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_UA
+                if (!url.startsWith("http")) {
+                    result.error("BAD_URL", "url must be http(s)", null)
+                    return
+                }
+                loginResult?.success(false)
+                loginResult = result
+                val intent = Intent(activity, WebLoginActivity::class.java)
+                    .putExtra(WebLoginActivity.EXTRA_URL, url)
+                    .putExtra(WebLoginActivity.EXTRA_UA, userAgent)
+                activity.startActivityForResult(intent, LOGIN_REQUEST_CODE)
+            }
             else -> result.notImplemented()
         }
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int) {
+        if (requestCode != LOGIN_REQUEST_CODE) return
+        val r = loginResult ?: return
+        loginResult = null
+        r.success(resultCode == Activity.RESULT_OK)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun evalOnPage(
+        url: String,
+        timeoutMs: Long,
+        userAgent: String,
+        js: String,
+        result: MethodChannel.Result,
+    ) {
+        destroyActive()
+        val webView = WebView(context)
+        activeWebView = webView
+        var finished = false
+        var started = false
+        var polling = false
+        val deadline = System.currentTimeMillis() + timeoutMs
+
+        fun finish(text: String?, errorCode: String?, errorMsg: String?) {
+            if (finished) return
+            finished = true
+            mainHandler.post {
+                if (activeWebView === webView) activeWebView = null
+                try {
+                    webView.stopLoading()
+                    webView.webViewClient = WebViewClient()
+                    webView.destroy()
+                } catch (_: Exception) {
+                }
+                if (errorCode != null) result.error(errorCode, errorMsg, null)
+                else result.success(text ?: "")
+            }
+        }
+
+        with(webView.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = userAgent
+            loadsImagesAutomatically = false
+            mediaPlaybackRequiresUserGesture = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+
+        fun poll() {
+            if (finished || polling) return
+            polling = true
+            val script = if (!started) {
+                // 页面就绪后注入表达式，结果存 window.__sbEval。
+                "(function(){if(document.readyState!=='interactive'&&" +
+                    "document.readyState!=='complete')return 'wait';" +
+                    "window.__sbEval={done:false,text:'',error:''};" +
+                    "Promise.resolve().then(function(){return ($js);})" +
+                    ".then(function(v){window.__sbEval={done:true," +
+                    "text:String(v==null?'':v),error:''};})" +
+                    ".catch(function(e){window.__sbEval={done:true,text:''," +
+                    "error:String(e&&e.message?e.message:e)};});" +
+                    "return 'started';})()"
+            } else {
+                "JSON.stringify(window.__sbEval||null)"
+            }
+            webView.evaluateJavascript(script) { raw ->
+                polling = false
+                if (finished) return@evaluateJavascript
+                try {
+                    if (raw != null && raw != "null") {
+                        val decoded = JSONArray("[" + raw + "]").optString(0, "")
+                        if (!started) {
+                            if (decoded == "started") started = true
+                        } else if (decoded.isNotEmpty()) {
+                            val obj = JSONObject(decoded)
+                            if (obj.optBoolean("done", false)) {
+                                val err = obj.optString("error", "")
+                                if (err.isNotEmpty()) {
+                                    finish(null, "EVAL_FAILED", err)
+                                } else {
+                                    finish(obj.optString("text", ""), null, null)
+                                }
+                                return@evaluateJavascript
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    finish(null, "EVAL_TIMEOUT", "page eval timed out")
+                } else {
+                    mainHandler.postDelayed({ poll() }, 500)
+                }
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                poll()
+            }
+        }
+        fun tick() {
+            if (finished) return
+            poll()
+            mainHandler.postDelayed({ tick() }, 1_500)
+        }
+        mainHandler.postDelayed({ tick() }, 1_500)
+        webView.loadUrl(url)
     }
 
     @SuppressLint("SetJavaScriptEnabled")

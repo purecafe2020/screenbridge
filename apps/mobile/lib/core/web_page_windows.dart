@@ -91,6 +91,88 @@ class WebPageWindows {
     }
   }
 
+  /// 在页面上下文执行 JS 取回字符串（与 Android 桥 evalOnPage
+  /// 同契约）：表达式可返回 string 或 Promise<string>，结果存
+  /// window.__sbEval 后轮询。视频号解析在元宝页面里以用户自己
+  /// 的登录态调元宝解析接口时用；Cookie 不出 WebView 会话。
+  static Future<String> evalOnPage(String url, String userAgent,
+      String jsExpression, Duration timeout) {
+    final run = _queue.then((_) => _eval(url, userAgent, jsExpression, timeout));
+    _queue = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  static Future<String> _eval(String url, String userAgent,
+      String jsExpression, Duration timeout) async {
+    final version = await WebviewController.getWebViewVersion();
+    if (version == null) {
+      throw PlatformException(
+        code: 'WEBVIEW2_MISSING',
+        message: 'WebView2 Runtime is not installed',
+      );
+    }
+    final controller = WebviewController();
+    try {
+      await controller.initialize();
+      await controller.setUserAgent(userAgent);
+      await controller.loadUrl(url);
+      final deadline = DateTime.now().add(timeout);
+      // 等页面就绪（document.readyState 交互/完成）再注入表达式，
+      // 跳转中执行会丢上下文。
+      var started = false;
+      while (true) {
+        try {
+          if (!started) {
+            final state = await controller
+                .executeScript('document.readyState');
+            if (state == 'interactive' || state == 'complete') {
+              await controller.executeScript(
+                  'window.__sbEval={done:false,text:"",error:""};'
+                  'Promise.resolve().then(function(){return ($jsExpression);})'
+                  '.then(function(v){window.__sbEval={done:true,'
+                  'text:String(v==null?"":v),error:""};})'
+                  '.catch(function(e){window.__sbEval={done:true,text:"",'
+                  'error:String(e&&e.message?e.message:e)};});'
+                  '"started"');
+              started = true;
+            }
+          } else {
+            final raw = await controller.executeScript(
+                'JSON.stringify(window.__sbEval||null)');
+            dynamic obj = raw;
+            if (obj is String && obj.isNotEmpty && obj != 'null') {
+              try {
+                obj = jsonDecode(obj);
+              } catch (_) {
+                obj = null;
+              }
+            }
+            if (obj is Map && obj['done'] == true) {
+              final err = '${obj['error'] ?? ''}';
+              if (err.isNotEmpty) {
+                throw PlatformException(code: 'EVAL_FAILED', message: err);
+              }
+              return '${obj['text'] ?? ''}';
+            }
+          }
+        } on PlatformException {
+          rethrow;
+        } catch (_) {
+          // 跳转中执行失败，下一轮再试。
+        }
+        if (DateTime.now().isAfter(deadline)) {
+          throw PlatformException(
+              code: 'EVAL_TIMEOUT', message: 'page eval timed out');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    } finally {
+      try {
+        await controller.dispose();
+      } catch (_) {}
+    }
+  }
+
   /// executeScript 返回值形态：JS 返回 JSON 字符串时插件已做一层
   /// jsonDecode，拿到 JSON 文本；个别路径也可能直接是 Map。
   static (WebPageData, bool)? _pageFromScriptResult(dynamic raw) {

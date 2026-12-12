@@ -28,6 +28,7 @@ import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
 import '../core/url_history.dart';
 import '../core/web_share_resolver.dart';
+import '../core/wechat_channels_resolver.dart';
 import '../core/video_trim.dart';
 import '../core/watermark.dart';
 import '../core/youtube_resolver.dart';
@@ -37,6 +38,7 @@ import 'image_editor_page.dart';
 import 'live_push_page.dart';
 import 'share_flow.dart';
 import 'video_trim_page.dart';
+import 'yuanbao_login_page.dart';
 import '../core/l10n.dart';
 
 /// 单窗口的两种状态：播放实时画面 / 查看刚存下的结果。
@@ -467,7 +469,7 @@ class _StreamPageState extends State<StreamPage>
         Text(S.tr('只取你有权保存的文件；分享页需先转成直链。'), style: const TextStyle(fontSize: 12)),
       ];
 
-  Future<void> _parse() async {
+  Future<void> _parse({bool afterYuanbaoLogin = false}) async {
     // 粘贴的是整段分享文案（带标题汉字）时，先自动截出网址本体并回填，
     // 不再让用户自己从文案里抠链接
     final url = extractFirstUrl(_urlCtrl.text);
@@ -537,6 +539,19 @@ class _StreamPageState extends State<StreamPage>
             : S.tr('解析成功，共 {n} 个频道，点一个开始播放',
                 {'n': '${resolved.channels.length}'});
       });
+    } on YuanbaoLoginRequiredException catch (e) {
+      // 视频号解析需要用户自己的元宝登录态：弹说明去官方页登录，
+      // 登录完成自动重试一次；取消则如实显示原因。
+      if (!mounted) return;
+      setState(() {
+        _parsing = false;
+        _stage = PlaybackStage.failed;
+        _status = S.tr('解析失败：{m}', {'m': e.message});
+      });
+      if (!afterYuanbaoLogin) {
+        final ok = await YuanbaoLoginPage.show(context);
+        if (ok && mounted) await _parse(afterYuanbaoLogin: true);
+      }
     } on StreamSourceException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -558,6 +573,9 @@ class _StreamPageState extends State<StreamPage>
   void _recordHistory() {
     final channel = _selected;
     if (channel == null || !_playing) return;
+    // 视频号本机解密代理是临时地址，重启即失效，不记最近播放；
+    // 重新贴分享链接即可再解析。
+    if (WxDecryptProxy.isProxyUrl(channel.url)) return;
     PlayHistory.record(
       url: channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url,
       name: channel.name,
