@@ -229,4 +229,61 @@ void main() {
       expect(formatMpvLogDiagnostic([]), '');
     });
   });
+
+  group('bufferingFraction 缓冲进度', () {
+    test('点播用已缓冲位置/时长', () {
+      expect(
+          bufferingFraction(
+              buffered: const Duration(seconds: 30),
+              duration: const Duration(seconds: 120),
+              percentage: 0),
+          0.25);
+    });
+    test('时长未知退回填充百分比', () {
+      expect(
+          bufferingFraction(
+              buffered: Duration.zero,
+              duration: Duration.zero,
+              percentage: 40),
+          0.4);
+    });
+    test('无数据不可测返回 null，不编造', () {
+      expect(
+          bufferingFraction(
+              buffered: Duration.zero,
+              duration: Duration.zero,
+              percentage: 0),
+          isNull);
+    });
+    test('超界钳制', () {
+      expect(
+          bufferingFraction(
+              buffered: const Duration(seconds: 200),
+              duration: const Duration(seconds: 100),
+              percentage: 0),
+          1.0);
+    });
+  });
+
+  group('stageProgress 阶梯引导进度', () {
+    test('解析/连接不可测为动画指示', () {
+      expect(stageProgress(PlaybackStage.parsing), isNull);
+      expect(stageProgress(PlaybackStage.connecting), isNull);
+      expect(stageProgress(PlaybackStage.failed), isNull);
+    });
+    test('解析成功 1/4，缓冲段内推进，播放满格', () {
+      expect(stageProgress(PlaybackStage.parsed), 0.25);
+      expect(stageProgress(PlaybackStage.buffering, buffering: 0), 0.5);
+      expect(stageProgress(PlaybackStage.buffering, buffering: 1), 0.9);
+      expect(stageProgress(PlaybackStage.buffering), isNull);
+      expect(stageProgress(PlaybackStage.playing), 1.0);
+    });
+    test('阶梯序号', () {
+      expect(stageStepIndex(PlaybackStage.parsing), 0);
+      expect(stageStepIndex(PlaybackStage.connecting), 1);
+      expect(stageStepIndex(PlaybackStage.buffering), 2);
+      expect(stageStepIndex(PlaybackStage.playing), 3);
+      expect(stageStepIndex(PlaybackStage.failed), -1);
+    });
+  });
 }

@@ -187,6 +187,80 @@ void main() {
     });
   });
 
+  group('international platforms', () {
+    test('JP/KR/intl domains claim, backend-first where yt-dlp strong', () {
+      expect(webSharePlatformFor('https://tver.jp/episodes/ep1')?.id, 'tver');
+      expect(webSharePlatformFor('https://tver.jp/episodes/ep1')?.preferBackend,
+          isTrue);
+      expect(webSharePlatformFor('https://abema.tv/video/episode/1')?.id,
+          'abema');
+      expect(webSharePlatformFor('https://www.nhk.or.jp/p/1')?.id, 'nhk');
+      expect(webSharePlatformFor('https://www.nicovideo.jp/watch/sm1')?.id,
+          'niconico');
+      expect(webSharePlatformFor('https://tv.naver.com/v/1')?.id, 'naver');
+      expect(webSharePlatformFor('https://tv.kakao.com/channel/1/cliplink/1')?.id,
+          'kakao');
+      expect(webSharePlatformFor('https://www.bilibili.tv/en/play/1')?.id,
+          'bstation');
+      expect(webSharePlatformFor('https://www.iq.com/play/1')?.id,
+          'iqiyi-intl');
+      expect(webSharePlatformFor('https://wetv.vip/en/play/1')?.id, 'wetv');
+      expect(webSharePlatformFor('https://www.viu.com/ott/sg/en/vod/1')?.id,
+          'viu');
+      expect(
+          webSharePlatformFor('https://www.dailymotion.com/video/x1')?.id,
+          'dailymotion');
+    });
+
+    test('DRM platforms are guide-only, never claimed', () {
+      for (final u in [
+        'https://www.coupangplay.com/title/1',
+        'https://www.tving.com/contents/1',
+        'https://www.wavve.com/player/1',
+        'https://www.catchplay.com/title/1',
+        'https://www.netflix.com/watch/1',
+      ]) {
+        expect(webSharePlatformFor(u), isNull, reason: u);
+        expect(guideOnlyPlatformFor(u), isNotNull, reason: u);
+        expect(looksLikeSocialShare(u), isFalse, reason: u);
+      }
+      expect(guideOnlyPlatformFor('https://tver.jp/episodes/1'), isNull);
+    });
+
+    test('backend hints reach gateway for intl domains', () {
+      for (final u in [
+        'https://tver.jp/episodes/ep1',
+        'https://abema.tv/video/episode/1',
+        'https://www.nicovideo.jp/watch/sm1',
+        'https://tv.naver.com/v/1',
+        'https://tv.kakao.com/channel/1/cliplink/1',
+        'https://www.bilibili.tv/en/play/1',
+        'https://www.iq.com/play/1',
+        'https://wetv.vip/en/play/1',
+        'https://www.viu.com/ott/sg/en/vod/1',
+        'https://www.dailymotion.com/video/x1',
+      ]) {
+        expect(looksLikeSocialShare(u), isTrue, reason: u);
+      }
+      // 凭据播单不外送：未知域名仍不认领
+      expect(looksLikeSocialShare('https://example.com/list?token=1'),
+          isFalse);
+    });
+
+    test('geo / drm classification incl JP/KR markers', () {
+      expect(
+          classifyWebSharePage(
+              page('This video is not available in your country')),
+          WebSharePageKind.geoRestricted);
+      expect(classifyWebSharePage(page('お住まいの地域ではご覧いただけません')),
+          WebSharePageKind.geoRestricted);
+      expect(classifyWebSharePage(page('국내에서만 시청 가능합니다')),
+          WebSharePageKind.geoRestricted);
+      expect(classifyWebSharePage(page('Widevine DRM protected content')),
+          WebSharePageKind.drm);
+    });
+  });
+
   group('classification', () {
     test('login wall / unavailable / captcha / unknown', () {
       expect(

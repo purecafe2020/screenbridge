@@ -21,11 +21,13 @@ import '../core/media_save.dart';
 import '../core/parse_backend.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
+import '../core/record_schedule.dart';
 import '../core/save_location.dart';
 import '../core/stream_download.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
 import '../core/url_history.dart';
+import '../core/web_share_resolver.dart';
 import '../core/video_trim.dart';
 import '../core/watermark.dart';
 import '../core/youtube_resolver.dart';
@@ -61,9 +63,9 @@ class _StreamPageState extends State<StreamPage>
   final LiveClipBuffer _clipBuffer = LiveClipBuffer(); // 直播切片环形缓冲
   bool _clipping = false;
   Timer? _recordLimitTimer; // 免费版录像 30 秒自动停
-  Timer? _scheduleTimer; // 定时录制倒计时
-  int _scheduleRemain = 0; // 距开始录制剩余秒
-  int _scheduleLength = 0; // 本次定时计划录制秒数（0=不限时）
+  Timer? _scheduleTimer; // 定时录制引擎轮询
+  List<RecordSchedule> _schedules = const [];
+  String? _activeScheduleId; // 正在执行的定时任务
 
   List<StreamChannel> _channels = const [];
   StreamChannel? _selected;
@@ -101,6 +103,10 @@ class _StreamPageState extends State<StreamPage>
   bool _tlsRetryTried = false;
   bool _recovering = false;
   bool _buffering = false;
+  Duration _buffered = Duration.zero; // 已缓冲位置（缓冲进度条）
+  double _bufferingPct = 0; // mpv 缓冲填充百分比 0–100
+  // 状态区阶梯引导：解析 → 连接 → 缓冲 → 播放（失败如实终态）
+  PlaybackStage _stage = PlaybackStage.idle;
   // 播放看门狗：open 后 10 秒位置没推进（黑屏一直缓冲）就
   // 自动降级回退（限高重解析 → 解析服务 → 如实报错），
   // 绝不无限转圈。状态栏在真正出画前只说「缓冲中」。
@@ -134,6 +140,7 @@ class _StreamPageState extends State<StreamPage>
     WidgetsBinding.instance.addObserver(this);
     _initPlayer();
     _registerBgHandler();
+    _initSchedules();
     _showHelpIfFirstTime();
     final initial = widget.initialChannel;
     if (initial != null) {
@@ -227,9 +234,12 @@ class _StreamPageState extends State<StreamPage>
         if (_awaitingFirstFrame && mounted) {
           _awaitingFirstFrame = false;
           final name = _selected?.name ?? '';
-          setState(() => _status = S.tr(
-              '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
-              {'name': name}));
+          setState(() {
+            _stage = PlaybackStage.playing;
+            _status = S.tr(
+                '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
+                {'name': name});
+          });
         } else {
           _awaitingFirstFrame = false;
         }
@@ -264,6 +274,25 @@ class _StreamPageState extends State<StreamPage>
     _subs.add(p.bufferingStream.listen((b) {
       if (!mounted) return;
       setState(() => _buffering = b);
+    }));
+    // 缓冲进度（状态区进度条 + 播放器内缓冲条/进度条缓冲段）：
+    // 只在变化够明显时重建，避免高频流拖慢整页。
+    _subs.add(p.bufferStream.listen((buf) {
+      if (!mounted) return;
+      if ((buf.inSeconds - _buffered.inSeconds).abs() >= 1 ||
+          (buf == Duration.zero && _buffered != Duration.zero)) {
+        setState(() => _buffered = buf);
+      } else {
+        _buffered = buf;
+      }
+    }));
+    _subs.add(p.bufferingPercentageStream.listen((pct) {
+      if (!mounted) return;
+      if ((pct - _bufferingPct).abs() >= 1 || pct == 0 || pct >= 100) {
+        setState(() => _bufferingPct = pct);
+      } else {
+        _bufferingPct = pct;
+      }
     }));
     // 点播连播：播完自动下一频道（睡眠定时/录制时不连）
     _subs.add(p.completedStream.listen((done) {
@@ -446,6 +475,18 @@ class _StreamPageState extends State<StreamPage>
       _toast(S.tr('请输入 http:// 或 https:// 开头的地址'));
       return;
     }
+    // DRM/付费墙平台（Coupang Play/TVING/Wavve/CatchPlay/
+    // Netflix）：不认领解析、不绕 DRM 与地区限制，如实引导。
+    final guideOnly = guideOnlyPlatformFor(url);
+    if (guideOnly != null) {
+      setState(() {
+        _stage = PlaybackStage.failed;
+        _status = S.tr(
+            '{p} 是 DRM/付费墙平台，本工具无法提取播放地址（不绕 DRM、不绕地区限制）。请在 {p} 官方 App 观看；自有文件可贴直链播放。',
+            {'p': guideOnly});
+      });
+      return;
+    }
     // 自动识别：一个地址栏，按链接内容选解析器（不再让用户手动选来源）
     final resolver = StreamResolvers.detect(url) ?? StreamResolvers.m3u;
     _autoKind = resolver is M3uStreamResolver
@@ -458,7 +499,10 @@ class _StreamPageState extends State<StreamPage>
     }
     setState(() {
       _parsing = true;
-      _status = S.tr('正在读取播放列表…');
+      _stage = PlaybackStage.parsing;
+      _buffered = Duration.zero;
+      _bufferingPct = 0;
+      _status = S.tr('正在解析链接…');
       _channels = const [];
       _selected = null;
       _playing = false;
@@ -483,21 +527,27 @@ class _StreamPageState extends State<StreamPage>
         _channels = resolved.channels;
         _parsing = false;
         _page = 0;
+        _stage = resolved.channels.isEmpty
+            ? PlaybackStage.failed
+            : PlaybackStage.parsed;
         _status = resolved.channels.isEmpty
-            ? S.tr('没解析出频道，检查地址是否正确')
-            : S.tr('共 {n} 个频道，点一个开始播放', {'n': '${resolved.channels.length}'});
+            ? S.tr('解析完成，但没解析出频道，检查地址是否正确')
+            : S.tr('解析成功，共 {n} 个频道，点一个开始播放',
+                {'n': '${resolved.channels.length}'});
       });
     } on StreamSourceException catch (e) {
       if (!mounted) return;
       setState(() {
         _parsing = false;
-        _status = e.message;
+        _stage = PlaybackStage.failed;
+        _status = S.tr('解析失败：{m}', {'m': e.message});
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _parsing = false;
-        _status = S.tr('读取失败：{e}', {'e': '$e'});
+        _stage = PlaybackStage.failed;
+        _status = S.tr('解析失败：{e}', {'e': '$e'});
       });
     }
   }
@@ -542,7 +592,10 @@ class _StreamPageState extends State<StreamPage>
       _position = Duration.zero;
       _duration = Duration.zero;
       _rate = 1.0;
-      _status = S.tr('正在连接「{name}」…', {'name': c.name});
+      _stage = PlaybackStage.connecting;
+      _buffered = Duration.zero;
+      _bufferingPct = 0;
+      _status = S.tr('解析成功，正在连接播放服务器「{name}」…', {'name': c.name});
       _playbackStarted = false;
       _positionAdvanced = false;
       _awaitingFirstFrame = true;
@@ -571,6 +624,9 @@ class _StreamPageState extends State<StreamPage>
       if (!mounted) return;
       setState(() {
         _playing = true;
+        _stage = _positionAdvanced
+            ? PlaybackStage.playing
+            : PlaybackStage.buffering;
         // 还没出画就只说缓冲中；位置推进后由位置监听改成
         // 「正在播放」。音轨失败如实提示不等待。
         _status = !audioOk
@@ -606,7 +662,8 @@ class _StreamPageState extends State<StreamPage>
       if (!mounted) return;
       setState(() {
         _playing = false;
-        _status = S.tr('播放失败：{e}（地址失效或格式不支持时会出现）', {'e': '$e'});
+        _stage = PlaybackStage.failed;
+        _status = S.tr('连接播放服务器失败：{e}（地址失效或格式不支持时会出现）', {'e': '$e'});
       });
     }
   }
@@ -644,8 +701,10 @@ class _StreamPageState extends State<StreamPage>
     _recovering = true;
     try {
       if (stage == PlaybackFallbackStage.lowerQuality) {
-        setState(() => _status =
-            S.tr('高清流一直缓冲不出画，正在改用低清晰度重试…'));
+        setState(() {
+          _stage = PlaybackStage.connecting;
+          _status = S.tr('高清流一直缓冲不出画，正在改用低清晰度重试…');
+        });
         try {
           final resolved =
               await const YoutubeResolver().resolveCapped(source, 480);
@@ -672,7 +731,10 @@ class _StreamPageState extends State<StreamPage>
       }
       if (stage == PlaybackFallbackStage.backend) {
         setState(
-            () => _status = S.tr('App 内流一直缓冲不出画，正在转交解析服务重试…'));
+            () {
+          _stage = PlaybackStage.connecting;
+          _status = S.tr('App 内流一直缓冲不出画，正在转交解析服务重试…');
+        });
         try {
           final resolved =
               await const RemoteParserResolver().resolve(source);
@@ -711,6 +773,7 @@ class _StreamPageState extends State<StreamPage>
       setState(() {
         _playing = false;
         _buffering = false;
+        _stage = PlaybackStage.failed;
         _status = S.tr(
             '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。'
             '多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；'
@@ -776,8 +839,10 @@ class _StreamPageState extends State<StreamPage>
     if (!_tlsRetryTried && isTlsCertError(error)) {
       _tlsRetryTried = true;
       _recovering = true;
-      setState(() => _status =
-          S.tr('证书校验失败，正在仅对本次播放跳过证书校验重试…'));
+      setState(() {
+        _stage = PlaybackStage.connecting;
+        _status = S.tr('证书校验失败，正在仅对本次播放跳过证书校验重试…');
+      });
       try {
         await _selectChannel(channel,
             keepRecovery: true, tlsVerify: false);
@@ -789,7 +854,10 @@ class _StreamPageState extends State<StreamPage>
     if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
       _fallbackTried = true;
       _recovering = true;
-      setState(() => _status = S.tr('首选地址播放失败，正在自动改播备选地址…'));
+      setState(() {
+        _stage = PlaybackStage.connecting;
+        _status = S.tr('首选地址播放失败，正在自动改播备选地址…');
+      });
       try {
         await _selectChannel(
           StreamChannel(
@@ -810,7 +878,10 @@ class _StreamPageState extends State<StreamPage>
     if (!_reResolveTried && source.startsWith('http')) {
       _reResolveTried = true;
       _recovering = true;
-      setState(() => _status = S.tr('播放地址可能已过期，正在重新解析…'));
+      setState(() {
+        _stage = PlaybackStage.parsing;
+        _status = S.tr('播放地址可能已过期，正在重新解析…');
+      });
       try {
         final resolver = StreamResolvers.detect(source);
         final resolved = await resolver?.resolve(source);
@@ -831,6 +902,7 @@ class _StreamPageState extends State<StreamPage>
         formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
     setState(() {
       _playing = false;
+      _stage = PlaybackStage.failed;
       _status = formatPlaybackError(error,
               url: url,
               separateAudio: channel.hasSeparateAudio,
@@ -1241,112 +1313,323 @@ class _StreamPageState extends State<StreamPage>
     );
   }
 
-  /// 定时录制：注册版功能。选延迟+时长，到点自动开录、录满自动停。
+  /// 按时间段定时录制（Pro）：任务列表持久化，到点自动开录、
+  /// 到结束时间自动停，文件走手动录制同一保存管线（含独立
+  /// 音轨双路合流）。App 必须保持运行——Android 无专用录制
+  /// 前台服务、退后台可能被回收，Windows 需 App 开着，UI 明示。
+  Future<void> _initSchedules() async {
+    _schedules = await RecordScheduleStore.load();
+    if (!mounted) return;
+    setState(() {});
+    _scheduleTimer?.cancel();
+    _scheduleTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) => _tickSchedules());
+    _tickSchedules();
+  }
+
+  Future<void> _tickSchedules() async {
+    if (!mounted || _schedules.isEmpty) return;
+    final now = DateTime.now();
+    for (final item in [..._schedules]) {
+      final action = scheduleAction(item,
+          now: now, recordingBusy: _recording || _activeScheduleId != null);
+      switch (action) {
+        case ScheduleAction.none:
+          break;
+        case ScheduleAction.skipMissed:
+          await _updateSchedule(item.copyWith(
+              status: RecordScheduleStatus.skipped,
+              note: S.tr('错过时间段（App 当时未运行），未录制')));
+          _toast(S.tr('定时录制已错过：{name}', {'name': item.channelName}));
+        case ScheduleAction.skipConflict:
+          await _updateSchedule(item.copyWith(
+              status: RecordScheduleStatus.skipped,
+              note: S.tr('到点时已有录制在进行，跳过（同一时间只录一路）')));
+          _toast(S.tr('定时录制跳过（正录制中）：{name}',
+              {'name': item.channelName}));
+        case ScheduleAction.start:
+          await _startScheduled(item);
+        case ScheduleAction.stop:
+          await _stopRecording();
+          _activeScheduleId = null;
+          _setWakelock(false);
+          await _updateSchedule(item.copyWith(
+              status: RecordScheduleStatus.done,
+              note: S.tr('已按计划录制并保存')));
+          _toast(S.tr('定时录制完成：{name}', {'name': item.channelName}));
+      }
+    }
+  }
+
+  Future<void> _updateSchedule(RecordSchedule item) async {
+    await RecordScheduleStore.upsert(item);
+    if (!mounted) return;
+    setState(() => _schedules = RecordScheduleStore.items);
+  }
+
+  Future<void> _startScheduled(RecordSchedule item) async {
+    _activeScheduleId = item.id;
+    await _updateSchedule(
+        item.copyWith(status: RecordScheduleStatus.recording));
+    final channel = StreamChannel(
+      name: item.channelName,
+      url: item.url,
+      group: item.group,
+      headers: item.headers,
+    );
+    setState(() => _status =
+        S.tr('定时录制开始：{name}', {'name': item.channelName}));
+    _toast(S.tr('定时录制开始：{name}', {'name': item.channelName}));
+    await _selectChannel(channel, keepRecovery: true);
+    if (!mounted) return;
+    _setWakelock(true); // 录制期间防休眠（App 仍需保持运行）
+    await _startRecording();
+    if (!mounted) return;
+    if (!_recording && _activeScheduleId == item.id) {
+      // 开录即失败（源不可录/网络）：如实记失败，不假装在录
+      _activeScheduleId = null;
+      _setWakelock(false);
+      await _updateSchedule(item.copyWith(
+          status: RecordScheduleStatus.failed,
+          note: S.tr('开录失败，见状态栏原因')));
+    }
+  }
+
+  String _fmtScheduleTime(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.month}/${t.day} ${two(t.hour)}:${two(t.minute)}';
+  }
+
   void _showScheduleDialog() {
     if (!License.canScheduleRecord) {
       _toast(S.tr('定时录制是注册版功能'));
       return;
     }
-    if (_selected == null) {
-      _toast(S.tr('先点一个频道'));
-      return;
-    }
-    final block =
-        channelFeatureBlockReason(_selected!, ChannelFeature.record);
-    if (block != null) {
-      _toast(block);
-      return;
-    }
-    if (_scheduleRemain > 0 || _recording) {
-      _toast(S.tr('已有录制任务在进行'));
-      return;
-    }
-    int delayMin = 1;
-    int lengthMin = 5;
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.tr('定时录制')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(S.tr('到期自动开始录制，录满时长自动停止。请保持 App 在前台。')),
-            const SizedBox(height: 12),
-            _schedulePicker(
-              S.tr('多久后开始'),
-              [1, 5, 10, 30],
-              delayMin,
-              (v) => delayMin = v,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(S.tr('定时录制')),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(S.tr(
+                    '按时间段自动录制（设备本地时间）。请保持 App 运行：退后台或关 App 可能错过任务，错过会如实标记。')),
+                const SizedBox(height: 10),
+                if (_schedules.isEmpty)
+                  Text(S.tr('暂无定时任务，点下方新建。'))
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 300),
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final item in _schedules)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              switch (item.status) {
+                                RecordScheduleStatus.pending =>
+                                  Icons.alarm,
+                                RecordScheduleStatus.recording =>
+                                  Icons.fiber_manual_record,
+                                RecordScheduleStatus.done =>
+                                  Icons.check_circle_outline,
+                                RecordScheduleStatus.failed =>
+                                  Icons.error_outline,
+                                RecordScheduleStatus.skipped =>
+                                  Icons.skip_next_outlined,
+                                RecordScheduleStatus.cancelled =>
+                                  Icons.cancel_outlined,
+                              },
+                              size: 18,
+                            ),
+                            title: Text(item.channelName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                                '${_fmtScheduleTime(item.startAt)} → ${_fmtScheduleTime(item.endAt)}'
+                                '${item.note.isEmpty ? '' : '\n${item.note}'}'),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (item.status ==
+                                    RecordScheduleStatus.pending)
+                                  IconButton(
+                                    tooltip: S.tr('编辑'),
+                                    icon: const Icon(Icons.edit_outlined,
+                                        size: 18),
+                                    onPressed: () async {
+                                      await _showScheduleForm(
+                                          existing: item);
+                                      if (mounted) setS(() {});
+                                    },
+                                  ),
+                                IconButton(
+                                  tooltip: S.tr('删除'),
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 18),
+                                  onPressed: () async {
+                                    if (item.status ==
+                                        RecordScheduleStatus.recording) {
+                                      _toast(S.tr('录制中的任务不能删除'));
+                                      return;
+                                    }
+                                    await RecordScheduleStore.remove(item.id);
+                                    if (!mounted) return;
+                                    setState(() => _schedules =
+                                        RecordScheduleStore.items);
+                                    setS(() {});
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 8),
-            _schedulePicker(
-              S.tr('录制时长'),
-              [1, 5, 15, 30],
-              lengthMin,
-              (v) => lengthMin = v,
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(S.tr('关闭'))),
+            FilledButton.icon(
+              onPressed: () async {
+                await _showScheduleForm();
+                if (mounted) setS(() {});
+              },
+              icon: const Icon(Icons.alarm_add_outlined, size: 18),
+              label: Text(S.tr('新建定时')),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _beginSchedule(delayMin * 60, lengthMin * 60);
-            },
-            child: Text(S.tr('开始定时')),
-          ),
-        ],
       ),
     );
   }
 
-  Widget _schedulePicker(String label, List<int> opts, int initial, ValueChanged<int> onPick) {
-    int sel = initial;
-    return StatefulBuilder(
-      builder: (ctx, setS) => Row(
-        children: [
-          Text(label),
-          const Spacer(),
-          DropdownButton<int>(
-            value: sel,
-            items: opts
-                .map((m) => DropdownMenuItem(value: m, child: Text('$m ${S.tr('分钟')}')))
-                .toList(),
-            onChanged: (v) {
-              if (v == null) return;
-              setS(() => sel = v);
-              onPick(v);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _beginSchedule(int delaySec, int lengthSec) {
-    _scheduleRemain = delaySec;
-    _scheduleLength = lengthSec;
-    _toast(S.tr('已设定：{m} 分钟后开始录制', {'m': '${delaySec ~/ 60}'}));
-    _scheduleTimer?.cancel();
-    _scheduleTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      _scheduleRemain--;
-      if (_scheduleRemain <= 0) {
-        t.cancel();
-        _scheduleTimer = null;
-        _scheduleRemain = 0;
-        if (!mounted) return;
-        // 定时到点：设置录制时长后开录（注册版不会被 _startRecording 重置为 30 秒）
-        _recordLimitTimer?.cancel();
-        _recordLimitTimer = Timer(Duration(seconds: _scheduleLength), () {
-          if (mounted) _toast(S.tr('定时录制时长已到，自动停止'));
-          _stopRecording();
-        });
-        _startRecording();
-      } else if (mounted) {
-        setState(() {});
+  /// 新建/编辑定时任务：频道取当前选中频道（快照保存，
+  /// 之后切频道不影响任务）；开始/结束用日期+时间选择器。
+  Future<void> _showScheduleForm({RecordSchedule? existing}) async {
+    final channel = _selected;
+    if (existing == null && channel == null) {
+      _toast(S.tr('先点一个频道，再设定时录制'));
+      return;
+    }
+    if (existing == null && channel != null) {
+      final block = channelFeatureBlockReason(channel, ChannelFeature.record);
+      if (block != null) {
+        _toast(block);
+        return;
       }
-    });
+    }
+    var start = existing?.startAt ??
+        DateTime.now().add(const Duration(minutes: 5));
+    var end = existing?.endAt ?? start.add(const Duration(minutes: 30));
+    final name = existing?.channelName ?? channel!.name;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? S.tr('新建定时录制') : S.tr('编辑定时录制')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(S.tr('频道：{name}', {'name': name})),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(child: Text(S.tr('开始'))),
+                TextButton(
+                  onPressed: () async {
+                    final picked = await _pickDateTime(start);
+                    if (picked != null) setS(() => start = picked);
+                  },
+                  child: Text(_fmtScheduleTime(start)),
+                ),
+              ]),
+              Row(children: [
+                Expanded(child: Text(S.tr('结束'))),
+                TextButton(
+                  onPressed: () async {
+                    final picked = await _pickDateTime(end);
+                    if (picked != null) setS(() => end = picked);
+                  },
+                  child: Text(_fmtScheduleTime(end)),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Text(S.tr('同一时间只录一路；与已有任务重叠会被拦下。'),
+                  style: Theme.of(ctx).textTheme.bodySmall),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(S.tr('取消'))),
+            FilledButton(
+              onPressed: () async {
+                final err = validateSchedule(
+                    start: start, end: end, now: DateTime.now());
+                if (err != null) {
+                  _toast(switch (err) {
+                    'end-not-after-start' => S.tr('结束时间必须晚于开始时间'),
+                    'already-ended' => S.tr('结束时间已过去，请改到将来'),
+                    _ => S.tr('单次定时最长 12 小时'),
+                  });
+                  return;
+                }
+                final item = RecordSchedule(
+                  id: existing?.id ??
+                      '${DateTime.now().millisecondsSinceEpoch}',
+                  channelName: name,
+                  url: existing?.url ??
+                      (channel!.url.isEmpty
+                          ? _urlCtrl.text.trim()
+                          : channel.url),
+                  headers: existing?.headers ?? channel!.headers,
+                  group: existing?.group ?? channel!.group,
+                  startAtMs: start.millisecondsSinceEpoch,
+                  endAtMs: end.millisecondsSinceEpoch,
+                );
+                final conflict = scheduleConflict(item, _schedules);
+                if (conflict != null) {
+                  _toast(S.tr('与已有任务「{name}」时间重叠，同一时间只录一路',
+                      {'name': conflict.channelName}));
+                  return;
+                }
+                await _updateSchedule(item);
+                if (!ctx.mounted) return;
+                Navigator.pop(ctx);
+                _toast(S.tr('已设定：{t} 开始录制「{name}」',
+                    {'t': _fmtScheduleTime(start), 'name': name}));
+              },
+              child: Text(S.tr('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<DateTime?> _pickDateTime(DateTime initial) async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime.now().subtract(const Duration(days: 1)),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
 
   /// 解析结果整文件下载：直链文件直接完整下载到本机（不截图不录屏）；
@@ -1595,6 +1878,120 @@ class _StreamPageState extends State<StreamPage>
   /// 播放态是完整播放器：点画面出/收控制层（播放暂停、上下频道、
   /// 进度、倍速、全屏），双击左右半屏快退/快进 10 秒（点播）。
   /// 截图/录像等捕获动作在窗口下方常驻，不占用画面。
+  /// 当前缓冲比例（0–1），不可测为 null。
+  double? get _bufferFraction => bufferingFraction(
+        buffered: _buffered,
+        duration: _duration,
+        percentage: _bufferingPct,
+      );
+
+  /// 状态区阶梯引导：解析 → 连接 → 缓冲 → 播放 四段点位 +
+  /// 总进度条（缓冲段按真实缓冲比例推进，其余段动画指示）。
+  /// 失败时整排置灰，失败原因在上方状态文本如实说明。
+  Widget _buildStageGuide() {
+    final failed = _stage == PlaybackStage.failed;
+    final step = stageStepIndex(_stage);
+    final labels = [
+      S.tr('解析链接'),
+      S.tr('连接服务器'),
+      S.tr('缓冲'),
+      S.tr('播放'),
+    ];
+    final frac = _bufferFraction;
+    final progress = stageProgress(_stage, buffering: frac);
+    final primary = Theme.of(context).colorScheme.primary;
+    final muted = Theme.of(context).disabledColor;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              for (var i = 0; i < labels.length; i++) ...[
+                if (i > 0)
+                  Expanded(
+                    child: Container(
+                      height: 2,
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      color: (!failed && step > i - 1) ? primary : muted,
+                    ),
+                  ),
+                Icon(
+                  failed
+                      ? Icons.error_outline
+                      : (step > i
+                          ? Icons.check_circle
+                          : (step == i
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked)),
+                  size: 14,
+                  color: (!failed && step >= i) ? primary : muted,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  labels[i],
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: (!failed && step >= i) ? primary : muted,
+                    fontWeight:
+                        step == i ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+              ],
+              if (_stage == PlaybackStage.buffering && frac != null) ...[
+                const SizedBox(width: 8),
+                Text('${(frac * 100).round()}%',
+                    style: TextStyle(fontSize: 11, color: primary)),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: failed ? 0 : progress,
+            minHeight: 3,
+            color: failed ? Theme.of(context).colorScheme.error : primary,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 播放器内缓冲指示：转圈 + 进度条 + 百分比（可测时）。
+  Widget _buildBufferingIndicator() {
+    final frac = _bufferFraction;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.black54,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(color: Colors.white),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 180,
+            child: LinearProgressIndicator(
+              value: frac,
+              minHeight: 4,
+              color: Colors.white,
+              backgroundColor: Colors.white24,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            frac == null
+                ? S.tr('缓冲中…')
+                : S.tr('缓冲中 {p}%', {'p': '${(frac * 100).round()}'}),
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMediaWindow({bool fullscreen = false}) {
     final controller = _controller;
     final isResult = _mediaState == _MediaState.result;
@@ -1724,9 +2121,10 @@ class _StreamPageState extends State<StreamPage>
               ),
             ),
           ),
-        // 缓冲指示
+        // 缓冲指示：转圈 + 缓冲进度条（可测显示百分比，
+        // 不可测显示动画不确定进度，不编造数字）
         if (!isResult && _playing && _buffering)
-          const Center(child: CircularProgressIndicator(color: Colors.white)),
+          Center(child: _buildBufferingIndicator()),
         // 双击快进/快退的瞬时提示
         if (_seekFlash.isNotEmpty)
           Center(
@@ -1738,6 +2136,37 @@ class _StreamPageState extends State<StreamPage>
               ),
               child: Text(_seekFlash,
                   style: const TextStyle(color: Colors.white, fontSize: 18)),
+            ),
+          ),
+        // 控制层隐藏时的常驻细进度条：已播（主色）+ 已缓冲
+        // （浅色）双段，点播才有坐标；直播不画假进度。
+        if (!isResult &&
+            _playing &&
+            !showOverlay &&
+            !isLiveDuration(_duration))
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Stack(
+              children: [
+                LinearProgressIndicator(
+                  value: _bufferFraction,
+                  minHeight: 3,
+                  color: Colors.white38,
+                  backgroundColor: Colors.white12,
+                ),
+                LinearProgressIndicator(
+                  value: _duration.inMilliseconds == 0
+                      ? 0
+                      : (_position.inMilliseconds /
+                              _duration.inMilliseconds)
+                          .clamp(0.0, 1.0),
+                  minHeight: 3,
+                  color: Theme.of(context).colorScheme.primary,
+                  backgroundColor: Colors.transparent,
+                ),
+              ],
             ),
           ),
         // 播放器控制层
@@ -1904,7 +2333,11 @@ class _StreamPageState extends State<StreamPage>
                       ? const SizedBox.shrink()
                       : SliderTheme(
                           data: SliderTheme.of(context).copyWith(
-                            trackHeight: 3,
+                            trackHeight: 4,
+                            activeTrackColor:
+                                Theme.of(context).colorScheme.primary,
+                            secondaryActiveTrackColor: Colors.white54,
+                            inactiveTrackColor: Colors.white24,
                             thumbShape: const RoundSliderThumbShape(
                                 enabledThumbRadius: 7),
                             overlayShape: const RoundSliderOverlayShape(
@@ -1917,6 +2350,11 @@ class _StreamPageState extends State<StreamPage>
                                         : _position.inMilliseconds /
                                             _duration.inMilliseconds))
                                 .clamp(0.0, 1.0),
+                            secondaryTrackValue: bufferingFraction(
+                              buffered: _buffered,
+                              duration: _duration,
+                              percentage: 0,
+                            ),
                             onChanged: (v) => setState(() => _dragValue = v),
                             onChangeEnd: (v) async {
                               setState(() => _dragValue = null);
@@ -2363,29 +2801,33 @@ class _StreamPageState extends State<StreamPage>
             label: Text(_parsing ? S.tr('读取中…') : S.tr('解析频道')),
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
           ),
-          if (_scheduleRemain > 0)
+          if (_schedules.any(
+              (e) => e.status == RecordScheduleStatus.pending))
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Row(
                 children: [
-                  Icon(Icons.alarm, size: 16, color: Theme.of(context).colorScheme.primary),
+                  Icon(Icons.alarm,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      S.tr('定时录制倒计时：{s} 秒后开始，录 {m} 分钟', {
-                        's': '$_scheduleRemain',
-                        'm': '${_scheduleLength ~/ 60}',
-                      }),
+                      () {
+                        final next = _schedules.firstWhere((e) =>
+                            e.status == RecordScheduleStatus.pending);
+                        return S.tr('定时录制：{t} 录「{name}」',
+                            {
+                              't': _fmtScheduleTime(next.startAt),
+                              'name': next.channelName
+                            });
+                      }(),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                   TextButton(
-                    onPressed: () {
-                      _scheduleTimer?.cancel();
-                      _scheduleTimer = null;
-                      setState(() => _scheduleRemain = 0);
-                    },
-                    child: Text(S.tr('取消')),
+                    onPressed: _showScheduleDialog,
+                    child: Text(S.tr('管理')),
                   ),
                 ],
               ),
@@ -2395,6 +2837,7 @@ class _StreamPageState extends State<StreamPage>
               padding: const EdgeInsets.only(top: 10),
               child: Text(_status, style: Theme.of(context).textTheme.bodySmall),
             ),
+          if (_stage != PlaybackStage.idle) _buildStageGuide(),
           if (_stats != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),

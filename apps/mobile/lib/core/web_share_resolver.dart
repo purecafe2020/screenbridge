@@ -4,13 +4,17 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
+import 'parse_backend.dart';
 import 'l10n.dart';
 import 'stream_resolver.dart';
 import 'web_page.dart';
 
 /// 通用分享页解析器：X / Instagram / Facebook / Reddit / TikTok /
-/// Threads / Twitch 与快手 / 微博 / 小红书 / 西瓜 / 头条 / 皮皮虾 /
-/// 学习强国 / 央视频等平台的分享链接，统一走 App 内 WebView 打开
+/// Threads / Twitch / Dailymotion 与快手 / 微博 / 小红书 / 西瓜 /
+/// 头条 / 皮皮虾 / 学习强国 / 央视频，以及日韩/国际流媒体
+/// （TVer / ABEMA / NHK / Niconico / Naver TV / KakaoTV /
+/// Bstation / iQIYI 国际版 / WeTV / Viu）等平台的分享链接，
+/// 统一走 App 内 WebView 打开
 /// 分享页、提取页面已暴露的播放地址（与抖音同一机制，见
 /// web_page.dart）。提取不到时自动转交用户配置的解析服务，
 /// 仍失败才如实报错并附诊断摘要。
@@ -22,7 +26,9 @@ import 'web_page.dart';
 /// - 需要登录才能看的内容提取不到就如实说明，引导用户用自己的
 ///   账号在官方 App 打开或配置自建解析服务（Cookie 在用户服务器）；
 /// - 优酷/爱奇艺/芒果TV/腾讯视频等 DRM/付费墙平台不在此认领，
-///   交解析服务/引导，不假装能解（见 docs/parsing-coverage.md）。
+///   交解析服务/引导，不假装能解（见 docs/parsing-coverage.md）；
+/// - Coupang Play / TVING / Wavve / CatchPlay 同为 DRM/付费墙，
+///   不认领、不绕地区限制，只给诚实引导（见 guideOnlyPlatformFor）。
 class WebShareResolver implements StreamResolver {
   const WebShareResolver();
 
@@ -54,6 +60,16 @@ class WebShareResolver implements StreamResolver {
     final platform = webSharePlatformFor(target);
     if (platform == null) {
       throw StreamSourceException(S.tr('这个链接不属于已支持的平台分享页。'));
+    }
+    // yt-dlp 提取器强的日韩平台（TVer 等）：配了自建解析服务就
+    // 先走后端（页面本身不向访客暴露播放地址，WebView 干等
+    // 20 秒×2 只是浪费）；后端失败再回 App 内提取兜底。
+    if (platform.preferBackend && ParseBackend.configured) {
+      try {
+        return await const RemoteParserResolver().resolve(target);
+      } catch (_) {
+        // 落到下面 App 内提取；最终失败信息会说明已转交过后端
+      }
     }
     final uas = platform.preferDesktopUa
         ? const [desktopUa, mobileUa]
@@ -153,6 +169,14 @@ class WebShareResolver implements StreamResolver {
           '{p}对这次访问弹出了验证码，App 内解析被风控拦下。稍等一会儿再试，或先在{p}里打开这个内容再回来贴链接。',
           {'p': name},
         ),
+      WebSharePageKind.geoRestricted => S.tr(
+          '这个{p}内容有地区限制：当前网络所在地区看不到（本工具不绕地区限制）。在该平台允许的地区网络下，或用自己的账号在官方 App 打开确认后再贴链接。',
+          {'p': name},
+        ),
+      WebSharePageKind.drm => S.tr(
+          '这个{p}内容受 DRM/付费墙保护，App 内无法提取播放地址（不绕 DRM）。请在官方 App 观看；自有文件可贴直链播放。',
+          {'p': name},
+        ),
       WebSharePageKind.unknown => S.tr(
           '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。',
           {'p': name},
@@ -190,6 +214,7 @@ class WebSharePlatform {
     required this.hostHints,
     required this.referer,
     this.preferDesktopUa = false,
+    this.preferBackend = false,
   });
 
   final String id;
@@ -199,6 +224,10 @@ class WebSharePlatform {
   final List<String> hostHints;
   final String referer;
   final bool preferDesktopUa;
+
+  /// yt-dlp 有专用提取器且页面不暴露播放地址的平台：配了自建
+  /// 解析服务时先走后端，App 内 WebView 只作兜底。
+  final bool preferBackend;
 }
 
 const webSharePlatforms = <WebSharePlatform>[
@@ -248,6 +277,97 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['twitch.tv'],
     referer: 'https://www.twitch.tv/',
     preferDesktopUa: true,
+  ),
+  WebSharePlatform(
+    id: 'dailymotion',
+    displayName: 'Dailymotion',
+    hostHints: ['dailymotion.com', 'dai.ly'],
+    referer: 'https://www.dailymotion.com/',
+    preferDesktopUa: true,
+  ),
+  // —— 日韩 / 国际流媒体 ——
+  // 免费广告支持或公开内容：TVer/ABEMA/NHK/Niconico 页面多不向
+  // 访客暴露播放地址，yt-dlp 提取器是主路（preferBackend），
+  // App 内只作页面恰好暴露地址时的兜底；地区限制如实报错。
+  WebSharePlatform(
+    id: 'tver',
+    displayName: 'TVer',
+    hostHints: ['tver.jp'],
+    referer: 'https://tver.jp/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'abema',
+    displayName: 'ABEMA',
+    hostHints: ['abema.tv'],
+    referer: 'https://abema.tv/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'nhk',
+    displayName: 'NHK',
+    hostHints: ['nhk.or.jp', 'nhk.jp'],
+    referer: 'https://www.nhk.or.jp/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'niconico',
+    displayName: 'Niconico',
+    hostHints: ['nicovideo.jp', 'nicochannel.jp'],
+    referer: 'https://www.nicovideo.jp/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'naver',
+    displayName: 'Naver TV',
+    hostHints: ['tv.naver.com', 'naver.me'],
+    referer: 'https://tv.naver.com/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'kakao',
+    displayName: 'KakaoTV',
+    hostHints: ['tv.kakao.com'],
+    referer: 'https://tv.kakao.com/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'bstation',
+    displayName: 'Bstation',
+    hostHints: ['bilibili.tv'],
+    referer: 'https://www.bilibili.tv/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'iqiyi-intl',
+    displayName: 'iQIYI 国际版',
+    hostHints: ['iq.com'],
+    referer: 'https://www.iq.com/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'wetv',
+    displayName: 'WeTV',
+    hostHints: ['wetv.vip'],
+    referer: 'https://wetv.vip/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'viu',
+    displayName: 'Viu',
+    hostHints: ['viu.com'],
+    referer: 'https://www.viu.com/',
+    preferDesktopUa: true,
+    preferBackend: true,
   ),
   // —— 国内 ——
   WebSharePlatform(
@@ -317,6 +437,38 @@ WebSharePlatform? webSharePlatformFor(String url) {
   return null;
 }
 
+/// DRM/付费墙平台（纯数据）：不认领解析，只给诚实引导。
+/// Coupang Play / TVING / Wavve / CatchPlay 与 Netflix 同类：
+/// Widevine DRM + 付费订阅 + 地区限制，yt-dlp 无提取器，
+/// 本工具不绕 DRM、不绕地区、不假装支持。
+class GuideOnlyPlatform {
+  const GuideOnlyPlatform(this.displayName, this.hostHints);
+  final String displayName;
+  final List<String> hostHints;
+}
+
+const guideOnlyPlatforms = <GuideOnlyPlatform>[
+  GuideOnlyPlatform('Coupang Play', ['coupangplay.com']),
+  GuideOnlyPlatform('TVING', ['tving.com']),
+  GuideOnlyPlatform('Wavve', ['wavve.com']),
+  GuideOnlyPlatform('CatchPlay', ['catchplay.com']),
+  GuideOnlyPlatform('Netflix', ['netflix.com']),
+];
+
+/// 链接是否属于 DRM 引导平台（纯函数），命中返回平台名。
+String? guideOnlyPlatformFor(String url) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return null;
+  for (final p in guideOnlyPlatforms) {
+    for (final domain in p.hostHints) {
+      if (host == domain || host.endsWith('.$domain')) {
+        return p.displayName;
+      }
+    }
+  }
+  return null;
+}
+
 class WebShareVideo {
   const WebShareVideo({required this.candidates, this.title = ''});
 
@@ -325,7 +477,14 @@ class WebShareVideo {
   final String title;
 }
 
-enum WebSharePageKind { loginWall, unavailable, captcha, unknown }
+enum WebSharePageKind {
+  loginWall,
+  unavailable,
+  captcha,
+  geoRestricted,
+  drm,
+  unknown
+}
 
 /// 页面分类（纯函数）：提取失败时给诚实原因。
 WebSharePageKind classifyWebSharePage(WebPageData page) {
@@ -345,6 +504,23 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
       lower.contains('captcha') ||
       page.finalUrl.contains('/checkpoint')) {
     return WebSharePageKind.captcha;
+  }
+  if (lower.contains('not available in your country') ||
+      lower.contains('not available in your region') ||
+      lower.contains('geo-restricted') ||
+      lower.contains('geo restricted') ||
+      html.contains('お住まいの地域') ||
+      html.contains('海外からは') ||
+      html.contains('국내에서만') ||
+      html.contains('지역 제한') ||
+      html.contains('地区限制') ||
+      html.contains('所在地区')) {
+    return WebSharePageKind.geoRestricted;
+  }
+  if (lower.contains('widevine') ||
+      lower.contains('drm protected') ||
+      lower.contains('protected content')) {
+    return WebSharePageKind.drm;
   }
   if (page.finalUrl.contains('/login') ||
       page.finalUrl.contains('accounts/login') ||

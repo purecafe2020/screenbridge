@@ -184,3 +184,29 @@ class DouyinRiskErrorTest(unittest.TestCase):
     def test_hint_points_to_in_app_parsing(self):
         self.assertIn("App 内", DOUYIN_RISK_HINT)
         self.assertIn("风控", DOUYIN_RISK_HINT)
+
+
+class DrmPlatformTest(unittest.TestCase):
+    def test_drm_hosts_recognized(self):
+        from gateway import drm_platform_for
+        for u in (
+            "https://www.coupangplay.com/title/1",
+            "https://www.tving.com/contents/1",
+            "https://www.wavve.com/player/1",
+            "https://www.catchplay.com/title/1",
+            "https://www.netflix.com/watch/1",
+        ):
+            self.assertIsNotNone(drm_platform_for(u), u)
+
+    def test_free_platforms_not_drm(self):
+        from gateway import drm_platform_for
+        self.assertIsNone(drm_platform_for("https://tver.jp/episodes/1"))
+        self.assertIsNone(drm_platform_for("https://abema.tv/video/1"))
+
+    def test_jp_kr_geo_and_login_hints(self):
+        from gateway import classify_ytdlp_error
+        self.assertIn("地区限制", classify_ytdlp_error(
+            "お住まいの地域ではご覧いただけません"))
+        self.assertIn("地区限制", classify_ytdlp_error(
+            "국내에서만 시청 가능합니다"))
+        self.assertIn("登录态", classify_ytdlp_error("ログインが必要です"))

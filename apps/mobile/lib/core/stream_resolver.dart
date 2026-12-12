@@ -177,6 +177,12 @@ const List<String> socialShareHostHints = <String>[
   'reddit.com', 'redd.it', 'threads.net', 'twitch.tv',
   'xuexi.cn', 'yangshipin.cn', 'v.qq.com', 'iqiyi.com', 'youku.com',
   'mgtv.com',
+  // 日韩/国际流媒体（yt-dlp 有提取器者经自建网关解析；
+  // DRM 平台不进此表，见 web_share_resolver 的引导名单）
+  'tver.jp', 'abema.tv', 'nhk.or.jp', 'nhk.jp', 'nicovideo.jp',
+  'nicochannel.jp', 'tv.naver.com', 'naver.me', 'tv.kakao.com',
+  'bilibili.tv', 'iq.com', 'wetv.vip', 'viu.com',
+  'dailymotion.com', 'dai.ly',
 ];
 
 bool looksLikeSocialShare(String url) {

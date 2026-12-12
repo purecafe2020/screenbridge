@@ -147,7 +147,8 @@ def classify_ytdlp_error(message: str) -> str:
     if any(k in m for k in (
         "not available in your country", "not available in your region",
         "geo-restricted", "geo restricted", "blocked in your country",
-        "地区", "所在国家",
+        "地区", "所在国家", "お住まいの地域", "海外からは",
+        "국내에서만", "지역 제한",
     )):
         return "该内容有地区限制：解析服务器所在地区看不到这个视频（本工具不绕地区限制）"
     if any(k in m for k in (
@@ -160,6 +161,7 @@ def classify_ytdlp_error(message: str) -> str:
     if any(k in m for k in (
         "login", "sign in", "cookies", "authentication",
         "private", "not available for", "age-restricted", "confirm your age",
+        "ログイン", "로그인",
     )):
         return "该站点需要登录态：把你自己浏览器的 cookies.txt 放到 backend/config/ 后重试（见 backend/README）"
     if any(k in m for k in (
@@ -225,7 +227,32 @@ def resolve_via_ytdlp(url: str) -> tuple[str, dict, str]:
     return direct, headers, str(info.get("title") or "")
 
 
+DRM_HOSTS = (
+    "coupangplay.com", "tving.com", "wavve.com", "catchplay.com",
+    "netflix.com",
+)
+
+
+def drm_platform_for(url: str) -> str | None:
+    """DRM/付费墙平台识别（纯函数）：Coupang Play/TVING/Wavve/
+    CatchPlay/Netflix 为 Widevine DRM + 付费订阅，yt-dlp 无
+    提取器，网关如实引导，不假装能解、不绕 DRM/地区限制。"""
+    host = urllib.parse.urlparse(url).hostname or ""
+    host = host.lower()
+    for h in DRM_HOSTS:
+        if host == h or host.endswith("." + h):
+            return h
+    return None
+
+
 def resolve(url: str) -> dict:
+    if drm_platform_for(url):
+        raise RuntimeError(
+            "该平台是 DRM/付费墙流媒体（Coupang Play/TVING/Wavve/"
+            "CatchPlay/Netflix 同类），无法提取播放地址"
+            "（不绕 DRM、不绕地区限制）；请在官方 App 观看，"
+            "自有文件可贴直链播放。"
+        )
     route = route_for(url)
     if route == "cloud":
         raise RuntimeError(

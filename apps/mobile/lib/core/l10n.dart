@@ -483,6 +483,63 @@ class S {
     '定时录制时长已到，自动停止': 'Scheduled recording duration reached; stopped',
     '定时录制倒计时：{s} 秒后开始，录 {m} 分钟':
         'Scheduled: starts in {s}s, records {m} min',
+    // —— 按时间段定时录制 / 阶梯状态 / 日韩平台 ——
+    '按时间段自动录制（设备本地时间）。请保持 App 运行：退后台或关 App 可能错过任务，错过会如实标记。':
+        'Record automatically by time range (device local time). Keep the app running: backgrounding or closing it may miss the task, and missed tasks are marked honestly.',
+    '暂无定时任务，点下方新建。': 'No scheduled tasks yet. Create one below.',
+    '新建定时': 'New schedule',
+    '新建定时录制': 'New scheduled recording',
+    '编辑定时录制': 'Edit scheduled recording',
+    '先点一个频道，再设定时录制': 'Tap a channel first, then schedule recording',
+    '频道：{name}': 'Channel: {name}',
+    '开始': 'Start',
+    '结束': 'End',
+    '同一时间只录一路；与已有任务重叠会被拦下。':
+        'Only one recording at a time; overlaps with existing tasks are blocked.',
+    '结束时间必须晚于开始时间': 'End time must be after start time',
+    '结束时间已过去，请改到将来': 'End time is in the past; pick a future time',
+    '单次定时最长 12 小时': 'One schedule can be at most 12 hours',
+    '与已有任务「{name}」时间重叠，同一时间只录一路':
+        'Overlaps existing task "{name}"; only one recording at a time',
+    '已设定：{t} 开始录制「{name}」': 'Scheduled: record "{name}" at {t}',
+    '定时录制：{t} 录「{name}」': 'Scheduled: record "{name}" at {t}',
+    '管理': 'Manage',
+    '删除': 'Delete',
+    '录制中的任务不能删除': 'A recording task cannot be deleted',
+    '定时录制开始：{name}': 'Scheduled recording started: {name}',
+    '定时录制完成：{name}': 'Scheduled recording done: {name}',
+    '定时录制已错过：{name}': 'Scheduled recording missed: {name}',
+    '定时录制跳过（正录制中）：{name}':
+        'Scheduled recording skipped (busy recording): {name}',
+    '错过时间段（App 当时未运行），未录制':
+        'Missed the time range (app was not running); not recorded',
+    '到点时已有录制在进行，跳过（同一时间只录一路）':
+        'Another recording was running at start time; skipped (one at a time)',
+    '已按计划录制并保存': 'Recorded and saved as scheduled',
+    '开录失败，见状态栏原因': 'Failed to start recording; see status for the reason',
+    '正在解析链接…': 'Resolving link…',
+    '解析成功，共 {n} 个频道，点一个开始播放':
+        'Resolved: {n} channels, tap one to play',
+    '解析完成，但没解析出频道，检查地址是否正确':
+        'Resolved, but no channels found; check the URL',
+    '解析失败：{m}': 'Resolve failed: {m}',
+    '解析失败：{e}': 'Resolve failed: {e}',
+    '解析成功，正在连接播放服务器「{name}」…':
+        'Resolved. Connecting to playback server "{name}"…',
+    '连接播放服务器失败：{e}（地址失效或格式不支持时会出现）':
+        'Failed to connect to playback server: {e} (expired URL or unsupported format)',
+    '解析链接': 'Resolve',
+    '连接服务器': 'Connect',
+    '缓冲': 'Buffer',
+    '缓冲中…': 'Buffering…',
+    '缓冲中 {p}%': 'Buffering {p}%',
+    '{p} 是 DRM/付费墙平台，本工具无法提取播放地址（不绕 DRM、不绕地区限制）。请在 {p} 官方 App 观看；自有文件可贴直链播放。':
+        '{p} is a DRM/paywall platform; this tool cannot extract its playback URL (no DRM or geo bypass). Watch in the official {p} app; your own files can be played via direct link.',
+    '这个{p}内容有地区限制：当前网络所在地区看不到（本工具不绕地区限制）。在该平台允许的地区网络下，或用自己的账号在官方 App 打开确认后再贴链接。':
+        'This {p} content is geo-restricted: not visible from your current network region (this tool does not bypass geo restrictions). Use a network in an allowed region, or confirm it plays in the official app with your account first.',
+    '这个{p}内容受 DRM/付费墙保护，App 内无法提取播放地址（不绕 DRM）。请在官方 App 观看；自有文件可贴直链播放。':
+        'This {p} content is DRM/paywall protected; no playback URL can be extracted in-app (no DRM bypass). Watch in the official app; your own files can be played via direct link.',
+    'iQIYI 国际版': 'iQIYI International',
     '搜索频道': 'Search channels',
     '只看收藏': 'Favorites only',
     '还没有收藏的频道': 'No favorite channels yet',

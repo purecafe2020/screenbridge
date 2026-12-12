@@ -217,6 +217,14 @@ class StreamPlayer {
   Stream<Duration> get durationStream => player.stream.duration;
   Stream<bool> get bufferingStream => player.stream.buffering;
 
+  /// 已缓冲到的位置（点播时可画缓冲段；直播通常为 0/无意义）。
+  Stream<Duration> get bufferStream => player.stream.buffer;
+
+  /// mpv cache-buffering-state（0–100）：缓冲填充百分比，
+  /// 时长未知（直播/首帧前）时作缓冲进度指示。
+  Stream<double> get bufferingPercentageStream =>
+      player.stream.bufferingPercentage;
+
   /// 播放器错误流（mpv 报错原文）：UI 必须呈现/据此回退，
   /// 不能让用户对着黑屏猜。
   Stream<String> get errorStream => player.stream.error;
@@ -226,6 +234,8 @@ class StreamPlayer {
 
   Duration get position => player.state.position;
   Duration get duration => player.state.duration;
+  Duration get buffered => player.state.buffer;
+  double get bufferingPercentage => player.state.bufferingPercentage;
 
   /// 从当前播放画面截一帧，返回 JPEG 字节；播放未就绪时返回 null。
   Future<Uint8List?> screenshot() => player.screenshot();
@@ -509,4 +519,54 @@ String formatMpvLogDiagnostic(List<String> lines, {int maxLines = 3}) {
   return tail
       .map((l) => l.length > 160 ? '${l.substring(0, 160)}…' : l)
       .join(' | ');
+}
+
+/// 缓冲进度比例（纯函数）：优先用已缓冲位置/总时长（点播，
+/// 与进度条同一坐标）；时长未知（直播/首帧前）时退回 mpv
+/// 缓冲填充百分比（0–100）；两者都无数据返回 null，UI 显示
+/// 不确定进度（shimmer/转圈），不编造百分比。
+double? bufferingFraction({
+  required Duration buffered,
+  required Duration duration,
+  required double percentage,
+}) {
+  if (duration > Duration.zero && buffered > Duration.zero) {
+    return (buffered.inMilliseconds / duration.inMilliseconds)
+        .clamp(0.0, 1.0);
+  }
+  if (percentage > 0) return (percentage / 100).clamp(0.0, 1.0);
+  return null;
+}
+
+/// 播放引导阶段（状态区阶梯式引导，纯逻辑可单测）：
+/// 解析链接 → 连接播放服务器 → 缓冲 → 正在播放。
+/// failed 为任一阶段的诚实失败终态；idle 为未开始。
+enum PlaybackStage { idle, parsing, parsed, connecting, buffering, playing, failed }
+
+/// 阶段在总进度条中的位置（纯函数）：四段各占 1/4，
+/// buffering 段内按缓冲比例推进；返回 null 表示该阶段
+/// 进度不可测，UI 用动画不确定进度，不编造百分比。
+double? stageProgress(PlaybackStage stage, {double? buffering}) {
+  return switch (stage) {
+    PlaybackStage.idle => null,
+    PlaybackStage.parsing => null, // 解析时长不可测，动画指示
+    PlaybackStage.parsed => 0.25,
+    PlaybackStage.connecting => null, // 连接时长不可测，动画指示
+    PlaybackStage.buffering =>
+      buffering == null ? null : 0.5 + 0.4 * buffering.clamp(0.0, 1.0),
+    PlaybackStage.playing => 1.0,
+    PlaybackStage.failed => null,
+  };
+}
+
+/// 阶段序号（0=解析 1=连接 2=缓冲 3=播放），UI 画阶梯点用；
+/// idle/failed 返回 -1（不画阶梯或整排置灰）。
+int stageStepIndex(PlaybackStage stage) {
+  return switch (stage) {
+    PlaybackStage.parsing || PlaybackStage.parsed => 0,
+    PlaybackStage.connecting => 1,
+    PlaybackStage.buffering => 2,
+    PlaybackStage.playing => 3,
+    PlaybackStage.idle || PlaybackStage.failed => -1,
+  };
 }
