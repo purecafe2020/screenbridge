@@ -45,11 +45,15 @@ jobs:
           java-version: '21'
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.47.9'
-          cache: true
+        shell: pwsh
+        run: |
+          # Manual install: flutter-action's setup.sh needs unzip, which current
+          # GitHub Windows images no longer provide. Expand-Archive is built in.
+          $url = 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.9-stable.zip'
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\flutter.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\flutter.zip" -DestinationPath 'C:\flutter-sdk' -Force
+          'C:\flutter-sdk\flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & 'C:\flutter-sdk\flutter\bin\flutter.bat' --version
 
       - name: Build Java ADB bridge
         shell: pwsh
