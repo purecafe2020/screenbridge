@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:media_kit/media_kit.dart';
 
 import 'l10n.dart';
+import 'tls_ca.dart';
 
 /// 封装 media_kit 播放器：真正播放 HLS/IPTV 流，并从当前播放画面截图。
 ///
@@ -37,13 +38,18 @@ class StreamPlayer {
   /// （libmpv 的 http-header-fields 是播放器级属性，音轨共用）。
   /// 返回声音轨是否挂载成功：无需合流时恒 true；挂载失败返回
   /// false，UI 必须如实提示，不能静默无声播放。
+  /// CA 包路径缓存（全进程只解一次）。
+  static Future<String?>? _caPathFuture;
+
   Future<bool> open(
     String url, {
     Map<String, String>? headers,
     String audioUrl = '',
     Map<String, String>? audioHeaders,
+    bool tlsVerify = true,
   }) async {
     final gen = ++_openGen;
+    await _applyTlsProperties(tlsVerify);
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
     // http-header-fields 会与 mpv 自己发的那份重复，抖音 CDN /
@@ -63,6 +69,29 @@ class StreamPlayer {
       } catch (_) {}
     }
     return ok;
+  }
+
+  /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
+  /// （tls-ca-file）——捆绑 libmpv 在 Windows 上不读系统证书库，
+  /// googlevideo 等链会校验失败（2026-12-12 真机）。[tlsVerify]
+  /// 为 false 仅用于证书失败后的单次兜底重试（UI 层控制、
+  /// 如实提示）；每次 open 都按入参复位，不会全局静默关闭。
+  /// 播放器级属性，画面流/合流音轨/合成流/直播一并覆盖。
+  Future<void> _applyTlsProperties(bool tlsVerify) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      if (tlsVerify) {
+        _caPathFuture ??= ensureCaBundlePath();
+        final caPath = await _caPathFuture;
+        if (caPath != null) {
+          await platform.setProperty('tls-ca-file', caPath);
+        }
+      }
+      await platform.setProperty('tls-verify', tlsVerify ? 'yes' : 'no');
+    } catch (_) {
+      // 属性写入失败不拖垮播放，由错误诊断如实呈现。
+    }
   }
 
   /// 把 UA/Referer 写进 mpv 属性（播放器级，画面与外挂音轨共用）。
@@ -223,18 +252,34 @@ PlaybackHeaderSplit splitPlaybackHeaders(Map<String, String> headers) {
   return PlaybackHeaderSplit(userAgent: ua, referrer: referrer, rest: rest);
 }
 
+/// 是否 TLS 证书校验类错误（纯函数）：UI 据此决定是否做
+/// 「仅本次跳过证书校验」的兜底重试。
+bool isTlsCertError(String error) {
+  final e = error.toLowerCase();
+  if (e.contains('certificate')) return true;
+  final tls = e.contains('tls') || e.contains('ssl');
+  return tls &&
+      (e.contains('verif') ||
+          e.contains('handshake') ||
+          e.contains('failed'));
+}
+
 /// 播放失败诊断（纯函数）：把 mpv 错误原文归类成用户能截图反馈的
 /// 一行——原因类别 + 频道类型 + 地址主机 + 错误原文（截断）。
-/// 不含完整地址（签名参数不外泄到截图里）。
+/// 不含完整地址（签名参数不外泄到截图里）。[stageNote] 说明
+/// 失败发生在哪个阶段（如已带内置 CA / 跳过校验重试仍失败）。
 String formatPlaybackError(
   String error, {
   required String url,
   bool separateAudio = false,
   String group = '',
+  String stageNote = '',
 }) {
   final e = error.toLowerCase();
   final String kind;
-  if (e.contains('403') || e.contains('forbidden')) {
+  if (isTlsCertError(error)) {
+    kind = S.tr('播放服务器证书校验失败');
+  } else if (e.contains('403') || e.contains('forbidden')) {
     kind = S.tr('服务器拒绝了播放请求（403，地址可能已过期或防盗链拦截）');
   } else if (e.contains('404') || e.contains('not found')) {
     kind = S.tr('播放地址不存在（404，内容可能已删除或地址已失效）');
@@ -244,10 +289,6 @@ String formatPlaybackError(
       e.contains('network') ||
       e.contains('resolve')) {
     kind = S.tr('连不上播放服务器（网络问题或地址已失效）');
-  } else if (e.contains('ssl') ||
-      e.contains('tls') ||
-      e.contains('certificate')) {
-    kind = S.tr('播放服务器证书校验失败');
   } else if (e.contains('failed to open') ||
       e.contains('unrecognized') ||
       e.contains('invalid data') ||
@@ -262,8 +303,9 @@ String formatPlaybackError(
       : (group.isNotEmpty ? group : S.tr('普通频道'));
   final raw = error.trim();
   final clipped = raw.length > 120 ? '${raw.substring(0, 120)}…' : raw;
-  return S.tr('播放失败：{kind}（{type}，{host}）。诊断：{raw}', {
+  return S.tr('播放失败：{kind}{stage}（{type}，{host}）。诊断：{raw}', {
     'kind': kind,
+    'stage': stageNote,
     'type': type,
     'host': host.isEmpty ? '-' : host,
     'raw': clipped,

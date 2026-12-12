@@ -112,6 +112,23 @@ void main() {
               url: 'https://cdn.example.com/a.mp4'),
           contains('连不上'));
     });
+    test('证书错误优先归类（即使原文含 Failed to open）+ 阶段标注', () {
+      const err =
+          'TLS certificate verification failed. Failed to open https://rr5---sn-a5msen7.googlevideo.com/videoplayback?expire=1';
+      expect(isTlsCertError(err), isTrue);
+      final msg = formatPlaybackError(err,
+          url: 'https://rr5---sn-a5msen7.googlevideo.com/videoplayback?expire=1',
+          separateAudio: true,
+          stageNote: '（含跳过证书校验重试仍失败）');
+      expect(msg, contains('证书校验失败'));
+      expect(msg, contains('跳过证书校验重试仍失败'));
+      expect(msg, contains('合流频道'));
+    });
+    test('isTlsCertError 不误伤普通错误', () {
+      expect(isTlsCertError('HTTP error 403 Forbidden'), isFalse);
+      expect(isTlsCertError('Connection timed out'), isFalse);
+      expect(isTlsCertError('SSL handshake failed'), isTrue);
+    });
     test('未知错误保留原文截断', () {
       final msg = formatPlaybackError('x' * 200,
           url: 'https://cdn.example.com/a.mp4');

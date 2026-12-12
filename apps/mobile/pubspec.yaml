@@ -44,3 +44,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # Mozilla CA 根证书包（MPL-2.0）：喂给 libmpv 的 tls-ca-file，
+    # 修 Windows 上 googlevideo 等证书链校验失败（见 tls_ca.dart）
+    - assets/cacert.pem

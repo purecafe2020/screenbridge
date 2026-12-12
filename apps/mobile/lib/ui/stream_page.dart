@@ -97,6 +97,7 @@ class _StreamPageState extends State<StreamPage>
   bool _playbackStarted = false;
   bool _fallbackTried = false;
   bool _reResolveTried = false;
+  bool _tlsRetryTried = false;
   bool _recovering = false;
   bool _buffering = false;
   double _rate = 1.0;
@@ -445,6 +446,7 @@ class _StreamPageState extends State<StreamPage>
       _playbackStarted = false;
       _fallbackTried = false;
       _reResolveTried = false;
+      _tlsRetryTried = false;
     });
     try {
       final resolved = await resolver.resolve(url);
@@ -494,7 +496,7 @@ class _StreamPageState extends State<StreamPage>
 
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
   Future<void> _selectChannel(StreamChannel c,
-      {bool keepRecovery = false}) async {
+      {bool keepRecovery = false, bool tlsVerify = true}) async {
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
       return;
@@ -518,6 +520,7 @@ class _StreamPageState extends State<StreamPage>
       if (!keepRecovery) {
         _fallbackTried = false;
         _reResolveTried = false;
+        _tlsRetryTried = false;
       }
     });
     try {
@@ -526,6 +529,7 @@ class _StreamPageState extends State<StreamPage>
         headers: c.headers.isEmpty ? null : c.headers,
         audioUrl: c.audioUrl,
         audioHeaders: c.audioHeaders.isEmpty ? null : c.audioHeaders,
+        tlsVerify: tlsVerify,
       );
       await player.play();
       if (!mounted) return;
@@ -579,6 +583,22 @@ class _StreamPageState extends State<StreamPage>
           group: channel.group));
       return;
     }
+    // 证书校验失败：内置 CA 包仍救不回时，仅对本次播放跳过
+    // 证书校验重试一次（下次选频道自动恢复校验），并如实提示。
+    // 绝不全局静默关闭校验。
+    if (!_tlsRetryTried && isTlsCertError(error)) {
+      _tlsRetryTried = true;
+      _recovering = true;
+      setState(() => _status =
+          S.tr('证书校验失败，正在仅对本次播放跳过证书校验重试…'));
+      try {
+        await _selectChannel(channel,
+            keepRecovery: true, tlsVerify: false);
+      } finally {
+        _recovering = false;
+      }
+      return;
+    }
     if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
       _fallbackTried = true;
       _recovering = true;
@@ -625,7 +645,12 @@ class _StreamPageState extends State<StreamPage>
       _status = formatPlaybackError(error,
           url: url,
           separateAudio: channel.hasSeparateAudio,
-          group: channel.group);
+          group: channel.group,
+          stageNote: _tlsRetryTried
+              ? S.tr('（含跳过证书校验重试仍失败）')
+              : (isTlsCertError(error)
+                  ? S.tr('（已带内置 CA 证书包仍失败）')
+                  : ''));
     });
   }
 
