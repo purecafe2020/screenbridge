@@ -326,3 +326,46 @@ MasterPlaylistInfo parseMasterPlaylist(String body, String baseUrl) {
   }
   return MasterPlaylistInfo(variants: variants, audio: audio, subtitles: subtitles);
 }
+
+/// 从 master playlist 选出的录制/转推源：最高码率视频变体 +
+/// 它引用的独立音频 rendition（若有）。
+///
+/// X 等平台把声音放在 #EXT-X-MEDIA TYPE=AUDIO 里，视频变体
+/// 分段只有画面；只取变体必然无声。带 [audioUrl] 时调用方必须
+/// 双路下载并合流（TS 见 ts_muxer.dart），不得只录画面冒充完整。
+class HlsSourceSelection {
+  const HlsSourceSelection({required this.videoUrl, this.audioUrl = ''});
+
+  final String videoUrl;
+
+  /// 独立音频 rendition 的媒体播单地址；空 = 变体本身音画合一
+  /// （或源本无声音），按单路处理。
+  final String audioUrl;
+
+  bool get hasSeparateAudio => audioUrl.isNotEmpty;
+}
+
+/// 解析 master 并选源。不是 master（无变体）时返回 null，
+/// 调用方按媒体播单直接处理。
+HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
+  final master = parseMasterPlaylist(body, baseUrl);
+  if (master.variants.isEmpty) return null;
+  var best = master.variants.first;
+  for (final v in master.variants) {
+    if (v.bandwidth > best.bandwidth) best = v;
+  }
+  var audioUrl = '';
+  if (best.audioGroup.isNotEmpty) {
+    final group = master.audio
+        .where((a) => a.groupId == best.audioGroup && a.url.isNotEmpty)
+        .toList();
+    if (group.isNotEmpty) {
+      final chosen = group.firstWhere(
+        (a) => a.isDefault,
+        orElse: () => group.first,
+      );
+      audioUrl = chosen.url;
+    }
+  }
+  return HlsSourceSelection(videoUrl: best.url, audioUrl: audioUrl);
+}

@@ -39,6 +39,13 @@ class TsDemuxer {
   bool get hasVideo => _videoPid != null;
   bool get hasAudio => _audioPid != null;
 
+  /// 时间戳归一化基准（90kHz 原始 PTS）。双路解复用（纯画面 +
+  /// 独立音轨）时把画面路的基准共享给声音路，两路帧时间戳才
+  /// 同源可比；未设置时以本路首帧为基准。
+  // ignore: unnecessary_getters_setters
+  int? get basePts90k => _basePts;
+  set basePts90k(int? v) => _basePts = v;
+
   /// 喂一个 TS 分段（或任意字节块，内部按 188 对齐），返回完整 PES 帧。
   List<TsFrame> feed(Uint8List data) {
     final out = <TsFrame>[];

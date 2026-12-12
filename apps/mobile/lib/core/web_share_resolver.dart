@@ -79,7 +79,17 @@ class WebShareResolver implements StreamResolver {
       lastPage = page;
       final video = extractWebShareVideo(page, platform);
       if (video != null) {
-        var chosen = video.candidates.first;
+        // 单文件 MP4 优先于 HLS 清单：MP4 音画合一且可整文件
+        // 下载；HLS 只能走录像管线（X 的 HLS 声音还是独立轨道，
+        // 旧版选了它导致下载被引导去录像、录出来又无声）。
+        // Reddit 的 DASH MP4 是无声画面流，下面有 HLS 派生逻辑，
+        // 不受此偏好影响。
+        final ordered = orderWebShareCandidates(video.candidates);
+        var chosen = ordered.first;
+        final fallback = ordered.firstWhere(
+          (u) => u != chosen && isHlsUrl(u),
+          orElse: () => '',
+        );
         // Reddit 的 og:video 是无声的 DASH 分离画面流；同 id 的
         // HLSPlaylist 是音画合一清单，验证可达才用，否则回退原地址。
         final hls = deriveRedditHlsUrl(chosen);
@@ -98,6 +108,7 @@ class WebShareResolver implements StreamResolver {
                 'Referer': platform.referer,
                 'User-Agent': ua,
               },
+              fallbackUrl: chosen == ordered.first ? fallback : '',
             ),
           ],
           sourceUrl: target,
@@ -521,3 +532,15 @@ String unescapeWebUrl(String u) => u
     .replaceAll(r'\/', '/')
     .replaceAll('&amp;', '&')
     .trim();
+
+/// 是否 HLS 清单地址（纯函数）。
+bool isHlsUrl(String url) =>
+    Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') ?? false;
+
+/// 候选地址排序（纯函数）：单文件（MP4 等）稳定优先于 HLS 清单，
+/// 同类保持提取时的偏好顺序（高清键/码率在前）。
+List<String> orderWebShareCandidates(List<String> candidates) {
+  final files = candidates.where((u) => !isHlsUrl(u)).toList();
+  final hls = candidates.where(isHlsUrl).toList();
+  return [...files, ...hls];
+}

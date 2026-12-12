@@ -544,6 +544,10 @@ class S {
     '录制中 · 免费版最长 {n} 秒': 'Recording - free version max {n}s',
     '免费版录屏到 30 秒已停止；注册版可录更长':
         'Free version stops at 30s; Pro records longer',
+    '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。':
+        'This source has a separate audio track in fMP4 format; recording cannot merge audio and video losslessly yet, so it was blocked to avoid a silent file. Use Download for the complete file, or re-resolve via your self-hosted parser.',
+    '这个源的声音是独立轨道且为 fMP4 格式，切片暂无法合并音画，已拦下避免存出无声文件。':
+        'This source has a separate audio track in fMP4 format; clipping cannot merge audio and video yet, so it was blocked to avoid a silent file.',
     '正在录制「{name}」…免费版 30 秒':
         'Recording "{name}"... free version 30s',
     '免费版录像到 30 秒已停止；注册版不限时':

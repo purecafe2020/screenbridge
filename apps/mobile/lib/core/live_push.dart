@@ -8,9 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'adb_bridge.dart';
 import 'flv_muxer.dart';
 import 'hls_playlist.dart';
-import 'hls_recorder.dart' show StreamSourceException, pickBestVariant;
+import 'hls_recorder.dart' show StreamSourceException;
 import 'license.dart';
-import 'live_clip.dart' show fetchHlsSegmentBytes;
+import 'live_clip.dart' show SeparateAudioTrack, fetchHlsSegmentBytes;
 import 'l10n.dart';
 import 'rtmp.dart';
 import 'ts_demuxer.dart';
@@ -243,22 +243,34 @@ class LivePushSession {
     final audioMuxer = AacFlvMuxer();
     final keyCache = <String, List<int>>{};
     var url = sourceUrl;
+    String? mediaUrlResolved;
+    SeparateAudioTrack? audioTrack;
     var nextSequence = -1;
     DateTime? firstFrameAt;
     int? firstDtsMs;
     try {
       while (_relayRunning) {
-        final text = await _fetchText(client, url, headers);
-        if (!text.contains('#EXTM3U')) {
-          throw StreamSourceException(
-              S.tr('转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表'));
-        }
-        var mediaUrl = url;
-        var mediaText = text;
-        if (text.contains('#EXT-X-STREAM-INF')) {
-          mediaUrl = pickBestVariant(text, url);
+        var mediaUrl = mediaUrlResolved ?? url;
+        String mediaText;
+        if (mediaUrlResolved == null) {
+          final text = await _fetchText(client, url, headers);
+          if (!text.contains('#EXTM3U')) {
+            throw StreamSourceException(
+                S.tr('转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表'));
+          }
+          final selection = selectHlsSource(text, url);
+          if (selection != null) {
+            mediaUrl = selection.videoUrl;
+            if (selection.hasSeparateAudio) {
+              audioTrack = SeparateAudioTrack(selection.audioUrl);
+            }
+          }
+          mediaUrlResolved = mediaUrl;
+          mediaText = mediaUrl == url
+              ? text
+              : await _fetchText(client, mediaUrl, headers);
+        } else {
           mediaText = await _fetchText(client, mediaUrl, headers);
-          url = mediaUrl;
         }
         final playlist = parseMediaPlaylist(mediaText, mediaUrl);
         if (playlist.isFmp4) {
@@ -275,6 +287,7 @@ class LivePushSession {
           }
         }
         var progressed = false;
+        final frames = <TsFrame>[];
         for (final seg in playlist.segments) {
           if (!_relayRunning) return;
           if (seg.sequence < nextSequence) continue;
@@ -286,12 +299,25 @@ class LivePushSession {
           );
           nextSequence = seg.sequence + 1;
           progressed = true;
-          final frames = demuxer.feed(Uint8List.fromList(bytes));
+          frames.addAll(demuxer.feed(Uint8List.fromList(bytes)));
           if (demuxer.unsupportedCodec != null && !demuxer.hasVideo) {
             throw StreamSourceException(S.tr(
                 '这个源的编码是 {c}，转推目前只支持 H.264 + AAC',
                 {'c': demuxer.unsupportedCodec!}));
           }
+        }
+        // 独立音频 rendition（X 等平台）：双路拉取合并，
+        // 否则推到直播间的只有画面没有声音。
+        if (audioTrack != null && !demuxer.hasAudio) {
+          frames.addAll(await audioTrack.poll(
+            client,
+            headers: headers,
+            keyCache: keyCache,
+            liveEdge: true,
+            sharedBasePts90k: demuxer.basePts90k,
+          ));
+        }
+        if (frames.isNotEmpty) {
           frames.sort((a, b) => a.dtsMs.compareTo(b.dtsMs));
           for (final frame in frames) {
             if (!_relayRunning) return;

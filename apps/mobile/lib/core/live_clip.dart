@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import 'hls_playlist.dart';
-import 'hls_recorder.dart' show StreamSourceException, pickBestVariant;
+import 'hls_recorder.dart' show StreamSourceException;
+import 'ts_demuxer.dart';
+import 'ts_muxer.dart';
 import 'l10n.dart';
 
 /// 直播切片窗口选择（纯逻辑，可测）：从尾部往前累加分段时长，
@@ -102,9 +105,13 @@ class LiveClipBuffer {
   bool _running = false;
   Directory? _dir;
   final List<_CachedSegment> _segments = [];
+  final List<_CachedSegment> _audioSegments = [];
   List<int>? _initBytes;
   bool _isFmp4 = false;
   int _nextSequence = -1;
+  int _nextAudioSequence = -1;
+  bool _videoMuxedAudio = false;
+  bool _audioChecked = false;
   final Map<String, List<int>> _keyCache = {};
   http.Client? _client;
   String? lastError;
@@ -130,19 +137,24 @@ class LiveClipBuffer {
 
   Future<void> _loop(String playlistUrl, Map<String, String> headers) async {
     final client = _client!;
-    var url = playlistUrl;
+    String? videoUrl;
+    String audioUrl = '';
     try {
       while (_running) {
-        final text = await _fetchText(client, url, headers);
-        var mediaUrl = url;
-        var mediaText = text;
-        if (text.contains('#EXT-X-STREAM-INF')) {
-          mediaUrl = pickBestVariant(text, url);
-          mediaText = await _fetchText(client, mediaUrl, headers);
-          url = mediaUrl; // 后续直接轮询媒体列表
+        if (videoUrl == null) {
+          final text = await _fetchText(client, playlistUrl, headers);
+          final selection = selectHlsSource(text, playlistUrl);
+          videoUrl = selection?.videoUrl ?? playlistUrl;
+          audioUrl = selection?.audioUrl ?? '';
         }
-        final playlist = parseMediaPlaylist(mediaText, mediaUrl);
+        final mediaText = await _fetchText(client, videoUrl, headers);
+        final playlist = parseMediaPlaylist(mediaText, videoUrl);
         _isFmp4 = playlist.isFmp4;
+        if (audioUrl.isNotEmpty && playlist.isFmp4) {
+          // fMP4 分离音轨无法字节级合并：如实报错，不缓存无声切片。
+          throw StreamSourceException(S.tr(
+              '这个源的声音是独立轨道且为 fMP4 格式，切片暂无法合并音画，已拦下避免存出无声文件。'));
+        }
         if (playlist.initSegment != null && _initBytes == null) {
           _initBytes = await fetchHlsSegmentBytes(
             client,
@@ -170,6 +182,10 @@ class LiveClipBuffer {
             headers: headers,
             keyCache: _keyCache,
           );
+          if (!_audioChecked) {
+            _videoMuxedAudio = tsHasAudioStream(bytes);
+            _audioChecked = true;
+          }
           final file = File(
               '${_dir!.path}${Platform.pathSeparator}seg_${seg.sequence}.part');
           await file.writeAsBytes(bytes);
@@ -181,7 +197,41 @@ class LiveClipBuffer {
           _nextSequence = seg.sequence + 1;
           _prune();
         }
-        if (playlist.endList) break;
+        // 独立音频 rendition 同步缓存（变体本身含声音时不需要）
+        if (audioUrl.isNotEmpty && !_videoMuxedAudio) {
+          final audioText = await _fetchText(client, audioUrl, headers);
+          final audioPlaylist = parseMediaPlaylist(audioText, audioUrl);
+          if (_nextAudioSequence < 0) {
+            final durations =
+                audioPlaylist.segments.map((s) => s.durationSec).toList();
+            final startIdx = selectClipWindowStart(durations, maxBufferSec);
+            _nextAudioSequence = audioPlaylist.segments.isEmpty
+                ? audioPlaylist.mediaSequence
+                : audioPlaylist.segments[startIdx].sequence;
+          }
+          for (final seg in audioPlaylist.segments) {
+            if (!_running) return;
+            if (seg.sequence < _nextAudioSequence) continue;
+            final bytes = await fetchHlsSegmentBytes(
+              client,
+              seg,
+              headers: headers,
+              keyCache: _keyCache,
+            );
+            final file = File(
+                '${_dir!.path}${Platform.pathSeparator}aseg_${seg.sequence}.part');
+            await file.writeAsBytes(bytes);
+            _audioSegments.add(_CachedSegment(
+              sequence: seg.sequence,
+              durationSec: seg.durationSec,
+              file: file,
+            ));
+            _nextAudioSequence = seg.sequence + 1;
+            _pruneAudio();
+          }
+          if (audioPlaylist.endList && playlist.endList) break;
+        }
+        if (playlist.endList && audioUrl.isEmpty) break;
         await Future<void>.delayed(pollInterval);
       }
     } catch (e) {
@@ -192,6 +242,15 @@ class LiveClipBuffer {
   void _prune() {
     while (_segments.length > 1 && bufferedSeconds > maxBufferSec) {
       final old = _segments.removeAt(0);
+      old.file.delete().catchError((_) => old.file);
+    }
+  }
+
+  void _pruneAudio() {
+    double total() => _audioSegments.fold(
+        0.0, (a, s) => a + (s.durationSec > 0 ? s.durationSec : 6));
+    while (_audioSegments.length > 1 && total() > maxBufferSec) {
+      final old = _audioSegments.removeAt(0);
       old.file.delete().catchError((_) => old.file);
     }
   }
@@ -211,12 +270,28 @@ class LiveClipBuffer {
       '${Directory.systemTemp.path}${Platform.pathSeparator}'
       'sb_clip_${DateTime.now().millisecondsSinceEpoch}.$ext',
     );
+    final videoBuilder = BytesBuilder();
+    for (var i = start; i < _segments.length; i++) {
+      videoBuilder.add(await _segments[i].file.readAsBytes());
+    }
+    final videoBytes = videoBuilder.toBytes();
+    List<int> outBytes = videoBytes;
+    if (_audioSegments.isNotEmpty && !_videoMuxedAudio) {
+      // 声音按与画面窗口相同的秒数从尾部对齐截取，再 TS 合流，
+      // 切片音画合一，不再是无声文件。
+      final audioDurations =
+          _audioSegments.map((s) => s.durationSec).toList();
+      final audioStart = selectClipWindowStart(audioDurations, actual);
+      final audioBuilder = BytesBuilder();
+      for (var i = audioStart; i < _audioSegments.length; i++) {
+        audioBuilder.add(await _audioSegments[i].file.readAsBytes());
+      }
+      outBytes = muxTsAudioVideo(videoBytes, audioBuilder.toBytes());
+    }
     final sink = out.openWrite();
     try {
       if (_isFmp4 && _initBytes != null) sink.add(_initBytes!);
-      for (var i = start; i < _segments.length; i++) {
-        sink.add(await _segments[i].file.readAsBytes());
-      }
+      sink.add(outBytes);
     } finally {
       await sink.close();
     }
@@ -228,8 +303,12 @@ class LiveClipBuffer {
     _client?.close();
     _client = null;
     _segments.clear();
+    _audioSegments.clear();
     _initBytes = null;
     _nextSequence = -1;
+    _nextAudioSequence = -1;
+    _videoMuxedAudio = false;
+    _audioChecked = false;
     _keyCache.clear();
     final dir = _dir;
     _dir = null;
@@ -262,4 +341,71 @@ class _CachedSegment {
   final int sequence;
   final double durationSec;
   final File file;
+}
+
+/// 独立音频 rendition 的增量拉取器（转推/无人推流共用）：
+/// 轮询音频媒体播单，下载新分段并解复用出 AAC 帧。
+/// 时间戳基准与画面路共享，帧可直接与画面帧按 DTS 合并排序。
+class SeparateAudioTrack {
+  SeparateAudioTrack(this.playlistUrl);
+
+  final String playlistUrl;
+  final TsDemuxer demuxer = TsDemuxer();
+  int _nextSequence = -1;
+  bool endList = false;
+
+  /// 拉取新音频帧。[liveEdge] 为真时首次定位到直播边缘前 2 段，
+  /// 否则从列表头。 [sharedBasePts90k] 为画面路的时间戳基准。
+  Future<List<TsFrame>> poll(
+    http.Client client, {
+    Map<String, String> headers = const {},
+    required Map<String, List<int>> keyCache,
+    required bool liveEdge,
+    int? sharedBasePts90k,
+  }) async {
+    if (sharedBasePts90k != null && demuxer.basePts90k == null) {
+      demuxer.basePts90k = sharedBasePts90k;
+    }
+    final res = await client
+        .get(Uri.parse(playlistUrl), headers: headers)
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) {
+      throw StreamSourceException(
+          S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
+    }
+    final playlist = parseMediaPlaylist(res.body, playlistUrl);
+    endList = playlist.endList;
+    if (_nextSequence < 0) {
+      _nextSequence = !liveEdge || playlist.segments.isEmpty
+          ? playlist.mediaSequence
+          : playlist.segments.last.sequence - 1;
+      if (_nextSequence < playlist.mediaSequence) {
+        _nextSequence = playlist.mediaSequence;
+      }
+    }
+    final frames = <TsFrame>[];
+    for (final seg in playlist.segments) {
+      if (seg.sequence < _nextSequence) continue;
+      final bytes = await fetchHlsSegmentBytes(
+        client,
+        seg,
+        headers: headers,
+        keyCache: keyCache,
+      );
+      _nextSequence = seg.sequence + 1;
+      if (bytes.length >= 188 && bytes[0] == 0x47) {
+        frames.addAll(demuxer.feed(Uint8List.fromList(bytes)));
+      } else {
+        // 裸 AAC ADTS 分段：包成音频帧，PTS 由解复用基准推算
+        // （无精确时间戳时以 0 相对值交给上层节流，顺序仍正确）。
+        frames.add(TsFrame(
+          kind: TsStreamKind.audio,
+          ptsMs: frames.isEmpty ? 0 : frames.last.ptsMs + seg.durationSec.round() * 1000,
+          dtsMs: frames.isEmpty ? 0 : frames.last.dtsMs + seg.durationSec.round() * 1000,
+          payload: Uint8List.fromList(bytes),
+        ));
+      }
+    }
+    return frames;
+  }
 }

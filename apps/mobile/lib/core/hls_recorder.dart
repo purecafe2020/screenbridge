@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import '../core/l10n.dart';
 import 'hls_playlist.dart';
+import 'ts_muxer.dart';
 
 /// 从播放列表里解析出的一个频道。
 class StreamChannel {
@@ -291,24 +293,25 @@ class StreamSegmentStats {
 }
 
 
-/// HLS 源流录制器（v2）。
+/// HLS 源流录制器（v3）。
 ///
 /// 做什么：把媒体播放列表的分段按顺序无重编码拼成一个文件。
 /// - TS 分段 → stream.ts（字节拼接即合法 TS）
 /// - fMP4/CMAF → stream.mp4（EXT-X-MAP 初始化段在最前，其后 m4s 顺序拼接）
 /// - AES-128 加密分段 → 下载密钥（按 URI 缓存）后逐段解密再拼接；
 ///   SAMPLE-AES 等其它加密方式如实报错
+/// - 独立音频 rendition（X 等平台声音不在视频变体里）→ 双路下载，
+///   TS 包级合流（ts_muxer.dart）后落盘，录出来音画合一；
+///   fMP4 分离音轨暂无法无损合并，如实报错，绝不静默存无声文件。
 ///
-/// 相比旧版的变化：
-/// - 按 #EXT-X-MEDIA-SEQUENCE 跟踪直播分段（旧版按 URL 去重，同一 URL
-///   内容更新时会漏段）；
-/// - 分段先并发预取到临时文件（默认 4 路），再按序落盘，内存不整段驻留；
-/// - 支持 #EXT-X-BYTERANGE 单文件分段。
+/// 其它：按 #EXT-X-MEDIA-SEQUENCE 跟踪直播分段；分段并发预取；
+/// 支持 #EXT-X-BYTERANGE；请求透传频道 headers（Referer/UA）。
 class HlsRecorder {
   HlsRecorder({
     this.pollInterval = const Duration(seconds: 3),
     this.concurrency = 4,
-  });
+    http.Client? client,
+  }) : _client = client ?? http.Client();
 
   final Duration pollInterval;
   final int concurrency;
@@ -320,10 +323,19 @@ class HlsRecorder {
   bool _isLive = true;
   File? _output;
   Directory? _workDir;
-  int _nextSequence = -1; // 下一个待录分段的序号；-1 = 尚未定位
   bool _initWritten = false;
   final Map<String, List<int>> _keyCache = {};
-  final http.Client _client = http.Client();
+  final http.Client _client;
+
+  Map<String, String> _headers = const {};
+  String _videoUrl = '';
+  String _audioUrl = '';
+  bool _resolved = false;
+  int _nextVideoSeq = -1;
+  int _nextAudioSeq = -1;
+  bool _audioChecked = false;
+  bool _videoMuxedAudio = false;
+  final TsMuxState _muxState = TsMuxState();
 
   bool get isRunning => _running;
   StreamSegmentStats get stats => StreamSegmentStats(
@@ -334,6 +346,7 @@ class HlsRecorder {
 
   Future<File> start(
     String playlistUrl, {
+    Map<String, String> headers = const {},
     void Function(StreamSegmentStats stats)? onProgress,
   }) async {
     if (_running) throw StreamSourceException(S.tr('已经在录制中'));
@@ -342,31 +355,48 @@ class HlsRecorder {
     _segments = 0;
     _bytes = 0;
     _isLive = true;
-    _nextSequence = -1;
     _initWritten = false;
     _keyCache.clear();
+    _headers = headers;
+    _videoUrl = playlistUrl;
+    _audioUrl = '';
+    _resolved = false;
+    _nextVideoSeq = -1;
+    _nextAudioSeq = -1;
+    _audioChecked = false;
+    _videoMuxedAudio = false;
     _running = true;
-
-    var url = playlistUrl;
 
     try {
       while (_running) {
-        final text = await _fetchText(url);
-
-        var mediaUrl = url;
-        var mediaText = text;
-        if (text.contains('#EXT-X-STREAM-INF')) {
-          mediaUrl = pickBestVariant(text, url);
-          mediaText = await _fetchText(mediaUrl);
+        if (!_resolved) {
+          final text = await _fetchText(playlistUrl);
+          final selection = selectHlsSource(text, playlistUrl);
+          if (selection != null) {
+            _videoUrl = selection.videoUrl;
+            _audioUrl = selection.audioUrl;
+          }
+          _resolved = true;
         }
 
-        final playlist = parseMediaPlaylist(mediaText, mediaUrl);
-        _isLive = !playlist.endList;
-        await _openOutput(playlist.isFmp4);
-        await _consumeNewSegments(playlist);
+        final videoText = await _fetchText(_videoUrl);
+        final video = parseMediaPlaylist(videoText, _videoUrl);
+        MediaPlaylist? audio;
+        if (_audioUrl.isNotEmpty) {
+          final audioText = await _fetchText(_audioUrl);
+          audio = parseMediaPlaylist(audioText, _audioUrl);
+        }
+        _isLive = !video.endList;
+        if (_audioUrl.isNotEmpty && (video.isFmp4 || (audio?.isFmp4 ?? false))) {
+          throw StreamSourceException(S.tr(
+              '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。'));
+        }
+        await _openOutput(video.isFmp4);
+        await _consume(video, audio);
         onProgress?.call(stats);
 
-        if (playlist.endList) break;
+        final done = video.endList && (audio == null || audio.endList);
+        if (done) break;
         await Future<void>.delayed(pollInterval);
       }
     } finally {
@@ -396,54 +426,95 @@ class HlsRecorder {
     _sink = _output!.openWrite(mode: FileMode.writeOnlyAppend);
   }
 
-  /// 录下播放列表里序号 >= _nextSequence 的分段（首次从列表头开始）。
-  Future<void> _consumeNewSegments(MediaPlaylist playlist) async {
-    // fMP4：初始化段只写一次，且必须在所有媒体分段之前
-    if (playlist.initSegment != null && !_initWritten) {
-      final initBytes = await _fetchSegmentBytes(playlist.initSegment!);
+  Future<void> _consume(MediaPlaylist video, MediaPlaylist? audio) async {
+    // fMP4 单路：初始化段只写一次，且必须在所有媒体分段之前
+    if (video.initSegment != null && !_initWritten) {
+      final initBytes = await _fetchSegmentBytes(video.initSegment!);
       _sink!.add(initBytes);
       _bytes += initBytes.length;
       _initWritten = true;
     }
 
-    if (_nextSequence < 0) {
-      _nextSequence = playlist.mediaSequence;
-    }
-    final fresh = playlist.segments
-        .where((s) => s.sequence >= _nextSequence)
-        .toList();
-    if (fresh.isEmpty) return;
+    final (videoBytes, videoCount, nextVideo) =
+        await _downloadNew(video, _nextVideoSeq);
+    _nextVideoSeq = nextVideo;
 
-    // 并发预取到临时文件，再按序处理（解密/拼接），保证顺序与低内存
+    List<int> audioBytes = const [];
+    final prevNextAudioSeq = _nextAudioSeq;
+    if (audio != null) {
+      final (bytes, _, nextAudio) =
+          await _downloadNew(audio, _nextAudioSeq);
+      audioBytes = bytes;
+      _nextAudioSeq = nextAudio;
+    }
+
+    if (videoBytes.isEmpty && audioBytes.isEmpty) return;
+
+    // 变体分段本身已含声音时（部分平台 master 带音频 rendition
+    // 但变体仍音画合一），以变体为准，不再叠加独立音轨。
+    if (!_audioChecked && videoBytes.isNotEmpty) {
+      _videoMuxedAudio = tsHasAudioStream(videoBytes);
+      _audioChecked = true;
+    }
+
+    final List<int> out;
+    if (audio == null || _videoMuxedAudio || audioBytes.isEmpty) {
+      out = videoBytes;
+    } else if (videoBytes.isEmpty) {
+      // 只有声音新段（直播两路节奏差）：先攒着等画面？直接合流会
+      // 产生无画面段；这里丢弃纯声音批次的风险是丢音——改为把
+      // 声音字节经合流器与空画面处理：muxer 对空画面原样返回，
+      // 会写出纯音频 TS 混在文件里。更稳妥：本轮不写，序号回退，
+      // 下轮与画面一起合流。
+      _nextAudioSeq = prevNextAudioSeq;
+      return;
+    } else {
+      out = muxTsAudioVideo(videoBytes, audioBytes, state: _muxState);
+    }
+    _sink!.add(out);
+    _segments += videoCount;
+    _bytes += out.length;
+    await _sink!.flush();
+  }
+
+  /// 下载序号 >= [nextSeq] 的新分段并按序拼接字节。
+  /// 返回 (字节, 段数, 新的 nextSeq)。nextSeq<0 时从列表头开始。
+  Future<(List<int>, int, int)> _downloadNew(
+      MediaPlaylist playlist, int nextSeq) async {
+    var next = nextSeq < 0 ? playlist.mediaSequence : nextSeq;
+    final fresh =
+        playlist.segments.where((s) => s.sequence >= next).toList();
+    if (fresh.isEmpty) return (<int>[], 0, next);
+
+    final builder = BytesBuilder();
     var index = 0;
+    var count = 0;
     while (index < fresh.length && _running) {
       final batch = fresh.skip(index).take(concurrency).toList();
-      final files = await Future.wait(
-        batch.map((s) => _prefetch(s)),
-      );
+      final files = await Future.wait(batch.map(_prefetch));
       for (var i = 0; i < batch.length; i++) {
         final seg = batch[i];
         List<int> bytes = await files[i].readAsBytes();
         if (seg.key != null) {
           bytes = await _decrypt(seg, bytes);
         }
-        _sink!.add(bytes);
-        _segments++;
-        _bytes += bytes.length;
-        _nextSequence = seg.sequence + 1;
+        builder.add(bytes);
+        count++;
+        next = seg.sequence + 1;
         await files[i].delete().catchError((_) => files[i]);
       }
       index += batch.length;
     }
-    await _sink!.flush();
+    return (builder.toBytes(), count, next);
   }
 
   Future<File> _prefetch(HlsSegment seg) async {
     final tmp = File(
-        '${_workDir!.path}${Platform.pathSeparator}seg_${seg.sequence}.part');
+        '${_workDir!.path}${Platform.pathSeparator}seg_${seg.sequence}_${seg.url.hashCode}.part');
     final sink = tmp.openWrite();
     try {
       final req = http.Request('GET', Uri.parse(seg.url));
+      req.headers.addAll(_headers);
       if (seg.byteRangeLength != null) {
         final start = seg.byteRangeOffset ?? 0;
         req.headers['range'] =
@@ -488,7 +559,7 @@ class HlsRecorder {
     final cached = _keyCache[uri];
     if (cached != null) return cached;
     final res = await _client
-        .get(Uri.parse(uri))
+        .get(Uri.parse(uri), headers: _headers)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
       throw StreamSourceException(
@@ -500,7 +571,7 @@ class HlsRecorder {
 
   Future<String> _fetchText(String url) async {
     final res = await _client
-        .get(Uri.parse(url))
+        .get(Uri.parse(url), headers: _headers)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
       throw StreamSourceException(S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));

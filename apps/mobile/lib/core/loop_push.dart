@@ -9,9 +9,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'flv_muxer.dart';
 import 'hls_playlist.dart';
-import 'hls_recorder.dart' show StreamSourceException, pickBestVariant;
+import 'hls_recorder.dart' show StreamSourceException;
 import 'license.dart';
-import 'live_clip.dart' show fetchHlsSegmentBytes;
+import 'live_clip.dart' show SeparateAudioTrack, fetchHlsSegmentBytes;
 import 'live_push.dart' show RelayConsent, relayGate, RelayGate;
 import 'l10n.dart';
 import 'mp4_demuxer.dart';
@@ -842,35 +842,55 @@ Future<void> _playHls(
   final audioMuxer = AacFlvMuxer();
   final keyCache = <String, List<int>>{};
   var url = item.source;
+  String? mediaUrlResolved;
+  SeparateAudioTrack? audioTrack;
   var nextSequence = -1;
   int? firstDtsMs;
   final throttler = _Throttler();
   try {
     while (!isCancelled()) {
-      final res = await client
-          .get(Uri.parse(url), headers: item.headers)
-          .timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) {
-        throw StreamSourceException(
-            S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
-      }
-      var text = res.body;
-      if (!text.contains('#EXTM3U')) {
-        throw StreamSourceException(
-            S.tr('无人推流的网络条目目前支持 HLS 源，这个地址不是 HLS 播放列表'));
-      }
-      var mediaUrl = url;
-      if (text.contains('#EXT-X-STREAM-INF')) {
-        mediaUrl = pickBestVariant(text, url);
-        final r2 = await client
+      var mediaUrl = mediaUrlResolved ?? url;
+      String text;
+      if (mediaUrlResolved == null) {
+        final res = await client
+            .get(Uri.parse(url), headers: item.headers)
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode != 200) {
+          throw StreamSourceException(
+              S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
+        }
+        text = res.body;
+        if (!text.contains('#EXTM3U')) {
+          throw StreamSourceException(
+              S.tr('无人推流的网络条目目前支持 HLS 源，这个地址不是 HLS 播放列表'));
+        }
+        final selection = selectHlsSource(text, url);
+        if (selection != null) {
+          mediaUrl = selection.videoUrl;
+          if (selection.hasSeparateAudio) {
+            audioTrack = SeparateAudioTrack(selection.audioUrl);
+          }
+        }
+        mediaUrlResolved = mediaUrl;
+        if (mediaUrl != url) {
+          final r2 = await client
+              .get(Uri.parse(mediaUrl), headers: item.headers)
+              .timeout(const Duration(seconds: 15));
+          if (r2.statusCode != 200) {
+            throw StreamSourceException(
+                S.tr('获取播放列表失败：HTTP {c}', {'c': '${r2.statusCode}'}));
+          }
+          text = r2.body;
+        }
+      } else {
+        final res = await client
             .get(Uri.parse(mediaUrl), headers: item.headers)
             .timeout(const Duration(seconds: 15));
-        if (r2.statusCode != 200) {
+        if (res.statusCode != 200) {
           throw StreamSourceException(
-              S.tr('获取播放列表失败：HTTP {c}', {'c': '${r2.statusCode}'}));
+              S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
         }
-        text = r2.body;
-        url = mediaUrl;
+        text = res.body;
       }
       final playlist = parseMediaPlaylist(text, mediaUrl);
       if (playlist.isFmp4) {
@@ -889,6 +909,7 @@ Future<void> _playHls(
         }
       }
       var progressed = false;
+      final frames = <TsFrame>[];
       for (final seg in playlist.segments) {
         if (isCancelled()) return;
         if (seg.sequence < nextSequence) continue;
@@ -896,12 +917,24 @@ Future<void> _playHls(
             headers: item.headers, keyCache: keyCache);
         nextSequence = seg.sequence + 1;
         progressed = true;
-        final frames = demuxer.feed(Uint8List.fromList(bytes));
+        frames.addAll(demuxer.feed(Uint8List.fromList(bytes)));
         if (demuxer.unsupportedCodec != null && !demuxer.hasVideo) {
           throw StreamSourceException(S.tr(
               '这个源的编码是 {c}，无人推流目前只支持 H.264 + AAC',
               {'c': demuxer.unsupportedCodec!}));
         }
+      }
+      // 独立音频 rendition（X 等平台）：双路拉取合并，避免无声推流。
+      if (audioTrack != null && !demuxer.hasAudio) {
+        frames.addAll(await audioTrack.poll(
+          client,
+          headers: item.headers,
+          keyCache: keyCache,
+          liveEdge: !playlist.endList,
+          sharedBasePts90k: demuxer.basePts90k,
+        ));
+      }
+      if (frames.isNotEmpty) {
         frames.sort((a, b) => a.dtsMs.compareTo(b.dtsMs));
         for (final frame in frames) {
           if (isCancelled()) return;

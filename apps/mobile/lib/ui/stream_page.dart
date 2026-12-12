@@ -1105,7 +1105,8 @@ class _StreamPageState extends State<StreamPage>
       });
     }
     try {
-      final file = await recorder.start(url, onProgress: (s) {
+      final file = await recorder.start(url, headers: channel.headers,
+          onProgress: (s) {
         if (!mounted) return;
         setState(() => _stats = s);
       });
