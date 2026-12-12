@@ -30,7 +30,8 @@ ScreenBridge 的源流解析遵循以下边界，代码与产品行为均可核�
 | 不绕过付费墙/会员/地区限制 | B 站解析器只用游客身份（buvid 由公开指纹接口下发、仅存内存）；playurl 无 durl（需登录/大会员/付费）时如实报错，不伪造身份、不借用 Cookie；YouTube 解析器只用公开 Innertube 接口（ANDROID 客户端、无 API key、无登录态），playabilityStatus 非 OK（需登录/会员/年龄验证）或无合成流时如实报错，不解密签名、不做音视频合流 |
 | 不代登录、不存凭据 | 全部解析器不要求用户输入任何平台账号密码；游客指纹不落盘、不跨启动；播放头只含公开防盗链 Referer/UA |
 | 带凭据的地址不发第三方 | RemoteParserResolver.canHandle 只认领明确的网盘/社交分享页域名；含凭据的播单走本地 M3U 解析（v0.14.0 回归修复） |
-| 本机能解的不外送 | detect 优先级：B 站、YouTube App 内直解排在解析服务之前，本机直连官方公开接口 |
+| 本机能解的不外送 | detect 优先级：B 站、YouTube、抖音 App 内解析排在解析服务之前，本机直连 |
+| 抖音 WebView 解析不伪造签名、不去水印 | DouyinResolver 用系统 WebView 打开用户粘贴的单个分享链接，页面 JS 自行运行；只提取页面已暴露的 play_addr 并原样返回，不做 playwm→play 改写；不注入脚本、不读取/导出 Cookie；登录墙/私密/已删除如实报错（classifyDouyinPage）。服务端抖音引擎被风控拦截时网关返回专属提示，引导 App 内解析 |
 | 解析失败如实报错 | 全部解析路径以 StreamSourceException 呈现真实原因，不伪造结果、不静默降级到可疑来源 |
 | 后端用户自建自营 | 解析服务地址由用户在设置中填写；App 不内置任何公共解析服务地址，不运营解析后端 |
 | 后端网关只做提取不做转存 | backend/gateway 只返回直链与播放头，不下载/不保存媒体；网盘域名如实返回 OpenList 指引，不猜测直链 |

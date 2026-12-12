@@ -17,6 +17,9 @@ services:
       DOUYIN_API_BASE: "http://douyin-api:80"
       # 需要登录态的站点：把你自己的 cookies.txt 放到 ./config/ 下（见 README）
       YTDLP_COOKIES: "/config/cookies.txt"
+      # /health 只报告该文件是否存在（布尔）；把 douyin-web.yaml 也拷一份到
+      # ./config/ 下即可让健康检查如实反映抖音配置状态（可选）
+      DOUYIN_CONFIG: "/config/douyin-web.yaml"
     volumes:
       # 必须可写：yt-dlp 解析后会回写刷新 cookies.txt，只读挂载会让整条解析 502
       - ./config:/config

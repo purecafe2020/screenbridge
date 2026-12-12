@@ -577,6 +577,22 @@ class S {
         'No re-encoding: cuts align to keyframes, so the actual start may be 1-2s earlier than selected. TS recordings are converted to MP4 on export.',
     // —— B 站解析 ——
     '贴 B 站视频链接或 BV 号': 'Paste a Bilibili video link or BV id',
+    '抖音': 'Douyin',
+    '抖音 App 内解析': 'In-app Douyin parsing',
+    '贴抖音分享链接直接在 App 内解析播放：WebView 打开分享页、页面自行签名，提取页面暴露的播放地址，不依赖自建后端（服务端解析已被抖音风控封死）。登录墙/私密视频如实报错。网关对抖音风控返回专属提示，健康检查报告 Cookie 配置状态。':
+        'Paste a Douyin share link and play it directly: a WebView opens the share page, the page signs itself, and the exposed play address is extracted — no self-hosted backend needed (server-side parsing is blocked by Douyin risk control). Login-walled or private videos report honestly. The gateway returns a specific hint for Douyin risk control and its health check reports cookie-config presence.',
+    '抖音视频': 'Douyin video',
+    '贴抖音分享链接': 'Paste a Douyin share link',
+    '抖音页面加载失败（{e}）。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。':
+        'Failed to load the Douyin page ({e}). Check your network and retry, or copy a direct link in Douyin and paste it here.',
+    '抖音页面加载超时。请检查网络后重试；也可以在抖音里复制直链后粘贴播放。':
+        'Loading the Douyin page timed out. Check your network and retry, or copy a direct link in Douyin and paste it here.',
+    '这个抖音视频需要登录才能看，App 内解析拿不到播放地址。可以先在抖音 App 里打开确认能播，再复制直链粘贴到这里。':
+        'This Douyin video requires login, so in-app parsing cannot get a playable address. Open it in the Douyin app first, then copy a direct link and paste it here.',
+    '这个抖音视频可能已被删除或设为私密，页面里没有可播放地址。':
+        'This Douyin video may have been deleted or made private; the page has no playable address.',
+    '没能从抖音页面里提取到播放地址（页面结构可能已变化）。可以稍后重试，或在抖音里复制直链后粘贴播放。':
+        'Could not extract a playable address from the Douyin page (its structure may have changed). Retry later, or copy a direct link in Douyin and paste it here.',
     '没有在这条链接里找到 BV 号，请贴完整的 B 站视频链接。':
         'No BV id found in this link. Paste a full Bilibili video link.',
     '这个视频不存在或不可见，可能已被删除或设为私密。':

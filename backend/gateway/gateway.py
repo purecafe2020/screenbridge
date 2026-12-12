@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DOUYIN_API_BASE = os.environ.get("DOUYIN_API_BASE", "").rstrip("/")
 COOKIES_FILE = os.environ.get("YTDLP_COOKIES", "")
+DOUYIN_CONFIG_FILE = os.environ.get("DOUYIN_CONFIG", "")
 PORT = int(os.environ.get("GATEWAY_PORT", "8080"))
 
 DOUYIN_HOSTS = ("douyin.com", "tiktok.com", "iesdouyin.com")
@@ -147,6 +148,22 @@ def classify_ytdlp_error(message: str) -> str:
     return "提取失败：链接可能已失效，或站点改版导致提取器暂时失效（可更新 yt-dlp 后重试）"
 
 
+DOUYIN_RISK_HINT = (
+    "抖音风控拦截了服务端解析（Web 接口要求浏览器实时签名，服务端模拟签名已失效）。"
+    "请在 App 内直接贴抖音链接解析（App 内 WebView 解析），"
+    "或用引导模式在抖音里复制直链后粘贴播放。"
+)
+
+
+def is_douyin_risk_error(message: str) -> bool:
+    """抖音风控失败特征（纯函数，可单测）：403 / Argus / a_bogus / fresh cookies。"""
+    m = message.lower()
+    return any(k in m for k in (
+        "403", "argus", "a_bogus", "blocked", "fresh cookies",
+        "uifid", "风控",
+    ))
+
+
 def resolve_via_douyin_api(url: str) -> tuple[str, dict, str]:
     endpoint = (
         f"{DOUYIN_API_BASE}/api/hybrid/video_data"
@@ -198,6 +215,11 @@ def resolve(url: str) -> dict:
         direct, headers, title = resolve_via_ytdlp(url)
         return {"url": direct, "headers": headers, "title": title, "via": "yt-dlp"}
     except Exception as e:
+        if route == "douyin" and (
+            is_douyin_risk_error(str(e))
+            or any(is_douyin_risk_error(x) for x in errors)
+        ):
+            raise RuntimeError(DOUYIN_RISK_HINT) from e
         errors.append(classify_ytdlp_error(str(e)))
     raise RuntimeError("；".join(errors) or "解析失败")
 
@@ -217,7 +239,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/health":
-            self._json(200, {"ok": True, "service": "screenbridge-gateway"})
+            # 只报告 Cookie 配置文件是否存在（布尔），永不回传内容/路径细节
+            self._json(200, {
+                "ok": True,
+                "service": "screenbridge-gateway",
+                "cookies_file_present": bool(
+                    COOKIES_FILE and os.path.exists(COOKIES_FILE)
+                ),
+                "douyin_config_present": bool(
+                    DOUYIN_CONFIG_FILE and os.path.exists(DOUYIN_CONFIG_FILE)
+                ),
+            })
             return
         if parsed.path != "/parser":
             self._json(404, {"code": 404, "msg": "not found"})

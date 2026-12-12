@@ -49,8 +49,11 @@ curl "http://localhost:8080/parser?url=<一条分享链接>"
 
 手机与这台机器连同一个局域网（或同一组网），在 App 的
 「设置 → 解析服务」里填：`http://<机器的局域网IP>:8080`，保存。
-之后贴抖音、快手、小红书、微博、YouTube、X 等分享链接即可解析播放；
-B 站和 YouTube 公开视频 App 内已能直解，不经过后端。
+之后贴快手、小红书、微博、YouTube、X 等分享链接即可解析播放；
+B 站、YouTube 公开视频与抖音分享链接 App 内已能解析（抖音走 App 内
+WebView，页面自行签名），不经过后端。注意：抖音服务端引擎当前被平台
+风控拦截（Web 接口要求浏览器实时 a_bogus 签名），网关贴抖音链接会
+如实提示改用 App 内解析；TikTok 仍走网关，成功率取决于风控。
 
 ## OpenList 怎么用（网盘）
 
@@ -66,7 +69,7 @@ B 站和 YouTube 公开视频 App 内已能直解，不经过后端。
 
 ## 需要登录态的站点（可选）
 
-个别站点（如部分抖音、Instagram 内容）需要 Cookie 才能提取。
+个别站点（如 Instagram、X 内容）需要 Cookie 才能提取。
 把**你自己**的 cookies.txt（浏览器扩展导出的 Netscape 格式）放到
 `backend/config/cookies.txt`，网关会自动带上。注意 config 目录必须可写——yt-dlp 解析后会回写刷新 Cookie，只读挂载会导致解析失败。Cookie 只存在你
 自己的服务器上，不经过 App、不经过任何第三方。

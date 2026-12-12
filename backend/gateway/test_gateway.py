@@ -2,7 +2,13 @@
 
 import unittest
 
-from gateway import extract_douyin_url, pick_ytdlp_stream, route_for
+from gateway import (
+    DOUYIN_RISK_HINT,
+    extract_douyin_url,
+    is_douyin_risk_error,
+    pick_ytdlp_stream,
+    route_for,
+)
 
 
 class RouteTest(unittest.TestCase):
@@ -108,3 +114,18 @@ class ClassifyErrorTest(unittest.TestCase):
     def test_generic_hint(self):
         from gateway import classify_ytdlp_error
         self.assertIn("提取失败", classify_ytdlp_error("something odd"))
+
+
+class DouyinRiskErrorTest(unittest.TestCase):
+    def test_risk_control_signatures(self):
+        self.assertTrue(is_douyin_risk_error("HTTP Error 403: Blocked by ArgusSecurityPlugin"))
+        self.assertTrue(is_douyin_risk_error("Fresh cookies needed"))
+        self.assertTrue(is_douyin_risk_error("a_bogus signature missing"))
+
+    def test_unrelated_errors_not_risk(self):
+        self.assertFalse(is_douyin_risk_error("HTTP Error 404: Not Found"))
+        self.assertFalse(is_douyin_risk_error("timed out"))
+
+    def test_hint_points_to_in_app_parsing(self):
+        self.assertIn("App 内", DOUYIN_RISK_HINT)
+        self.assertIn("风控", DOUYIN_RISK_HINT)

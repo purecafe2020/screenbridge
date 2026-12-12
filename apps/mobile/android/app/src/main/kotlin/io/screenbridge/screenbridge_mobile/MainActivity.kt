@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.screenbridge.screenbridge_mobile.adb.AdbBridge
 import io.screenbridge.screenbridge_mobile.media.MediaBridge
 import io.screenbridge.screenbridge_mobile.storage.StorageBridge
+import io.screenbridge.screenbridge_mobile.web.DouyinWebBridge
 
 // AudioServiceActivity 是 FlutterActivity 子类，为熄屏/后台播放的
 // 媒体会话提供正确的 Activity 衔接；原有 MethodChannel 注册不变。
@@ -33,6 +34,10 @@ class MainActivity : AudioServiceActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MediaBridge.CHANNEL)
             .setMethodCallHandler(MediaBridge())
+
+        // 抖音分享页 WebView 加载桥（页面 JS 自行运行，Dart 侧提取播放地址）
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DouyinWebBridge.CHANNEL)
+            .setMethodCallHandler(DouyinWebBridge(applicationContext))
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

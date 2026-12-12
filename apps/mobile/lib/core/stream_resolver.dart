@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'bilibili_resolver.dart';
+import 'douyin_resolver.dart';
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
@@ -360,6 +361,7 @@ class StreamResolvers {
   static const cloudDisk = CloudDiskStreamResolver();
   static const bilibili = BilibiliResolver();
   static const youtube = YoutubeResolver();
+  static const douyin = DouyinResolver();
   static const remote = RemoteParserResolver();
 
   /// detect 优先级：M3U → 平台直链/Vimeo → 网盘直链 → B站（App 内直解，
@@ -371,6 +373,7 @@ class StreamResolvers {
     cloudDisk,
     bilibili,
     youtube,
+    douyin,
     remote
   ];
 
