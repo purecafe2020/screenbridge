@@ -117,9 +117,23 @@ def pick_ytdlp_stream(info: dict) -> tuple[str, dict] | None:
         merged = dict(headers)
         merged.update(best.get("http_headers") or {})
         return best["url"], merged
-    # 单格式结果（info 本身就是一条流）
-    if info.get("url") and info.get("vcodec") not in (None, "none"):
+    # 单格式结果（info 本身就是一条流）：X/Instagram/小红书等
+    # 提取器常只给一条 mp4 且不填 codec 字段，扩展名对就采用。
+    if info.get("url") and (
+        info.get("vcodec") not in (None, "none")
+        or info.get("ext") in ("mp4", "m3u8")
+        or ".mp4" in info["url"]
+        or ".m3u8" in info["url"]
+    ):
         return info["url"], headers
+    # 播放列表型结果（频道/合集链接）：取第一个条目再挑一次，
+    # 不展开整表（App 只播用户贴的这一条）。
+    entries = info.get("entries") or []
+    for entry in entries:
+        if isinstance(entry, dict):
+            picked = pick_ytdlp_stream(entry)
+            if picked:
+                return picked
     return None
 
 
@@ -130,6 +144,19 @@ def classify_ytdlp_error(message: str) -> str:
     内容本身不可见。提示直接回给 App 显示，用户能自助排查。
     """
     m = message.lower()
+    if any(k in m for k in (
+        "not available in your country", "not available in your region",
+        "geo-restricted", "geo restricted", "blocked in your country",
+        "地区", "所在国家",
+    )):
+        return "该内容有地区限制：解析服务器所在地区看不到这个视频（本工具不绕地区限制）"
+    if any(k in m for k in (
+        "video unavailable", "has been removed", "was deleted",
+        "does not exist", "not found", "404", "已删除", "不存在",
+    )):
+        return "内容不存在或已被删除/设为私密，链接可能已失效"
+    if "not a bot" in m or "confirm you're not" in m:
+        return "站点要求验证访问者身份：把你自己浏览器的 cookies.txt 放到 backend/config/ 后重试（见 backend/README）"
     if any(k in m for k in (
         "login", "sign in", "cookies", "authentication",
         "private", "not available for", "age-restricted", "confirm your age",
@@ -185,14 +212,15 @@ def resolve_via_douyin_api(url: str) -> tuple[str, dict, str]:
 def resolve_via_ytdlp(url: str) -> tuple[str, dict, str]:
     import yt_dlp  # 延迟导入：单测纯函数时不需要装 yt-dlp
 
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True,
+            "noplaylist": True}
     if COOKIES_FILE and os.path.exists(COOKIES_FILE):
         opts["cookiefile"] = COOKIES_FILE
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
     picked = pick_ytdlp_stream(info or {})
     if not picked:
-        raise RuntimeError("yt-dlp 只拿到分离流或没有可用格式，未做合成")
+        raise RuntimeError("该链接只有分离的音视频流，没有可直接播放的合成流（网关不做合成转码）")
     direct, headers = picked
     return direct, headers, str(info.get("title") or "")
 
@@ -220,7 +248,11 @@ def resolve(url: str) -> dict:
             or any(is_douyin_risk_error(x) for x in errors)
         ):
             raise RuntimeError(DOUYIN_RISK_HINT) from e
-        errors.append(classify_ytdlp_error(str(e)))
+        # 分离流提示本身已是可行动信息，不再套通用分类话术
+        if "分离的音视频流" in str(e):
+            errors.append(str(e))
+        else:
+            errors.append(classify_ytdlp_error(str(e)))
     raise RuntimeError("；".join(errors) or "解析失败")
 
 
