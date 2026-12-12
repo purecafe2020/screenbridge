@@ -6,6 +6,7 @@ import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import com.flyfishxu.kadb.Kadb
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
@@ -19,7 +20,8 @@ import java.util.concurrent.Executors
  * 2. 结果必须回抛到主线程，否则 Flutter 侧会报 "Reply already submitted" 之外的诡异问题。
  * 3. 内部错误统一转成 ADB_ERROR(code, message)，Flutter 侧按 code 分支。
  */
-class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler {
+class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler,
+    EventChannel.StreamHandler {
 
     init {
         // ADB 授权是按「主机密钥」记住的。默认 Kadb 每次进程启动都可能换密钥，
@@ -53,6 +55,7 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     companion object {
         const val CHANNEL = "io.screenbridge/adb"
+        const val TV_STREAM_CHANNEL = "io.screenbridge/adb_tv_stream"
         private const val RECORD_REMOTE = "/data/local/tmp/sb_record.mp4"
         private const val RECORD_MAX_SECONDS = 180
     }
@@ -76,6 +79,16 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
 
     @Volatile
     private var recordStartedAt = 0L
+
+    // —— 电视画面推流字节流（v0.18） ——
+    @Volatile
+    private var tvStreamSink: EventChannel.EventSink? = null
+
+    @Volatile
+    private var tvStreaming = false
+
+    @Volatile
+    private var tvStreamHandle: AutoCloseable? = null
 
     // -------------------------------------------------------------------------
     // 已连接设备持久化
@@ -208,6 +221,12 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             )
 
             "recordProbe" -> async(result) { recordProbe() }
+
+            "tvStreamStart" -> async(result) {
+                doTvStreamStart(call.argument<Int>("bitRate") ?: 4000000)
+            }
+
+            "tvStreamStop" -> async(result) { doTvStreamStop() }
 
             "decodeVideoFrame" -> {
                 val path = call.argument<String>("path")
@@ -694,6 +713,107 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler 
             "thumbnail" to thumbnail,
             "diagnostics" to diag.toString(),
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // 电视画面推流（v0.18）：screenrecord 裸 H.264 字节流
+    //
+    // 走 exec: 服务而不是 shell: —— shell 通道带 PTY，二进制里的 0x0A
+    // 会被改写成 0x0D 0x0A（截图走文件正是为此）；exec: 是原始字节通道。
+    // screenrecord 单次最长 180 秒，到期自动续起；续起瞬间推流画面
+    // 可能短暂停顿（新 SPS/PPS/IDR），属已知限制。
+    // 无音频：screenrecord 不采集声音，界面会明示。
+    // -------------------------------------------------------------------------
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        tvStreamSink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        tvStreamSink = null
+    }
+
+    private fun doTvStreamStart(bitRate: Int): Map<String, Any?> {
+        val client = kadb ?: error("尚未连接设备")
+        if (tvStreaming) throw IllegalStateException("电视推流已在进行")
+        val probe = client.shell("which screenrecord")
+        if (probe.exitCode != 0 || probe.output.isBlank()) {
+            throw IllegalStateException("这台电视没有 screenrecord 命令，无法推流")
+        }
+        tvStreaming = true
+        val rate = bitRate.coerceIn(500_000, 12_000_000)
+        Thread({
+            var failures = 0
+            while (tvStreaming) {
+                try {
+                    val stream = client.open(
+                        "exec:screenrecord --output-format=h264 --bit-rate $rate -"
+                    )
+                    tvStreamHandle = stream
+                    val buffer = okio.Buffer()
+                    var gotBytes = false
+                    while (tvStreaming) {
+                        val n = stream.source.read(buffer, 65536)
+                        if (n == -1L) break
+                        gotBytes = true
+                        failures = 0
+                        val bytes = buffer.readByteArray()
+                        mainHandler.post { tvStreamSink?.success(bytes) }
+                    }
+                    try { stream.close() } catch (_: Throwable) {}
+                    if (!gotBytes) {
+                        failures++
+                        if (failures >= 3) {
+                            tvStreaming = false
+                            mainHandler.post {
+                                tvStreamSink?.error(
+                                    "ADB_ERROR",
+                                    "电视端 screenrecord 未能输出画面（可能被系统策略拦截或内容受保护）",
+                                    null
+                                )
+                            }
+                            break
+                        }
+                    }
+                    // 180 秒到期或异常退出：短暂等待后续起
+                    if (tvStreaming) Thread.sleep(500)
+                } catch (t: Throwable) {
+                    if (!tvStreaming) break
+                    failures++
+                    if (failures >= 3) {
+                        tvStreaming = false
+                        mainHandler.post {
+                            tvStreamSink?.error(
+                                "ADB_ERROR",
+                                "电视画面流中断：${t.javaClass.simpleName}: ${t.message}",
+                                null
+                            )
+                        }
+                        break
+                    }
+                    try { Thread.sleep(1000) } catch (_: Throwable) {}
+                }
+            }
+            tvStreamHandle = null
+        }, "sb-tv-stream").apply { isDaemon = true }.start()
+        return mapOf("ok" to true)
+    }
+
+    private fun doTvStreamStop(): Map<String, Any?> {
+        tvStreaming = false
+        try { tvStreamHandle?.close() } catch (_: Throwable) {}
+        tvStreamHandle = null
+        // 兜底杀掉电视端 screenrecord，避免它占着编码器
+        try {
+            val client = kadb
+            if (client != null) {
+                val pid = client.shell("pidof screenrecord").output.trim()
+                pid.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { p ->
+                    try { client.shell("kill -INT $p") } catch (_: Throwable) {}
+                }
+            }
+        } catch (_: Throwable) {}
+        return mapOf("ok" to true)
     }
 
     /** 录屏环境诊断：把电视端 screenrecord 的可用性带回去 */

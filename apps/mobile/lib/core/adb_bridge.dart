@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -387,6 +388,38 @@ class AdbBridge {
       () => _channel.invokeMethod('recordProbe'),
     );
     return (raw['diagnostics'] as String?) ?? '';
+  }
+
+  // —— 电视画面推流（v0.18）：screenrecord 裸 H.264 字节流 ——
+  // 原生侧用 exec: 服务读 screenrecord --output-format=h264 的输出，
+  // 经 EventChannel 把字节块送到 Dart，由 Dart 侧 FLV 封装 + RTMP 推流。
+  // 注意 screenrecord 单次上限 180 秒，原生侧会自动续起（见 AdbBridge.kt），
+  // 续起瞬间可能有短暂画面停顿，属已知限制，界面会如实提示。
+
+  static const EventChannel _tvStreamChannel =
+      EventChannel('io.screenbridge/adb_tv_stream');
+
+  /// 电视画面 H.264 字节流（Annex-B）。订阅前先调 [tvStreamStart]。
+  Stream<Uint8List> tvStreamBytes() {
+    return _tvStreamChannel
+        .receiveBroadcastStream()
+        .map((e) => e is Uint8List ? e : Uint8List.fromList((e as List).cast<int>()));
+  }
+
+  Future<void> tvStreamStart({int bitRate = 4000000}) async {
+    if (_onDesktop) {
+      throw AdbException(S.tr('桌面版暂不支持电视推流，请用手机端'));
+    }
+    await _call(() => _channel.invokeMethod('tvStreamStart', {
+          'bitRate': bitRate,
+        }));
+  }
+
+  Future<void> tvStreamStop() async {
+    if (_onDesktop) return;
+    try {
+      await _channel.invokeMethod('tvStreamStop');
+    } catch (_) {}
   }
 
   Future<void> forgetDevice(String key) async {

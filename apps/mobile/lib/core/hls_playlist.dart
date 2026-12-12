@@ -25,6 +25,7 @@ class HlsSegment {
     this.byteRangeLength,
     this.byteRangeOffset,
     this.isInit = false,
+    this.durationSec = 0,
   });
 
   final String url;
@@ -33,6 +34,9 @@ class HlsSegment {
   final int? byteRangeLength; // #EXT-X-BYTERANGE / MAP 的 BYTERANGE
   final int? byteRangeOffset;
   final bool isInit;
+
+  /// #EXTINF 声明的分段时长（秒）；未知为 0。直播切片的窗口计算用。
+  final double durationSec;
 }
 
 /// 解析后的媒体播放列表（media playlist）。
@@ -98,6 +102,7 @@ MediaPlaylist parseMediaPlaylist(String body, String baseUrl) {
   final segments = <HlsSegment>[];
   (int?, int?)? pendingRange;
   var lastRangeEnd = 0;
+  var pendingDuration = 0.0;
 
   for (final raw in body.split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
@@ -141,6 +146,11 @@ MediaPlaylist parseMediaPlaylist(String body, String baseUrl) {
       }
       continue;
     }
+    if (line.startsWith('#EXTINF:')) {
+      final v = line.substring('#EXTINF:'.length).split(',').first;
+      pendingDuration = double.tryParse(v.trim()) ?? 0;
+      continue;
+    }
     if (line.startsWith('#EXT-X-BYTERANGE:')) {
       pendingRange = parseByteRange(line.substring('#EXT-X-BYTERANGE:'.length));
       continue;
@@ -158,7 +168,9 @@ MediaPlaylist parseMediaPlaylist(String body, String baseUrl) {
       key: currentKey,
       byteRangeLength: len,
       byteRangeOffset: offset,
+      durationSec: pendingDuration,
     ));
+    pendingDuration = 0;
   }
 
   return MediaPlaylist(

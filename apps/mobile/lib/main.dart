@@ -10,6 +10,7 @@ import 'core/desktop_bridge.dart';
 import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
+import 'core/live_push.dart';
 import 'core/parse_backend.dart';
 import 'core/play_history.dart';
 import 'core/profile.dart';
@@ -59,6 +60,7 @@ Future<void> main(List<String> args) async {
   await ChannelFav.load(); // 加载频道收藏
   await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
   await DownloadGuard.load(); // 加载整文件下载的首次合规确认状态
+  await RelayConsent.load(); // 加载转推的首次合规确认状态
   await DownloadQuota.load(); // 加载整文件下载的每日量计数
   await Profile.load(); // 加载个人资料（分享卡署名）
   await ShareCardPrefs.load(); // 加载分享卡模板偏好

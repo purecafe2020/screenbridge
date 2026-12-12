@@ -18,6 +18,7 @@ import 'share_flow.dart';
 import 'stream_page.dart';
 import 'video_trim_page.dart';
 import 'guide_page.dart';
+import 'live_push_page.dart';
 import '../core/l10n.dart';
 
 class DevicePage extends StatefulWidget {
@@ -553,6 +554,20 @@ class _DevicePageState extends State<DevicePage> {
                   ),
                 ),
                 if (!Platform.isWindows) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const LivePushPage.tv(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.podcasts),
+                      label: Text(S.tr('推流')),
+                    ),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(

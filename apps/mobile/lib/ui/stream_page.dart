@@ -15,6 +15,7 @@ import '../core/background_audio.dart';
 import '../core/channel_fav.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
+import '../core/live_clip.dart';
 import '../core/media_save.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
@@ -29,6 +30,7 @@ import '../core/youtube_resolver.dart';
 import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
+import 'live_push_page.dart';
 import 'share_flow.dart';
 import 'video_trim_page.dart';
 import '../core/l10n.dart';
@@ -50,6 +52,8 @@ class _StreamPageState extends State<StreamPage>
   StreamPlayer? _player;
   VideoController? _controller;
   HlsRecorder? _recorder;
+  final LiveClipBuffer _clipBuffer = LiveClipBuffer(); // 直播切片环形缓冲
+  bool _clipping = false;
   Timer? _recordLimitTimer; // 免费版录像 30 秒自动停
   Timer? _scheduleTimer; // 定时录制倒计时
   int _scheduleRemain = 0; // 距开始录制剩余秒
@@ -245,6 +249,7 @@ class _StreamPageState extends State<StreamPage>
     _hideTimer?.cancel();
     _flashTimer?.cancel();
     _sleepTimer?.cancel();
+    unawaited(_clipBuffer.stop());
     // 注销媒体会话指挥并撤下通知（页面没了，通知不能留着指挥空气）
     final handler = bgAudioHandler;
     if (handler != null) {
@@ -490,6 +495,12 @@ class _StreamPageState extends State<StreamPage>
       });
       _showControls();
       _pushBgState();
+      // 直播切片缓冲：HLS 源在后台缓存最近分段，点「切片」截最近约 60 秒
+      if (url.toLowerCase().contains('.m3u8')) {
+        unawaited(_clipBuffer.start(url, headers: c.headers));
+      } else {
+        unawaited(_clipBuffer.stop());
+      }
       // 断点续播：这个地址之前看过一半，直接跳回去
       final resume = PlayHistory.resumePosition(url);
       if (resume > 0) {
@@ -621,6 +632,7 @@ class _StreamPageState extends State<StreamPage>
 
   void _setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
+    unawaited(_clipBuffer.stop());
     _sleepAtEnd = false;
     if (minutes <= 0) {
       setState(() => _sleepRemainSec = 0);
@@ -631,6 +643,7 @@ class _StreamPageState extends State<StreamPage>
       if (!mounted) return;
       if (_sleepRemainSec <= 1) {
         _sleepTimer?.cancel();
+    unawaited(_clipBuffer.stop());
         setState(() => _sleepRemainSec = 0);
         _player?.pause();
         _toast(S.tr('睡眠定时到，已暂停播放'));
@@ -679,6 +692,7 @@ class _StreamPageState extends State<StreamPage>
                 onTap: () {
                   Navigator.pop(ctx);
                   _sleepTimer?.cancel();
+    unawaited(_clipBuffer.stop());
                   setState(() {
                     _sleepRemainSec = 0;
                     _sleepAtEnd = true;
@@ -828,6 +842,57 @@ class _StreamPageState extends State<StreamPage>
     _recordLimitTimer = null;
     await _recorder?.stop();
     if (mounted) setState(() => _status = S.tr('正在收尾…'));
+  }
+
+  /// 直播切片（免费）：截取最近约 60 秒，进结果态走剪辑/分发。
+  Future<void> _clipLastMinute() async {
+    if (_clipping) return;
+    if (!_clipBuffer.isRunning) {
+      _toast(S.tr('切片目前支持 HLS 直播源；这个源可用「录像」手动截取'));
+      return;
+    }
+    setState(() => _clipping = true);
+    try {
+      final (file, seconds) = await _clipBuffer.clipLast(60);
+      Uint8List? thumb;
+      try {
+        thumb = await _player?.screenshot();
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _status = S.tr('已切片最近 {s} 秒', {'s': '${seconds.round()}'});
+        _resultPath = file.path;
+        _previewIsVideo = true;
+        if (thumb != null) _previewBytes = thumb;
+        _mediaState = _MediaState.result;
+      });
+      await _saveToGallery(file);
+    } catch (e) {
+      if (mounted) {
+        _toast(e is StreamSourceException ? e.message : S.tr('切片失败：{e}', {'e': '$e'}));
+      }
+    } finally {
+      if (mounted) setState(() => _clipping = false);
+    }
+  }
+
+  /// 转推入口（注册版）：把当前解析的直播流推到用户自己的直播间。
+  void _openRelay() {
+    final channel = _selected;
+    if (channel == null) {
+      _toast(S.tr('先点一个频道'));
+      return;
+    }
+    final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LivePushPage.relay(
+          sourceUrl: url,
+          sourceHeaders: channel.headers,
+          sourceName: channel.name,
+        ),
+      ),
+    );
   }
 
   /// 定时录制：注册版功能。选延迟+时长，到点自动开录、录满自动停。
@@ -1571,10 +1636,22 @@ class _StreamPageState extends State<StreamPage>
                   ),
           ),
           const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _clipping ? null : _clipLastMinute,
+              icon: const Icon(Icons.content_cut, size: 18),
+              label: Text(S.tr('切片')),
+            ),
+          ),
           IconButton(
             tooltip: S.tr('定时录制'),
             onPressed: _showScheduleDialog,
             icon: const Icon(Icons.alarm_add_outlined, size: 22),
+          ),
+          IconButton(
+            tooltip: S.tr('转推到我的直播间'),
+            onPressed: _openRelay,
+            icon: const Icon(Icons.podcasts, size: 22),
           ),
         ],
       ),

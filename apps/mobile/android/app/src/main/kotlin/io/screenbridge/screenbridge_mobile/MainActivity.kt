@@ -3,6 +3,7 @@ package io.screenbridge.screenbridge_mobile
 import android.content.Intent
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.screenbridge.screenbridge_mobile.adb.AdbBridge
 import io.screenbridge.screenbridge_mobile.media.MediaBridge
@@ -20,6 +21,10 @@ class MainActivity : AudioServiceActivity() {
         val bridge = AdbBridge(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AdbBridge.CHANNEL)
             .setMethodCallHandler(bridge)
+
+        // 电视画面推流字节流（v0.18）
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, AdbBridge.TV_STREAM_CHANNEL)
+            .setStreamHandler(bridge)
 
         val sb = StorageBridge(this)
         storageBridge = sb
