@@ -19,6 +19,24 @@ isFalse);
 });
 });
 
+group('routeFor 下载路由', () {
+test('单文件直下，HLS 点播双路合流，直播引导录像', () {
+expect(StreamDownloader.routeFor('https://video.twimg.com/x/v.mp4'),
+DownloadRoute.directFile);
+expect(
+StreamDownloader.routeFor('https://video.twimg.com/x/pl.m3u8'),
+DownloadRoute.hlsVod);
+expect(
+StreamDownloader.routeFor('https://video.twimg.com/x/pl.m3u8',
+hlsIsLive: false),
+DownloadRoute.hlsVod);
+expect(
+StreamDownloader.routeFor('https://cdn.example.com/live.m3u8',
+hlsIsLive: true),
+DownloadRoute.liveRecordGuide);
+});
+});
+
 group('fileNameFor / sanitizeFileName', () {
 test('标题清洗非法字符，后缀取自直链', () {
 const c = StreamChannel(

@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
-import 'hls_recorder.dart' show StreamChannel, StreamSourceException;
+import 'hls_playlist.dart';
+import 'hls_recorder.dart'
+    show HlsRecorder, StreamChannel, StreamSegmentStats, StreamSourceException;
 import 'l10n.dart';
 
 /// 整文件下载的安全限制（对所有用户一视同仁，不是付费墙，是防滥用）：
@@ -225,4 +227,88 @@ class StreamDownloader {
       if (own) c.close();
     }
   }
+
+  /// 下载路由（纯函数）：单文件直下；HLS 点播走双路合流
+  /// 管线整文件保存（含独立音轨，X 等平台不再被赶去录像）；
+  /// HLS 直播没有完整文件，引导录像。
+  static DownloadRoute routeFor(String url, {bool? hlsIsLive}) {
+    if (!isPlaylistUrl(url)) return DownloadRoute.directFile;
+    if (hlsIsLive == true) return DownloadRoute.liveRecordGuide;
+    return DownloadRoute.hlsVod;
+  }
+
+  /// 探测 HLS 是否直播（媒体播单无 ENDLIST）。抓取失败抛
+  /// StreamSourceException 如实报错，不猜。
+  static Future<bool> probeHlsIsLive(
+    String url, {
+    Map<String, String> headers = const {},
+    http.Client? client,
+  }) async {
+    final own = client == null;
+    final c = client ?? http.Client();
+    try {
+      Future<String> fetchText(String u) async {
+        final req = http.Request('GET', Uri.parse(u));
+        if (headers.isNotEmpty) req.headers.addAll(headers);
+        final res = await c.send(req).timeout(const Duration(seconds: 15));
+        if (res.statusCode != 200) {
+          throw StreamSourceException(
+              S.tr('下载失败：HTTP {c}', {'c': '${res.statusCode}'}));
+        }
+        return res.stream.bytesToString();
+      }
+
+      final masterText = await fetchText(url);
+      final selection = selectHlsSource(masterText, url);
+      final mediaText = selection == null
+          ? masterText
+          : await fetchText(selection.videoUrl);
+      final media = parseMediaPlaylist(
+          mediaText, selection?.videoUrl ?? url);
+      return !media.endList;
+    } on StreamSourceException {
+      rethrow;
+    } catch (e) {
+      throw StreamSourceException(S.tr('下载失败：{e}', {'e': '$e'}));
+    } finally {
+      if (own) c.close();
+    }
+  }
+
+  /// HLS 点播整文件下载：复用录制 v3 双路合流管线（独立
+  /// 音轨 TS 包级合并，音画合一），录完整张播单后落到下载
+  /// 目录。直播如实拒绝并引导录像。取消时调用方 stop
+  /// 传入的 [recorder]，本方法抛取消异常且不留残缺文件。
+  static Future<File> downloadHlsVod({
+    required String url,
+    Map<String, String> headers = const {},
+    required Directory dir,
+    required String fileName,
+    void Function(StreamSegmentStats stats)? onProgress,
+    HlsRecorder? recorder,
+    bool Function()? isCancelled,
+  }) async {
+    if (await probeHlsIsLive(url, headers: headers)) {
+      throw StreamSourceException(
+          S.tr('这是直播流，没有完整文件可下载；点「录像」可保存正在播的内容'));
+    }
+    final rec = recorder ?? HlsRecorder();
+    final recorded = await rec.start(url, headers: headers,
+        onProgress: onProgress);
+    if (isCancelled?.call() ?? false) {
+      if (recorded.existsSync()) {
+        await recorded.delete().catchError((_) => recorded);
+      }
+      throw StreamSourceException(S.tr('下载已取消'));
+    }
+    final ext = recorded.path.split('.').last.toLowerCase();
+    final base = fileName.replaceAll(RegExp(r'\.[A-Za-z0-9]{2,5}$'), '');
+    final target =
+        File('${dir.path}${Platform.pathSeparator}$base.$ext');
+    await recorded.copy(target.path);
+    return target;
+  }
 }
+
+/// 整文件下载的走法，见 [StreamDownloader.routeFor]。
+enum DownloadRoute { directFile, hlsVod, liveRecordGuide }

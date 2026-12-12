@@ -382,6 +382,9 @@ final stream = parseYoutubePlayerResponse({
 });
 expect(stream.url, 'https://e/index.m3u8');
 expect(stream.isPair, isFalse);
+// HLS 首选时同响应合流配对作备选（清单打不开时改播配对）
+expect(stream.fallbackUrl, 'https://e/v.mp4');
+expect(stream.fallbackAudioUrl, 'https://e/a.m4a');
 });
 
 test('capped resolve skips HLS and caps pair height', () {

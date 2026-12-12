@@ -184,6 +184,32 @@ void main() {
     });
   });
 
+  group('separateAudioPlaybackSelection 播放外挂音轨决策', () {
+    test('X 形态 master 返回画面变体+声音播单', () {
+      const master = '#EXTM3U\n'
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Audio",DEFAULT=YES,URI="audio/index.m3u8"\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO="aud"\n'
+          'vid/hi.m3u8\n';
+      final sel = separateAudioPlaybackSelection(
+          master, 'https://video.twimg.com/x/master.m3u8');
+      expect(sel!.videoUrl, 'https://video.twimg.com/x/vid/hi.m3u8');
+      expect(sel.audioUrl, 'https://video.twimg.com/x/audio/index.m3u8');
+    });
+    test('音画合一 master 与媒体播单返回 null 照原地址播', () {
+      const master = '#EXTM3U\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="avc1.64001f,mp4a.40.2"\n'
+          'low.m3u8\n';
+      expect(
+          separateAudioPlaybackSelection(
+              master, 'http://cdn.example.com/master.m3u8'),
+          isNull);
+      expect(
+          separateAudioPlaybackSelection(
+              '#EXTM3U\n#EXTINF:6,\na.ts\n', 'http://x/y.m3u8'),
+          isNull);
+    });
+  });
+
   group('orderWebShareCandidates', () {
     test('单文件 MP4 优先于 HLS，同类保持原序', () {
       final ordered = orderWebShareCandidates([

@@ -123,6 +123,10 @@ class YoutubeResolver implements StreamResolver {
             audioHeaders: stream.userAgent.isEmpty
                 ? const {}
                 : {'User-Agent': stream.userAgent},
+            // HLS 清单在播放器里打不开（格式误探等）时，自动
+            // 改播同响应里的合流配对，不死等、不误报证书问题。
+            fallbackUrl: stream.fallbackUrl,
+            fallbackAudioUrl: stream.fallbackAudioUrl,
           )
         ],
         sourceUrl: url,
@@ -185,6 +189,8 @@ class YoutubeStream {
     this.height = 0,
     this.audioUrl = '',
     this.userAgent = '',
+    this.fallbackUrl = '',
+    this.fallbackAudioUrl = '',
   });
   final String title;
   final String url;
@@ -195,6 +201,10 @@ class YoutubeStream {
   /// 签发这条流的 Innertube 客户端 UA；播放时必须原样带上，
   /// googlevideo 会校验（UA 不符返回 403）。
   final String userAgent;
+
+  /// 备选流（HLS 首选时的同响应合流配对画面/声音地址）。
+  final String fallbackUrl;
+  final String fallbackAudioUrl;
 
   bool get isPair => audioUrl.isNotEmpty;
 }
@@ -274,12 +284,19 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     // 音画合一、自适应码率，分段请求天然避开 googlevideo 对
     // 单条 open-ended 请求的限速/拒绝，比合流配对稳得多。
     // height 取名义 720 参与多客户端排序（实际由 ABR 决定）。
+    // 同响应里顺手选好合流配对作备选：HLS 清单在播放器里
+    // 打不开时直接改播配对，不必重新解析。
+    final pair = isLive
+        ? null
+        : selectAdaptivePair(sd ?? const {}, title, userAgent: userAgent);
     return YoutubeParseOutcome.ok(YoutubeStream(
       title: title.isEmpty ? 'YouTube' : title,
       url: hls,
       qualityLabel: isLive ? S.tr('直播') : S.tr('自动清晰度'),
       height: isLive ? 0 : 720,
       userAgent: userAgent,
+      fallbackUrl: pair?.url ?? '',
+      fallbackAudioUrl: pair?.audioUrl ?? '',
     ));
   }
   if (isLive) {

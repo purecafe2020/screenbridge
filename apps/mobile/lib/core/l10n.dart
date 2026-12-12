@@ -212,6 +212,13 @@ class S {
     '清空地址': 'Clear address',
     '首选地址播放失败，正在自动改播备选地址…':
         'Primary URL failed, switching to the backup URL…',
+    'HLS 清单播放失败，正在改用合流配对重试…':
+        'HLS manifest failed to play, retrying with the merged A/V pair…',
+    '这是直播流，没有完整文件可下载；点「录像」可保存正在播的内容':
+        'This is a live stream with no complete file to download; use Record to save what is playing',
+    '下载已取消': 'Download cancelled',
+    '声音轨加载失败，正在改走直连重试…':
+        'Audio track failed to load, retrying with a direct connection…',
     '播放地址可能已过期，正在重新解析…':
         'Playback URL may have expired, resolving again…',
     '播放失败：{kind}{stage}（{type}，{host}）。诊断：{raw}':

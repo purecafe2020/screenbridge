@@ -14,6 +14,7 @@ import '../core/adb_bridge.dart';
 import '../core/background_audio.dart';
 import '../core/channel_fav.dart';
 import '../core/channel_features.dart';
+import '../core/hls_playlist.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
@@ -103,6 +104,7 @@ class _StreamPageState extends State<StreamPage>
   bool _fallbackTried = false;
   bool _reResolveTried = false;
   bool _tlsRetryTried = false;
+  bool _audioVariantTried = false;
   final Set<PlaybackVariant> _variantsTried = {};
   bool _recovering = false;
   bool _buffering = false;
@@ -519,6 +521,7 @@ class _StreamPageState extends State<StreamPage>
       _fallbackTried = false;
       _reResolveTried = false;
       _tlsRetryTried = false;
+      _audioVariantTried = false;
       _variantsTried.clear();
     });
     try {
@@ -630,21 +633,54 @@ class _StreamPageState extends State<StreamPage>
         _fallbackTried = false;
         _reResolveTried = false;
         _tlsRetryTried = false;
+        _audioVariantTried = false;
         _variantsTried.clear();
       }
     });
     _armWatchdog();
     try {
+      // HLS 独立音轨（X 等平台声音不在视频变体里）：显式选
+      // 画面变体 + 把声音播单作外挂音轨同播，不靠 mpv 自选
+      // rendition（真机出现过只播无声画面）。探测失败照原
+      // 地址播，不拖垮播放。合流频道已有 audioUrl 不重复探测。
+      var playUrl = url;
+      var playAudioUrl = c.audioUrl;
+      if (playAudioUrl.isEmpty && isHlsPlaylistUrl(url)) {
+        final selection =
+            await fetchSeparateAudioSelection(url, headers: c.headers);
+        if (!mounted) return;
+        if (selection != null) {
+          playUrl = selection.videoUrl;
+          playAudioUrl = selection.audioUrl;
+        }
+      }
       final audioOk = await player.open(
-        url,
+        playUrl,
         headers: c.headers.isEmpty ? null : c.headers,
-        audioUrl: c.audioUrl,
+        audioUrl: playAudioUrl,
         audioHeaders: c.audioHeaders.isEmpty ? null : c.audioHeaders,
         tlsVerify: tlsVerify,
         variant: variant,
       );
       await player.play();
       if (!mounted) return;
+      // 音轨挂载失败且本次走了系统代理：外部声音文件可能被
+      // 代理出口拒绝（403），改直连整频道重试一次；仍失败
+      // 才如实提示无声，绝不静默假装有声。
+      if (!audioOk &&
+          playAudioUrl.isNotEmpty &&
+          variant == PlaybackVariant.normal &&
+          player.lastProxyUsed &&
+          !_audioVariantTried) {
+        _audioVariantTried = true;
+        setState(() {
+          _stage = PlaybackStage.connecting;
+          _status = S.tr('声音轨加载失败，正在改走直连重试…');
+        });
+        await _selectChannel(c,
+            keepRecovery: true, variant: PlaybackVariant.noProxy);
+        return;
+      }
       setState(() {
         _playing = true;
         _stage = _positionAdvanced
@@ -785,6 +821,15 @@ class _StreamPageState extends State<StreamPage>
           await _try403VariantRetry(channel)) {
         return;
       }
+      // 格式识别失败且有备选合流配对：改播配对，不直接放弃
+      if (channel != null &&
+          isFormatError(giveUpLog) &&
+          !_fallbackTried &&
+          channel.fallbackUrl.isNotEmpty) {
+        await _tryFallbackChannel(channel,
+            status: S.tr('HLS 清单播放失败，正在改用合流配对重试…'));
+        return;
+      }
       // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段
       // + mpv 真实日志 + Dart 直连探测，截图即可定位是
       // 播放器问题还是网络/代理问题）
@@ -881,6 +926,16 @@ class _StreamPageState extends State<StreamPage>
           group: channel.group));
       return;
     }
+    // 容器格式识别失败（如 YouTube HLS 清单被误探成 mp4）：
+    // 有备选流（同响应合流配对）就直接改播，绝不误判成
+    // 证书问题去跳过校验重试。
+    if (isFormatError(error) &&
+        !_fallbackTried &&
+        channel.fallbackUrl.isNotEmpty) {
+      await _tryFallbackChannel(channel,
+          status: S.tr('HLS 清单播放失败，正在改用合流配对重试…'));
+      return;
+    }
     // 证书校验失败：内置 CA 包仍救不回时，仅对本次播放跳过
     // 证书校验重试一次（下次选频道自动恢复校验），并如实提示。
     // 绝不全局静默关闭校验。
@@ -906,26 +961,8 @@ class _StreamPageState extends State<StreamPage>
       return;
     }
     if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
-      _fallbackTried = true;
-      _recovering = true;
-      setState(() {
-        _stage = PlaybackStage.connecting;
-        _status = S.tr('首选地址播放失败，正在自动改播备选地址…');
-      });
-      try {
-        await _selectChannel(
-          StreamChannel(
-            name: channel.name,
-            url: channel.fallbackUrl,
-            group: channel.group,
-            logo: channel.logo,
-            headers: channel.headers,
-          ),
-          keepRecovery: true,
-        );
-      } finally {
-        _recovering = false;
-      }
+      await _tryFallbackChannel(channel,
+          status: S.tr('首选地址播放失败，正在自动改播备选地址…'));
       return;
     }
     final source = extractFirstUrl(_urlCtrl.text);
@@ -973,6 +1010,33 @@ class _StreamPageState extends State<StreamPage>
     });
   }
 
+
+  /// 改播备选地址（备选是合流配对时带上声音轨）。
+  Future<void> _tryFallbackChannel(StreamChannel channel,
+      {required String status}) async {
+    _fallbackTried = true;
+    _recovering = true;
+    setState(() {
+      _stage = PlaybackStage.connecting;
+      _status = status;
+    });
+    try {
+      await _selectChannel(
+        StreamChannel(
+          name: channel.name,
+          url: channel.fallbackUrl,
+          group: channel.group,
+          logo: channel.logo,
+          headers: channel.headers,
+          audioUrl: channel.fallbackAudioUrl,
+          audioHeaders: channel.headers,
+        ),
+        keepRecovery: true,
+      );
+    } finally {
+      _recovering = false;
+    }
+  }
 
   /// 403 换形态重试：返回是否已发起重试。
   Future<bool> _try403VariantRetry(StreamChannel channel) async {
@@ -1737,11 +1801,8 @@ class _StreamPageState extends State<StreamPage>
       _toast(S.tr('这个频道没有可下载的地址'));
       return;
     }
-    if (StreamDownloader.isPlaylistUrl(c.url)) {
-      if (_selected != c) await _selectChannel(c);
-      _toast(S.tr('这是流媒体（HLS），已为你选中，点「录像」即可完整保存'));
-      return;
-    }
+    // HLS 点播（含 X 独立音轨）走双路合流管线整文件下载，
+    // 不再赶去录像；直播在下载管线里如实拒绝并引导录像。
     // 安全限制：首次整文件下载前做一次合规确认，确认后记住（对所有
     // 用户一致，与付费无关，见 DownloadGuard 的设计说明）
     if (DownloadGuard.needsConsent(DownloadGuard.consented)) {
@@ -1794,6 +1855,7 @@ class _StreamPageState extends State<StreamPage>
     }
     final progress = ValueNotifier<double>(-1);
     final client = http.Client();
+    final hlsRecorder = HlsRecorder();
     _dlCancelled = false;
     var dialogOpen = true;
     setState(() => _downloading = true);
@@ -1819,6 +1881,7 @@ class _StreamPageState extends State<StreamPage>
               _dlCancelled = true;
               dialogOpen = false;
               client.close();
+              unawaited(hlsRecorder.stop());
               Navigator.of(ctx).pop();
             },
             child: Text(S.tr('取消')),
@@ -1828,16 +1891,26 @@ class _StreamPageState extends State<StreamPage>
     );
     try {
       final dir = await StreamDownloader.downloadDir();
-      final file = await StreamDownloader.downloadFile(
-        url: c.url,
-        headers: c.headers,
-        dir: dir,
-        fileName: StreamDownloader.fileNameFor(c),
-        client: client,
-        onProgress: (r, t) {
-          if (t > 0) progress.value = (r / t).clamp(0.0, 1.0);
-        },
-      );
+      final file = StreamDownloader.routeFor(c.url) ==
+              DownloadRoute.hlsVod
+          ? await StreamDownloader.downloadHlsVod(
+              url: c.url,
+              headers: c.headers,
+              dir: dir,
+              fileName: StreamDownloader.fileNameFor(c),
+              recorder: hlsRecorder,
+              isCancelled: () => _dlCancelled,
+            )
+          : await StreamDownloader.downloadFile(
+              url: c.url,
+              headers: c.headers,
+              dir: dir,
+              fileName: StreamDownloader.fileNameFor(c),
+              client: client,
+              onProgress: (r, t) {
+                if (t > 0) progress.value = (r / t).clamp(0.0, 1.0);
+              },
+            );
       if (!mounted) return;
       if (dialogOpen) {
         dialogOpen = false;

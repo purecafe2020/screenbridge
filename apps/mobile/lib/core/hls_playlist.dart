@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart' show StreamSourceException, resolveUrl;
 import 'l10n.dart';
@@ -368,4 +369,43 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
     }
   }
   return HlsSourceSelection(videoUrl: best.url, audioUrl: audioUrl);
+}
+
+/// 播放用独立音轨决策（纯函数）：master 带独立音频 rendition
+/// 时返回选源（画面变体 + 声音播单），播放器把声音播单作
+/// 外挂音轨同播；音画合一/非 master 返回 null，照原地址播。
+/// 背景：X 等平台的 master 交给 mpv 自选变体时可能只播
+/// 无声画面（2026-12-12 PC 真机），显式外挂才保证有声。
+HlsSourceSelection? separateAudioPlaybackSelection(
+    String body, String baseUrl) {
+  final selection = selectHlsSource(body, baseUrl);
+  if (selection == null || !selection.hasSeparateAudio) return null;
+  return selection;
+}
+
+/// 地址是否 HLS 播单（纯函数，含带查询串的 .m3u8）。
+bool isHlsPlaylistUrl(String url) =>
+    Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') ?? false;
+
+/// 抓 master 播单并做独立音轨决策；抓取失败返回 null
+/// （调用方照原地址播，不因探测失败拖垮播放）。
+Future<HlsSourceSelection?> fetchSeparateAudioSelection(
+  String playlistUrl, {
+  Map<String, String> headers = const {},
+  http.Client? client,
+}) async {
+  final own = client == null;
+  final c = client ?? http.Client();
+  try {
+    final req = http.Request('GET', Uri.parse(playlistUrl));
+    if (headers.isNotEmpty) req.headers.addAll(headers);
+    final res = await c.send(req).timeout(const Duration(seconds: 8));
+    if (res.statusCode != 200) return null;
+    final body = await res.stream.bytesToString();
+    return separateAudioPlaybackSelection(body, playlistUrl);
+  } catch (_) {
+    return null;
+  } finally {
+    if (own) c.close();
+  }
 }

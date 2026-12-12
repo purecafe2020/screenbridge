@@ -124,6 +124,46 @@ void main() {
       expect(msg, contains('跳过证书校验重试仍失败'));
       expect(msg, contains('合流频道'));
     });
+    test('HLS 格式误探不误判证书（OLED 清单真机形态）', () {
+      const err = 'error [ffmpeg/demuxer] mov,mp4,m4a,3gp,3g2,mj2: '
+          'error reading header | error [lavf] avformat_open_input() failed | '
+          'error [cplayer] Failed to recognize file format';
+      expect(isFormatError(err), isTrue);
+      expect(isTlsCertError(err), isFalse);
+      final msg = formatPlaybackError(err,
+          url: 'https://manifest.googlevideo.com/api/manifest/hls/x');
+      expect(msg, contains('格式不支持'));
+      expect(msg, isNot(contains('证书')));
+    });
+    test('needsForcedHlsDemuxer 只认无扩展名清单', () {
+      expect(
+          needsForcedHlsDemuxer(
+              'https://manifest.googlevideo.com/api/manifest/hls/playlist/x'),
+          isTrue);
+      expect(
+          playbackDemuxerProperties(
+                  'https://manifest.googlevideo.com/api/manifest/hls/x')
+              ['demuxer-lavf-format'],
+          'hls');
+      // 普通合成流/合流地址（可播视频走的路）不强制，防回归
+      expect(
+          needsForcedHlsDemuxer(
+              'https://rr3.googlevideo.com/videoplayback?expire=1'),
+          isFalse);
+      expect(needsForcedHlsDemuxer('https://video.twimg.com/x/pl.m3u8'),
+          isFalse);
+      expect(
+          playbackDemuxerProperties('https://cdn.example.com/a.mp4')
+              ['demuxer-lavf-format'],
+          '');
+    });
+    test('hasRealTrackId 占位轨不算挂载成功', () {
+      // media_kit 默认 Tracks 含 auto/no 占位，旧验证恒真
+      // 导致合流/X 独立音轨无声也不提示（Windows 真机）
+      expect(hasRealTrackId(['auto', 'no']), isFalse);
+      expect(hasRealTrackId(const []), isFalse);
+      expect(hasRealTrackId(['auto', 'no', '1']), isTrue);
+    });
     test('isTlsCertError 不误伤普通错误', () {
       expect(isTlsCertError('HTTP error 403 Forbidden'), isFalse);
       expect(isTlsCertError('Connection timed out'), isFalse);

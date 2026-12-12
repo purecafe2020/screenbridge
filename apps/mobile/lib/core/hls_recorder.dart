@@ -19,6 +19,7 @@ class StreamChannel {
     this.audioUrl = '',
     this.audioHeaders = const {},
     this.fallbackUrl = '',
+    this.fallbackAudioUrl = '',
   });
 
   final String name;
@@ -44,6 +45,10 @@ class StreamChannel {
   /// （如抖音派生无水印变体验证可达却被播放器请求拒绝时，
   /// 回退页面原样暴露的带水印地址）。为空表示无备选。
   final String fallbackUrl;
+
+  /// 备选地址的独立声音轨：备选是合流配对时非空（如 YouTube
+  /// HLS 清单打不开时回退同响应里的 adaptive 画面+声音配对）。
+  final String fallbackAudioUrl;
 
   /// 台标地址（EXTINF 的 tvg-logo），可空。
   final String logo;

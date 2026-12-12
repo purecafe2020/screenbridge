@@ -97,6 +97,7 @@ class StreamPlayer {
       ...split.rest.keys,
     ];
     await _applyHeaderProperties(split);
+    await _applyDemuxerProperties(url);
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
     if (audioUrl.isEmpty) return true;
@@ -175,6 +176,21 @@ class StreamPlayer {
     }
   }
 
+  /// demuxer 形态（每次 open 复位）：YouTube HLS 清单地址
+  /// （manifest.googlevideo.com，无 .m3u8 扩展名）会被 ffmpeg
+  /// 按 mp4 探测并报 Failed to recognize file format
+  /// （2026-12-12 PC 真机），必须强制 hls demuxer；其余地址
+  /// 写空串恢复自动探测，避免上一频道的强制形态残留。
+  Future<void> _applyDemuxerProperties(String url) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    for (final e in playbackDemuxerProperties(url).entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
+  }
+
   /// 把 UA/Referer 写进 mpv 属性（播放器级，画面与外挂音轨共用）。
   /// 本次没给就复位，避免上一个频道的头串到下一个频道。
   Future<void> _applyHeaderProperties(PlaybackHeaderSplit split) async {
@@ -189,24 +205,31 @@ class StreamPlayer {
     }
   }
 
-  /// 等画面文件加载出轨信息后再 audio-add（文件未加载时 mpv 会
-  /// 拒绝外挂音轨），并以 mpv 实际轨列表验证挂载成功——
-  /// media_kit 的选中状态是乐观更新，不能当成功依据。
-  /// 纯画面流本身没有音频轨，轨列表出现音频轨即挂载成功。
+  /// 等画面文件真正加载后再 audio-add，并以 mpv 实际轨列表
+  /// 验证挂载成功。两个真机教训（2026-12-12 Windows 合流/
+  /// X 独立音轨无声）：
+  /// 1. media_kit 的 Tracks 默认含 auto/no 占位轨，旧验证
+  ///    `tracks.audio.isNotEmpty` 恒真——挂载失败也报成功，
+  ///    UI 从不提示，用户只听到无声。必须认真实轨 id。
+  /// 2. 旧等待条件同样被占位轨秒满足，audio-add 在文件
+  ///    加载完成前发出，mpv 可能丢弃。必须等真实画面轨/
+  ///    时长/位置出现再挂。
   Future<bool> _attachExternalAudio(String audioUrl, int gen) async {
-    bool audioPresent() => player.state.tracks.audio.isNotEmpty;
-    // 等文件加载（出现轨信息或时长）；超时也继续尝试挂载一次
-    final loadDeadline = DateTime.now().add(const Duration(seconds: 4));
+    bool audioPresent() =>
+        hasRealTrackId(player.state.tracks.audio.map((t) => t.id));
+    bool videoLoaded() =>
+        hasRealTrackId(player.state.tracks.video.map((t) => t.id)) ||
+        player.state.duration > Duration.zero ||
+        player.state.position > Duration.zero;
+    final loadDeadline = DateTime.now().add(const Duration(seconds: 8));
     while (DateTime.now().isBefore(loadDeadline)) {
       if (gen != _openGen) return false;
-      if (player.state.tracks.video.isNotEmpty ||
-          player.state.duration > Duration.zero) {
-        break;
-      }
+      if (videoLoaded()) break;
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       if (gen != _openGen) return false;
+      if (audioPresent()) return true;
       try {
         await player.setAudioTrack(
           AudioTrack.uri(audioUrl, title: 'external-audio'),
@@ -214,7 +237,7 @@ class StreamPlayer {
       } catch (_) {
         // mpv 拒绝时下面轨列表验证会判失败，走重试/如实返回
       }
-      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
       while (DateTime.now().isBefore(deadline)) {
         if (gen != _openGen) return false;
         if (audioPresent()) return true;
@@ -275,6 +298,11 @@ class StreamPlayer {
     player.dispose();
   }
 }
+
+/// 轨列表里是否有真实轨（纯函数）：media_kit 默认 Tracks
+/// 含 auto/no 占位轨，不能把占位当挂载/加载成功证据。
+bool hasRealTrackId(Iterable<String> ids) =>
+    ids.any((id) => id != 'auto' && id != 'no' && id.isNotEmpty);
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
 /// 此时没有可拖的进度条，UI 显示「直播中」。
@@ -415,9 +443,45 @@ String formatHeaderDiagnostic({
   return 'variant=${variant.name} proxy=$proxyDescription headers=$heads';
 }
 
+/// 地址是否需要强制 HLS demuxer（纯函数）：YouTube 的
+/// hlsManifestUrl 在 manifest.googlevideo.com 上、路径形如
+/// /api/manifest/hls/...，没有 .m3u8 扩展名，ffmpeg 自动探测
+/// 会误判成 mp4 并报 error reading header。普通 .m3u8 地址
+/// 探测无误，不强制（最小干预，防回归）。
+bool needsForcedHlsDemuxer(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  if (host == 'manifest.googlevideo.com' ||
+      host.endsWith('.manifest.googlevideo.com')) {
+    return true;
+  }
+  final path = uri.path.toLowerCase();
+  return path.contains('/api/manifest/hls') ||
+      path.contains('/manifest/hls');
+}
+
+/// demuxer 属性集（纯函数）：强制形态写 hls，否则写空串复位。
+Map<String, String> playbackDemuxerProperties(String url) => {
+      'demuxer-lavf-format': needsForcedHlsDemuxer(url) ? 'hls' : '',
+    };
+
+/// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。
+/// UI 据此改走合流配对等备选流，绝不能误判成证书问题去
+/// 跳过校验重试（2026-12-12 PC 真机误分类）。
+bool isFormatError(String error) {
+  final e = error.toLowerCase();
+  return e.contains('failed to recognize file format') ||
+      e.contains('error reading header') ||
+      e.contains('avformat_open_input') ||
+      e.contains('unrecognized') ||
+      e.contains('invalid data found');
+}
+
 /// 是否 TLS 证书校验类错误（纯函数）：UI 据此决定是否做
 /// 「仅本次跳过证书校验」的兜底重试。
 bool isTlsCertError(String error) {
+  if (isFormatError(error)) return false;
   final e = error.toLowerCase();
   if (e.contains('certificate')) return true;
   final tls = e.contains('tls') || e.contains('ssl');
@@ -440,7 +504,9 @@ String formatPlaybackError(
 }) {
   final e = error.toLowerCase();
   final String kind;
-  if (isTlsCertError(error)) {
+  if (isFormatError(error)) {
+    kind = S.tr('播放器打不开这个地址（格式不支持或地址已失效）');
+  } else if (isTlsCertError(error)) {
     kind = S.tr('播放服务器证书校验失败');
   } else if (e.contains('403') || e.contains('forbidden')) {
     kind = S.tr('服务器拒绝了播放请求（403，地址可能已过期或防盗链拦截）');
