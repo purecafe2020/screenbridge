@@ -68,7 +68,7 @@ B 站和 YouTube 公开视频 App 内已能直解，不经过后端。
 
 个别站点（如部分抖音、Instagram 内容）需要 Cookie 才能提取。
 把**你自己**的 cookies.txt（浏览器扩展导出的 Netscape 格式）放到
-`backend/config/cookies.txt`，网关会自动带上。Cookie 只存在你
+`backend/config/cookies.txt`，网关会自动带上。注意 config 目录必须可写——yt-dlp 解析后会回写刷新 Cookie，只读挂载会导致解析失败。Cookie 只存在你
 自己的服务器上，不经过 App、不经过任何第三方。
 
 ## 安全须知（重要）
