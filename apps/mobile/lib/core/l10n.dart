@@ -800,6 +800,17 @@ class S {
         'Video is playing, but the separate audio track failed to load (the address may have expired). Resolve the link again to retry.',
     '合流声音轨加载失败，现在只有画面；重新解析链接可重试':
         'Separate audio track failed to load; video only for now. Resolve the link again to retry.',
+    '正在合并音视频（下载中）…': 'Merging audio and video (downloading)…',
+    '正在下载画面轨…': 'Downloading video track…',
+    '正在下载声音轨…': 'Downloading audio track…',
+    '正在合并音视频…': 'Merging audio and video…',
+    '画面轨不是可合并的 H.264 格式': 'Video track is not mergeable H.264',
+    '声音轨不是可合并的 AAC 格式': 'Audio track is not mergeable AAC',
+    '合并后没有可播放内容': 'Nothing playable after merging',
+    '合并下载失败：HTTP {c}': 'Merge download failed: HTTP {c}',
+    '文件太大，改用流式播放': 'File too large; falling back to streaming',
+    '合并下载失败：服务器没有返回内容':
+        'Merge download failed: server returned nothing',
     '这是合流播放源（画面与声音是两条流），录像只能录到无声画面，已拦下避免存出坏文件。截图可用；需要完整文件时，配置自建解析服务后重新解析可拿到音画合一的地址再下载。':
         'This is a merged A/V source (video and audio are separate streams); recording would capture silent video, so it is blocked to avoid a broken file. Screenshots still work. For a complete file, resolve again via your self-hosted parser service to get a single audio+video address, then download.',
     '合流播放源（画面与声音分离）不支持切片；截图可用。':

@@ -152,9 +152,12 @@ void main() {
           isFalse);
       expect(needsForcedHlsDemuxer('https://video.twimg.com/x/pl.m3u8'),
           isFalse);
+      // 未强制过不写属性（不干预已验证可播路径）；强制过才复位
+      expect(playbackDemuxerProperties('https://cdn.example.com/a.mp4'),
+          isEmpty);
       expect(
-          playbackDemuxerProperties('https://cdn.example.com/a.mp4')
-              ['demuxer-lavf-format'],
+          playbackDemuxerProperties('https://cdn.example.com/a.mp4',
+                  previouslyForced: true)['demuxer-lavf-format'],
           '');
     });
     test('hasRealTrackId 占位轨不算挂载成功', () {

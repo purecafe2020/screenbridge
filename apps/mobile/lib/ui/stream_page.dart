@@ -18,6 +18,7 @@ import '../core/hls_playlist.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
+import '../core/merged_playback.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
 import '../core/play_history.dart';
@@ -654,6 +655,18 @@ class _StreamPageState extends State<StreamPage>
           playAudioUrl = selection.audioUrl;
         }
       }
+      // 合并后播放（分离音视频源的可靠主路）：Dart 下载双轨
+      // 本地合并成单文件再播，声音必然在；外挂音轨只作
+      // 合并失败/直播/超限时的回退。进度如实显示在状态区。
+      if (playAudioUrl.isNotEmpty) {
+        final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl);
+        if (!mounted) return;
+        if (merged != null) {
+          playUrl = merged;
+          playAudioUrl = '';
+          _openStartedAt = DateTime.now();
+        }
+      }
       final audioOk = await player.open(
         playUrl,
         headers: c.headers.isEmpty ? null : c.headers,
@@ -727,6 +740,68 @@ class _StreamPageState extends State<StreamPage>
     }
   }
 
+
+  /// 分离音视频源合并准备：MP4 配对（YouTube 合流）走
+  /// MergedPlayback；HLS 独立音轨点播（X 等）走双路合流
+  /// 整文件下载到缓存。直播/失败/超限返回 null，调用方
+  /// 回退外挂音轨并如实提示，不死等。
+  Future<String?> _prepareMergedPlayback(
+      StreamChannel c, String playUrl, String playAudioUrl) async {
+    void progress(String label, double? fraction) {
+      if (!mounted) return;
+      setState(() {
+        _stage = PlaybackStage.buffering;
+        _status = fraction == null
+            ? label
+            : S.tr('{label} {pct}%', {
+                'label': label,
+                'pct': '${(fraction * 100).round()}',
+              });
+      });
+    }
+
+    try {
+      if (isHlsPlaylistUrl(playUrl) || isHlsPlaylistUrl(c.url)) {
+        final source = isHlsPlaylistUrl(c.url) ? c.url : playUrl;
+        if (await StreamDownloader.probeHlsIsLive(source,
+            headers: c.headers)) {
+          return null; // 直播没有完整文件，外挂音轨同播
+        }
+        progress(S.tr('正在合并音视频（下载中）…'), null);
+        final tmp = await getTemporaryDirectory();
+        final dir =
+            Directory('${tmp.path}${Platform.pathSeparator}merged');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        final file = await StreamDownloader.downloadHlsVod(
+          url: source,
+          headers: c.headers,
+          dir: dir,
+          fileName:
+              '${MergedPlayback.cacheKeyFor(source, playAudioUrl)}.ts',
+          onProgress: (stats) => progress(
+              S.tr('正在合并音视频（下载中）…'), null),
+        );
+        return file.path;
+      }
+      return await MergedPlayback.prepareMp4Pair(
+        videoUrl: playUrl,
+        audioUrl: playAudioUrl,
+        headers: c.headers,
+        audioHeaders: c.audioHeaders,
+        onProgress: (stage, fraction) {
+          final label = switch (stage) {
+            'download-video' => S.tr('正在下载画面轨…'),
+            'download-audio' => S.tr('正在下载声音轨…'),
+            _ => S.tr('正在合并音视频…'),
+          };
+          progress(label, fraction);
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 播放看门狗：open 后每秒检查位置是否推进；10 秒没推进
   /// （黑屏一直缓冲）按阶段自动回退：限高重解析（YouTube）
   /// → 转交解析服务 → 如实报错停转圈。
@@ -746,6 +821,8 @@ class _StreamPageState extends State<StreamPage>
         positionAdvanced: _positionAdvanced,
         canLowerQuality: const YoutubeResolver().canHandle(source),
         backendConfigured: ParseBackend.configured,
+        bufferingProgress:
+            _buffered > Duration.zero || _bufferingPct > 0,
       );
       if (next == null) return;
       _watchdogTimer?.cancel();

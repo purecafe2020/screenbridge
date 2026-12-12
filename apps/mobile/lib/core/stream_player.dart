@@ -76,7 +76,7 @@ class StreamPlayer {
   }) async {
     final gen = ++_openGen;
     lastVariant = variant;
-    await _applyNetworkProperties(variant);
+    await _applyNetworkProperties(url, variant);
     await _applyTlsProperties(tlsVerify);
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
@@ -89,7 +89,10 @@ class StreamPlayer {
       // 极简形态：只留 UA（YouTube 地址与签发客户端 UA 绑定，
       // 不能丢），去掉 Referer 与其余自定义头，排除防盗链头
       // 本身触发 CDN 403 的可能。
-      split = PlaybackHeaderSplit(userAgent: split.userAgent, rest: const {});
+      // Referer 必须保留：抖音/B站防盗链靠它，极简形态丢掉
+      // Referer 等于自断已验证可播的国内路径（回归教训）。
+      split = PlaybackHeaderSplit(
+          userAgent: split.userAgent, referrer: split.referrer, rest: const {});
     }
     lastHeaderNames = [
       if (split.userAgent != null) 'User-Agent',
@@ -128,13 +131,17 @@ class StreamPlayer {
   /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
   /// 需代理的网络下会一直缓冲（WebView2/Dart 能通、mpv
   /// 不通正是此形态），检测到代理时喂 http-proxy。
-  Future<void> _applyNetworkProperties(PlaybackVariant variant) async {
+  Future<void> _applyNetworkProperties(String url, PlaybackVariant variant) async {
     _proxyFuture ??= detectSystemProxy();
     final info = await _proxyFuture;
     // noProxy/minimalHeaders 形态与 Dart 直连探测同路：探针能通
     // 而 mpv 403 时，先排除代理出口不同（注册表代理与 TUN/直连
     // 出口 IP 不一致，CDN 按出口判定 403）这一最常见差异。
-    final useProxy = variant == PlaybackVariant.normal && info != null;
+    // 代理只喂海外 CDN：国内 CDN（抖音/B站/腾讯等）走系统代理
+    // 出口会被拒/绕远——抖音 v0.20.2 直连可播、加系统代理后
+    // 回归的头号嫌疑。国内主机永远直连，恢复已验证路径。
+    final useProxy = shouldUseSystemProxy(
+        url: url, variant: variant, hasProxy: info != null);
     lastProxyUsed = useProxy;
     lastProxyDescription = info == null
         ? 'none'
@@ -143,7 +150,7 @@ class StreamPlayer {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     for (final e
-        in playbackNetworkProperties(proxy: useProxy ? info.url : null)
+        in playbackNetworkProperties(proxy: useProxy ? info?.url : null)
             .entries) {
       try {
         await platform.setProperty(e.key, e.value);
@@ -181,14 +188,19 @@ class StreamPlayer {
   /// 按 mp4 探测并报 Failed to recognize file format
   /// （2026-12-12 PC 真机），必须强制 hls demuxer；其余地址
   /// 写空串恢复自动探测，避免上一频道的强制形态残留。
+  bool _demuxerForcedHls = false;
+
   Future<void> _applyDemuxerProperties(String url) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    for (final e in playbackDemuxerProperties(url).entries) {
+    for (final e in playbackDemuxerProperties(url,
+            previouslyForced: _demuxerForcedHls)
+        .entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
+    _demuxerForcedHls = needsForcedHlsDemuxer(url);
   }
 
   /// 把 UA/Referer 写进 mpv 属性（播放器级，画面与外挂音轨共用）。
@@ -399,6 +411,43 @@ PlaybackHeaderSplit splitPlaybackHeaders(Map<String, String> headers) {
   return PlaybackHeaderSplit(userAgent: ua, referrer: referrer, rest: rest);
 }
 
+/// 国内 CDN 主机后缀：这些主机直连已验证可播（抖音/B站/
+/// 腾讯/快手/微博/小红书等），系统代理只会帮倒忙。
+const List<String> domesticCdnHostSuffixes = [
+  'douyin.com', 'iesdouyin.com', 'bytedance.com', 'bytecdn.cn',
+  'douyinvod.com', 'douyinpic.com', 'snssdk.com', 'toutiao.com',
+  'bilibili.com', 'bilivideo.com', 'biliimg.com', 'hdslb.com',
+  'qq.com', 'qpic.cn', 'gtimg.cn', 'weixin.qq.com',
+  'kuaishou.com', 'gifshow.com', 'kwimgs.com', 'yximgs.com',
+  'weibo.com', 'weibo.cn', 'sinaimg.cn',
+  'xiaohongshu.com', 'xhscdn.com',
+  'ixigua.com', 'xigua.com', 'acfun.cn', 'mgtv.com',
+  'youku.com', 'iqiyi.com', 'qiyi.com', 'v.qq.com',
+  'xuexi.cn', 'cctv.com', 'cntv.cn',
+];
+
+/// 主机是否国内 CDN（纯函数，后缀匹配）。
+bool isDomesticCdnHost(String host) {
+  final h = host.toLowerCase();
+  return domesticCdnHostSuffixes
+      .any((suffix) => h == suffix || h.endsWith('.$suffix'));
+}
+
+/// 是否给这次播放喂系统代理（纯函数）：仅正常形态 + 有代理
+/// + 海外主机。国内主机与本机代理地址永远直连。
+bool shouldUseSystemProxy({
+  required String url,
+  required PlaybackVariant variant,
+  required bool hasProxy,
+}) {
+  if (!hasProxy || variant != PlaybackVariant.normal) return false;
+  final host = Uri.tryParse(url)?.host ?? '';
+  if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
+    return false;
+  }
+  return !isDomesticCdnHost(host);
+}
+
 /// 播放请求形态：403 恢复时依次换形态重试。
 enum PlaybackVariant {
   /// 正常：系统代理（如有）+ 频道全部播放头。
@@ -462,9 +511,16 @@ bool needsForcedHlsDemuxer(String url) {
 }
 
 /// demuxer 属性集（纯函数）：强制形态写 hls，否则写空串复位。
-Map<String, String> playbackDemuxerProperties(String url) => {
-      'demuxer-lavf-format': needsForcedHlsDemuxer(url) ? 'hls' : '',
-    };
+Map<String, String> playbackDemuxerProperties(String url,
+    {bool previouslyForced = false}) {
+  if (needsForcedHlsDemuxer(url)) {
+    return {'demuxer-lavf-format': 'hls'};
+  }
+  // 从未强制过就不写这个属性：每次 open 写空串是无谓干预
+  // 已验证可播路径（抖音等），空值在个别 libmpv 构建上
+  // 行为未定义。只有真强制过才复位。
+  return previouslyForced ? {'demuxer-lavf-format': ''} : const {};
+}
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。
 /// UI 据此改走合流配对等备选流，绝不能误判成证书问题去
@@ -569,9 +625,13 @@ PlaybackFallbackStage? watchdogNextStage({
   required bool positionAdvanced,
   required bool canLowerQuality,
   required bool backendConfigured,
+  bool bufferingProgress = false,
   Duration timeout = const Duration(seconds: 10),
 }) {
   if (positionAdvanced) return null;
+  // 缓冲在真实推进（已缓冲位置/百分比增长）说明连接活着，
+  // 只是慢：不打断、不降级，给它时间（慢源误杀教训）。
+  if (bufferingProgress) return null;
   if (elapsed < timeout) return null;
   switch (stage) {
     case PlaybackFallbackStage.primary:
