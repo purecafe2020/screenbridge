@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'smart_fill.dart';
+
 /// 个人包装设置（无人直播的个人品牌层）：昵称、Logo、标题
 /// 模板、封面卡配色与成品路径、片头播放方式。仅本地持久化。
 ///
@@ -17,6 +19,8 @@ class PackagingSettings {
     this.bgColorValue = 0xFF101418,
     this.accentColorValue = 0xFF7BD88F,
     this.introEachLoop = false,
+    this.smartFillMode = SmartFillMode.off,
+    this.bgmPath = '',
   });
 
   String nickname;
@@ -29,6 +33,15 @@ class PackagingSettings {
   /// 片头每轮都播（true）/ 仅开播时播一次（false）。
   bool introEachLoop;
 
+  /// 竖屏智能填充模式（关闭/模糊填充/镜像填充）。图片封面
+  /// 立即生效；视频推流需转码管线，当前仅作决策与提示
+  /// （见 smart_fill.dart 的可行性说明）。
+  SmartFillMode smartFillMode;
+
+  /// 配乐/配音文件路径（本地 AAC .aac/.m4a；空 = 不配）。
+  /// 仅铺到无声源上；源有声时混音需转码，如实跳过。
+  String bgmPath;
+
   Map<String, dynamic> toJson() => {
         'nickname': nickname,
         'titleTemplate': titleTemplate,
@@ -37,6 +50,8 @@ class PackagingSettings {
         'bgColor': bgColorValue,
         'accentColor': accentColorValue,
         'introEachLoop': introEachLoop,
+        'smartFill': smartFillMode.name,
+        'bgmPath': bgmPath,
       };
 
   factory PackagingSettings.fromJson(Map<String, dynamic> j) =>
@@ -48,6 +63,8 @@ class PackagingSettings {
         bgColorValue: j['bgColor'] as int? ?? 0xFF101418,
         accentColorValue: j['accentColor'] as int? ?? 0xFF7BD88F,
         introEachLoop: j['introEachLoop'] as bool? ?? false,
+        smartFillMode: SmartFillMode.fromName(j['smartFill'] as String?),
+        bgmPath: j['bgmPath'] as String? ?? '',
       );
 }
 

@@ -267,6 +267,8 @@ class _LoopPushPageState extends State<LoopPushPage> {
         items: _items,
         loop: _loop,
         introEachLoop: _packaging.introEachLoop,
+        smartFillMode: _packaging.smartFillMode,
+        bgmPath: _packaging.bgmPath,
         onChanged: () {
           if (mounted) setState(() {});
         },

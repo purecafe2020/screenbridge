@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/l10n.dart';
 import '../core/packaging.dart';
+import '../core/smart_fill.dart';
 
 /// 个人包装：昵称/Logo/标题模板/配色 → 生成封面卡图片
 /// （播单封面，也可上传到直播间作封面）。只加自己的品牌，
@@ -77,6 +78,43 @@ class _PackagingPageState extends State<PackagingPage> {
     if (file == null || !mounted) return;
     setState(() => _settings.logoPath = file.path);
     await _save();
+  }
+
+  Future<void> _pickBgm() async {
+    const group = XTypeGroup(
+      label: 'audio',
+      extensions: ['aac', 'm4a', 'mp4', 'mov'],
+    );
+    final file = await openFile(acceptedTypeGroups: [group]);
+    if (file == null || !mounted) return;
+    setState(() => _settings.bgmPath = file.path);
+    await _save();
+  }
+
+  /// 选一张图（竖屏图/截图）按智能填充合成 16:9 封面卡：
+  /// 模糊/镜像补两侧，画面完整不拉伸。关闭时原图直存。
+  Future<void> _coverFromImage() async {
+    const group = XTypeGroup(
+      label: 'image',
+      extensions: ['png', 'jpg', 'jpeg', 'webp'],
+    );
+    final file = await openFile(acceptedTypeGroups: [group]);
+    if (file == null || !mounted) return;
+    try {
+      final bytes = await File(file.path).readAsBytes();
+      final out = await smartFillImageBytes(bytes,
+          mode: _settings.smartFillMode);
+      final dir = await getApplicationDocumentsDirectory();
+      final cover =
+          File('${dir.path}${Platform.pathSeparator}sb_cover.png');
+      await cover.writeAsBytes(out, flush: true);
+      _settings.coverPath = cover.path;
+      await PackagingStore.save(_settings);
+      if (mounted) setState(() {});
+      _toast(S.tr('封面卡已生成，可在播单页查看，也可上传到直播间作封面'));
+    } catch (e) {
+      _toast(S.tr('封面卡生成失败：{e}', {'e': '$e'}));
+    }
   }
 
   Future<void> _renderCover() async {
@@ -239,6 +277,73 @@ class _PackagingPageState extends State<PackagingPage> {
               setState(() => _settings.introEachLoop = v);
               _save();
             },
+          ),
+          const SizedBox(height: 12),
+          Text(S.tr('竖屏智能填充'),
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          SegmentedButton<SmartFillMode>(
+            segments: [
+              ButtonSegment(
+                  value: SmartFillMode.off, label: Text(S.tr('关闭'))),
+              ButtonSegment(
+                  value: SmartFillMode.blur, label: Text(S.tr('模糊填充'))),
+              ButtonSegment(
+                  value: SmartFillMode.mirror,
+                  label: Text(S.tr('镜像填充'))),
+            ],
+            selected: {_settings.smartFillMode},
+            onSelectionChanged: _loaded
+                ? (v) {
+                    setState(() => _settings.smartFillMode = v.first);
+                    _save();
+                  }
+                : null,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            S.tr('封面图立即生效：竖图补成 16:9，画面完整不拉伸。'
+                '视频推流合成填充需要转码管线，当前推流仍为原画面。'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Text(S.tr('配乐/配音（无人推流）'),
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _loaded ? _pickBgm : null,
+                icon: const Icon(Icons.library_music_outlined),
+                label: Text(S.tr('选择配乐文件')),
+              ),
+              if (_settings.bgmPath.isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.clear),
+                  onPressed: () async {
+                    setState(() => _settings.bgmPath = '');
+                    await _save();
+                  },
+                ),
+            ],
+          ),
+          if (_settings.bgmPath.isNotEmpty)
+            Text(
+              _settings.bgmPath.split(Platform.pathSeparator).last,
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          Text(
+            S.tr('支持 AAC 文件（.aac/.m4a），循环铺到无声源上；'
+                '源本身有声音时混音需要转码管线，会如实跳过配乐。'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _loaded ? _coverFromImage : null,
+            icon: const Icon(Icons.crop_landscape_outlined),
+            label: Text(S.tr('选图片生成封面（智能填充）')),
           ),
           const SizedBox(height: 8),
           FilledButton.icon(

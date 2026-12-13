@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'bgm_track.dart';
 import 'flv_muxer.dart';
 import 'hls_playlist.dart';
 import 'hls_recorder.dart' show StreamSourceException;
@@ -16,7 +17,9 @@ import 'live_push.dart' show RelayConsent, relayGate, RelayGate;
 import 'l10n.dart';
 import 'mp4_demuxer.dart';
 import 'rtmp.dart';
+import 'smart_fill.dart';
 import 'ts_demuxer.dart';
+import 'ts_muxer.dart' show tsHasAudioStream, tsHasVideoStream;
 
 /// 无人推流直播（播单循环推流）：用户自建播单，App 按序把播单
 /// 内容推到用户自己的 RTMP 地址，播完自动下一条，可循环，无人
@@ -421,6 +424,10 @@ class LoopPushEngine {
       ? Duration.zero
       : DateTime.now().difference(itemStartedAt!);
 
+  /// 外部（条目播放器）往引擎日志里记一行，如配乐/填充的
+  /// 如实提示；与内部日志同一通道，播单页可见。
+  void logLine(String line) => _log(line);
+
   void _log(String line) {
     log.add(line);
     if (log.length > 100) log.removeAt(0);
@@ -579,6 +586,8 @@ class LoopPushSession {
     required List<LoopItem> items,
     required bool loop,
     bool introEachLoop = false,
+    SmartFillMode smartFillMode = SmartFillMode.off,
+    String bgmPath = '',
     void Function()? onChanged,
   }) async {
     if (hasActive || PushActivity.busy) {
@@ -629,17 +638,35 @@ class LoopPushSession {
       );
       channels.add(channel);
     }
+    // 配乐/配音先加载校验：文件坏/格式不支持在开播前如实
+    // 报错，不等推到无声条目才发现没声音。
+    BgmTrack? bgm;
+    if (bgmPath.isNotEmpty) {
+      try {
+        bgm = await loadBgmTrack(bgmPath);
+      } on BgmUnsupported catch (e) {
+        throw StreamSourceException(e.reason);
+      }
+    }
     final fanout = PushFanout(channels);
     final sink = LoopPushSink(
       sendVideo: fanout.emitVideo,
       sendAudio: fanout.emitAudio,
     );
-    final engine = LoopPushEngine(
+    late final LoopPushEngine engine;
+    engine = LoopPushEngine(
       items: items,
       loop: loop,
       introEachLoop: introEachLoop,
       sink: sink,
-      playItem: playLoopItem,
+      playItem: (item, sink, isCancelled) => playLoopItem(
+        item,
+        sink,
+        isCancelled,
+        smartFillMode: smartFillMode,
+        bgm: bgm,
+        onLog: engine.logLine,
+      ),
       reconnect: () async {
         var any = false;
         for (final c in channels) {
@@ -744,13 +771,40 @@ class LoopPushSession {
 /// 条目播放分发：本地 MP4/MOV remux / HLS 源（点播播完结束，
 /// 直播一直推到出错或停止）。
 Future<void> playLoopItem(
-    LoopItem item, LoopPushSink sink, bool Function() isCancelled) async {
+  LoopItem item,
+  LoopPushSink sink,
+  bool Function() isCancelled, {
+  SmartFillMode smartFillMode = SmartFillMode.off,
+  BgmTrack? bgm,
+  void Function(String line)? onLog,
+}) async {
   switch (item.kind) {
     case LoopItemKind.localFile:
-      await _playLocalFile(item, sink, isCancelled);
+      await _playLocalFile(item, sink, isCancelled,
+          smartFillMode: smartFillMode, bgm: bgm, onLog: onLog);
     case LoopItemKind.hlsUrl:
-      await _playHls(item, sink, isCancelled);
+      await _playHls(item, sink, isCancelled,
+          smartFillMode: smartFillMode, bgm: bgm, onLog: onLog);
   }
+}
+
+/// 智能填充视频决策提示：remux 管线无法逐帧合成填充画面，
+/// 探测到源比例与 16:9 不同且填充开启时如实记日志，
+/// 推流仍为原画面（不拉伸、不假装已填充）。
+void _logSmartFillDecision(
+  int width,
+  int height,
+  SmartFillMode mode,
+  void Function(String line)? onLog,
+) {
+  if (mode == SmartFillMode.off || onLog == null) return;
+  final layout =
+      planSmartFill(srcWidth: width, srcHeight: height, mode: mode);
+  if (!layout.needsFill) return;
+  onLog(S.tr(
+      '智能填充：源 {w}x{h} 与 16:9 比例不同，视频合成需要转码管线，'
+      '当前推流为原画面（封面图填充已生效）',
+      {'w': '$width', 'h': '$height'}));
 }
 
 /// 按条目时间戳节流：不早于「条目开始 + ts - 1.5s 提前量」发送。
@@ -767,7 +821,13 @@ class _Throttler {
 }
 
 Future<void> _playLocalFile(
-    LoopItem item, LoopPushSink sink, bool Function() isCancelled) async {
+  LoopItem item,
+  LoopPushSink sink,
+  bool Function() isCancelled, {
+  SmartFillMode smartFillMode = SmartFillMode.off,
+  BgmTrack? bgm,
+  void Function(String line)? onLog,
+}) async {
   final file = File(item.source);
   if (!await file.exists()) {
     throw StreamSourceException(S.tr('文件不存在：{p}', {'p': item.source}));
@@ -789,6 +849,25 @@ Future<void> _playLocalFile(
     } on Mp4Unsupported catch (e) {
       throw StreamSourceException(e.reason);
     }
+    if (info.sps != null) {
+      final dims = parseSpsDimensions(info.sps!);
+      if (dims != null) {
+        _logSmartFillDecision(
+            dims.width, dims.height, smartFillMode, onLog);
+      }
+    }
+    // 配乐/配音：仅无声源可直接交织 AAC 帧；源有声时混音
+    // 需要解码+重编码，如实跳过（原声照常，不盖掉）。
+    BgmCursor? bgmCursor;
+    if (bgm != null) {
+      if (info.hasAudio) {
+        onLog?.call(
+            S.tr('源本身有声音，配乐/配音混音需要转码管线，本条跳过配乐（原声照常）'));
+      } else {
+        bgmCursor = BgmCursor(bgm);
+        onLog?.call(S.tr('源无声音，已铺上配乐/配音（循环）'));
+      }
+    }
     final videoMuxer = H264FlvMuxer();
     final audioMuxer = AacFlvMuxer();
     final throttler = _Throttler();
@@ -797,6 +876,13 @@ Future<void> _playLocalFile(
       if (isCancelled()) return;
       await throttler.waitFor(sample.dtsMs);
       if (isCancelled()) return;
+      if (bgmCursor != null) {
+        for (final f in bgmCursor.advanceTo(sample.dtsMs)) {
+          for (final tag in audioMuxer.feedFrame(f.frame, f.tsMs)) {
+            sink.emitAudio(tag.ts, tag.payload);
+          }
+        }
+      }
       final data =
           Uint8List.sublistView(bytes, sample.offset, sample.offset + sample.size);
       if (sample.isVideo) {
@@ -827,13 +913,26 @@ Future<void> _playLocalFile(
         }
       }
     }
+    if (bgmCursor != null && !isCancelled()) {
+      for (final f in bgmCursor.finish(info.durationMs)) {
+        for (final tag in audioMuxer.feedFrame(f.frame, f.tsMs)) {
+          sink.emitAudio(tag.ts, tag.payload);
+        }
+      }
+    }
   } finally {
     await raf.close();
   }
 }
 
 Future<void> _playHls(
-    LoopItem item, LoopPushSink sink, bool Function() isCancelled) async {
+  LoopItem item,
+  LoopPushSink sink,
+  bool Function() isCancelled, {
+  SmartFillMode smartFillMode = SmartFillMode.off,
+  BgmTrack? bgm,
+  void Function(String line)? onLog,
+}) async {
   final client = http.Client();
   final demuxer = TsDemuxer();
   final annexB = AnnexBParser();
@@ -847,6 +946,12 @@ Future<void> _playHls(
   var nextSequence = -1;
   int? firstDtsMs;
   final throttler = _Throttler();
+  // 配乐决策：首个含 PMT 的分段判定源是否有声（独立音频
+  // rendition 也算有声）。无声才铺 BGM；有声如实跳过。
+  BgmCursor? bgmCursor;
+  var bgmDecided = bgm == null;
+  var smartFillLogged = false;
+  var lastEmittedTs = 0;
   try {
     while (!isCancelled()) {
       var mediaUrl = mediaUrlResolved ?? url;
@@ -917,6 +1022,16 @@ Future<void> _playHls(
             headers: item.headers, keyCache: keyCache);
         nextSequence = seg.sequence + 1;
         progressed = true;
+        if (!bgmDecided && tsHasVideoStream(bytes)) {
+          bgmDecided = true;
+          if (audioTrack != null || tsHasAudioStream(bytes)) {
+            onLog?.call(S.tr(
+                '源本身有声音，配乐/配音混音需要转码管线，本条跳过配乐（原声照常）'));
+          } else {
+            bgmCursor = BgmCursor(bgm!);
+            onLog?.call(S.tr('源无声音，已铺上配乐/配音（循环）'));
+          }
+        }
         frames.addAll(demuxer.feed(Uint8List.fromList(bytes)));
         if (demuxer.unsupportedCodec != null && !demuxer.hasVideo) {
           throw StreamSourceException(S.tr(
@@ -941,8 +1056,30 @@ Future<void> _playHls(
           firstDtsMs ??= frame.dtsMs;
           final ts = frame.dtsMs - firstDtsMs;
           await throttler.waitFor(ts);
+          if (ts > lastEmittedTs) lastEmittedTs = ts;
+          if (bgmCursor != null) {
+            for (final f in bgmCursor.advanceTo(ts)) {
+              for (final tag in audioMuxer.feedFrame(f.frame, f.tsMs)) {
+                sink.emitAudio(tag.ts < 0 ? 0 : tag.ts, tag.payload);
+              }
+            }
+          }
           if (frame.kind == TsStreamKind.video) {
             final nals = annexB.feed(frame.payload);
+            if (!smartFillLogged &&
+                smartFillMode != SmartFillMode.off) {
+              for (final nal in nals) {
+                if (nal.type == 7) {
+                  smartFillLogged = true;
+                  final dims = parseSpsDimensions(nal.data);
+                  if (dims != null) {
+                    _logSmartFillDecision(
+                        dims.width, dims.height, smartFillMode, onLog);
+                  }
+                  break;
+                }
+              }
+            }
             for (final tag in videoMuxer.feedNals(nals, ts,
                 compositionMs: frame.ptsMs - frame.dtsMs)) {
               sink.emitVideo(tag.ts < 0 ? 0 : tag.ts, tag.payload);
@@ -957,7 +1094,17 @@ Future<void> _playHls(
           }
         }
       }
-      if (playlist.endList) return; // 点播播完，引擎自动下一条
+      if (playlist.endList) {
+        // 点播播完：配乐铺满到最后一帧，引擎自动下一条
+        if (bgmCursor != null && !isCancelled()) {
+          for (final f in bgmCursor.finish(lastEmittedTs)) {
+            for (final tag in audioMuxer.feedFrame(f.frame, f.tsMs)) {
+              sink.emitAudio(tag.ts < 0 ? 0 : tag.ts, tag.payload);
+            }
+          }
+        }
+        return;
+      }
       if (!progressed) {
         await Future<void>.delayed(const Duration(seconds: 2));
       }
