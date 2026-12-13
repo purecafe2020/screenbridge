@@ -74,6 +74,52 @@ WebView，页面自行签名），不经过后端。注意：抖音服务端引�
 `backend/config/cookies.txt`，网关会自动带上。注意 config 目录必须可写——yt-dlp 解析后会回写刷新 Cookie，只读挂载会导致解析失败。Cookie 只存在你
 自己的服务器上，不经过 App、不经过任何第三方。
 
+## 磁力任务（可选，需你自己的 qBittorrent）
+
+App 的「磁力」页只处理你自己粘贴的磁力链接：网关转交给你自己的
+qBittorrent 下载，文件只落在你自己的服务器上；已完成文件进媒体库，
+App 经网关 Range 文件服务播放（可 seek）。不提供资源搜索/索引/推荐，
+不内置任何来源。不配置这一节，磁力页会如实提示未配置，其余功能不受影响。
+
+1. **启用 qBittorrent Web UI**：在你自己的 qBittorrent 里打开
+   「设置 → Web UI」，勾选启用，记下端口，并设置账号密码
+   （不要用默认密码）。Web UI 只应在本机/局域网内可达，不要映射公网。
+2. **填环境变量**：在 `backend/` 下新建 `.env`（已被 gitignore，不会进仓库），
+   按你的实际值填（下面是示例，改成你的）：
+
+   ```bash
+   # 示例值，请替换
+   QBIT_URL=http://192.168.0.1:8081
+   QBIT_USER=admin
+   QBIT_PASS=<你的 Web UI 密码>
+   # 可选：qBittorrent 已有下载目录时，指向它（宿主机路径，示例）
+   MAGNET_DOWNLOAD_HOST_DIR=/data/downloads
+   # 可选：qBittorrent 视角的保存路径与网关不同时才填（示例）
+   # QBIT_SAVE_PATH=/data/downloads
+   ```
+
+   `QBIT_PASS` 只存在网关侧，App 不直连 qBittorrent、拿不到凭据。
+   `MAGNET_DOWNLOAD_DIR` 是网关容器内的路径，compose 已默认
+   `/magnet-downloads`，一般不用改；要改必须与 compose 的挂载目标一致。
+3. **目录挂载**：compose 已把宿主机目录（默认 `backend/magnet-downloads/`，
+   或 `MAGNET_DOWNLOAD_HOST_DIR` 指定的目录）挂到网关的
+   `/magnet-downloads`。关键是**网关与 qBittorrent 看到同一份文件**：
+   要么让 qBittorrent 的下载目录就是这个宿主机目录，要么把
+   `MAGNET_DOWNLOAD_HOST_DIR` 指向 qBittorrent 现有的下载目录；
+   两边路径写法不同时再用 `QBIT_SAVE_PATH` 告诉 qBittorrent 往哪存。
+4. **重启并自检**：`docker compose up -d --build` 后
+   `curl http://localhost:8080/health`，看 `magnet` 字段：
+   `configured` / `reachable` / `downloadDirReady` 都为 true 即通。
+   App 里「设置 → 解析服务」填网关地址后，磁力页即可添加任务
+   （创建任务是注册版功能，查看任务与媒体库免费；首次添加有合规确认）。
+5. **做种策略**：新任务默认分享率 1.0 或做种 24 小时先到为准，
+   可在 qBittorrent 里逐个调整。顺序下载 + 首尾分片优先已开启，
+   但当前版本只播放**已完成**文件（边下边播、进播单推流是后续版本）。
+
+**仅局域网**：网关 8080 与 qBittorrent Web UI 端口都不要转发到公网——
+网关没有账号鉴权，暴露公网等于替全网开下载服务；外出使用请走
+Tailscale 等自有组网。
+
 ## 安全须知（重要）
 
 - 这套服务**只应在家庭局域网或你自己的组网（如 Tailscale）内使用**，

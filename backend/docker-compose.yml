@@ -20,9 +20,30 @@ services:
       # /health 只报告该文件是否存在（布尔）；把 douyin-web.yaml 也拷一份到
       # ./config/ 下即可让健康检查如实反映抖音配置状态（可选）
       DOUYIN_CONFIG: "/config/douyin-web.yaml"
+      # —— 磁力任务（可选，不配则 /magnet/* 如实返回未配置，其余功能不受影响）——
+      # 在 backend/.env（或启动前的环境变量）里填你自己的 qBittorrent，
+      # 下面是示例值（注释里），不要把示例原样当真配置：
+      #   QBIT_URL=http://192.168.0.1:8081   # qBittorrent Web UI 地址（示例）
+      #   QBIT_USER=admin                     # Web UI 账号（示例）
+      #   QBIT_PASS=<你的 Web UI 密码>        # 只存网关侧，不下发 App
+      #   QBIT_SAVE_PATH=/data/downloads      # 可选：qBittorrent 视角的保存路径（示例）；
+      #                                       # 与网关看到的目录不同时才需要填
+      # 未设置时为空 = 磁力未启用，网关照常启动。
+      QBIT_URL: "${QBIT_URL:-}"
+      QBIT_USER: "${QBIT_USER:-}"
+      QBIT_PASS: "${QBIT_PASS:-}"
+      QBIT_SAVE_PATH: "${QBIT_SAVE_PATH:-}"
+      # 网关容器内读下载目录的路径（与下面 volumes 的挂载目标一致）；
+      # 宿主机上实际目录用 MAGNET_DOWNLOAD_HOST_DIR 指定（见 volumes）。
+      MAGNET_DOWNLOAD_DIR: "${MAGNET_DOWNLOAD_DIR:-/magnet-downloads}"
     volumes:
       # 必须可写：yt-dlp 解析后会回写刷新 cookies.txt，只读挂载会让整条解析 502
       - ./config:/config
+      # 磁力下载目录：宿主机目录挂进网关作媒体库（已完成文件 Range 播放）。
+      # 默认 ./magnet-downloads；qBittorrent 已有下载目录时，在 backend/.env 里
+      # 把 MAGNET_DOWNLOAD_HOST_DIR 指向那个目录（示例：/data/downloads），
+      # 让网关与 qBittorrent 看到同一份文件。目录不存在时 Docker 会自动建。
+      - ${MAGNET_DOWNLOAD_HOST_DIR:-./magnet-downloads}:/magnet-downloads
     ports:
       - "8080:8080"
 
