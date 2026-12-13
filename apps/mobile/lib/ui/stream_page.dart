@@ -86,6 +86,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   int _autoKind = 0; // 自动识别出的来源类型：0=M3U 1=流媒体平台 2=网盘
   int _page = 0; // 频道列表当前页（每页 20 条）
   static const int _pageSize = 20;
+  // 左栏水平边距：输入区（状态/阶梯）与播放器卡片共用，
+  // 保证阶梯行/进度条与播放器左右边缘严格对齐（单列/双栏一致）。
+  static const double _hPad = 12;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showFavOnly = false; // 只看收藏
   bool _historyCollapsed = false; // 地址历史 chips 行可折叠，省纵向空间
@@ -2332,18 +2335,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   color: (!failed && step >= i) ? primary : muted,
                 ),
                 const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    labels[i],
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: (!failed && step >= i) ? primary : muted,
-                      fontWeight:
-                          step == i ? FontWeight.bold : FontWeight.normal,
-                    ),
+                // 标签固有宽度不伸缩：剩余空间全给连接线，
+                // 首步贴左、末步贴右，与播放器等宽对齐。
+                Text(
+                  labels[i],
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: (!failed && step >= i) ? primary : muted,
+                    fontWeight:
+                        step == i ? FontWeight.bold : FontWeight.normal,
                   ),
                 ),
               ],
@@ -2358,9 +2360,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           LinearProgressIndicator(
             value: failed ? 0 : progress,
             minHeight: 3,
+            borderRadius: BorderRadius.circular(2),
             color: failed ? Theme.of(context).colorScheme.error : primary,
-            backgroundColor:
-                Theme.of(context).colorScheme.surfaceContainerHighest,
+            // 轨道要看得见：浅色主题下 surfaceContainerHighest
+            // 近乎隐形，已填部分看起来像一条更短的错位条。
+            backgroundColor: muted.withValues(alpha: 0.25),
           ),
         ],
       ),
@@ -2587,7 +2591,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
     if (fullscreen) return stack;
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      margin: const EdgeInsets.fromLTRB(_hPad, 6, _hPad, 0),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -3308,7 +3312,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   Widget _buildInputArea({bool compact = false}) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(_hPad, 8, _hPad, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
