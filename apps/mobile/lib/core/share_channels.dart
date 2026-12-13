@@ -22,13 +22,18 @@ class ShareChannel {
     required this.id,
     required this.nameZh,
     required this.nameEn,
+    this.nameJa = '',
+    this.nameKo = '',
     required this.initial,
     required this.color,
+    this.onColor = const Color(0xFFFFFFFF),
     required this.domestic,
     this.androidPackage,
     this.webUrl,
     this.noteZh = '',
     this.noteEn = '',
+    this.hintZh = '',
+    this.hintEn = '',
     this.captionStyle = CaptionStyle.plain,
     this.imageAspect,
     this.videoAspect,
@@ -37,13 +42,26 @@ class ShareChannel {
   final String id;
   final String nameZh;
   final String nameEn;
+
+  /// 日/韩名（ja/ko 界面未上线，先备好）；为空时回退英文名——
+  /// 多数平台名本身就是拉丁品牌名，不需要本地化。
+  final String nameJa;
+  final String nameKo;
   final String initial; // 圆形头像里的字母/字
   final Color color;
+
+  /// 头像字母色（KakaoTalk 黄底需深字，其余白字）。
+  final Color onColor;
   final bool domestic; // true=国内平台，false=海外平台
   final String? androidPackage; // 有则优先拉起该 App
   final String? webUrl; // PC 端 / App 未装时打开网页版发布页
   final String noteZh;
   final String noteEn;
+
+  /// 格式小提示，显示在平台名下方（如微信「单图卡片」/ 朋友圈「九宫格」）。
+  /// 只是给用户的选图引导，不代表我们能直达对应入口。
+  final String hintZh;
+  final String hintEn;
 
   /// 文案里话题的写法（按平台惯例）。
   final CaptionStyle captionStyle;
@@ -55,8 +73,20 @@ class ShareChannel {
   /// 该平台推荐的视频比例（宽/高），null = 不挑比例。
   final double? videoAspect;
 
-  String name(String lang) => lang == 'zh' ? nameZh : nameEn;
+  String name(String lang) => switch (lang) {
+        'zh' => nameZh,
+        'ja' => nameJa.isNotEmpty ? nameJa : nameEn,
+        'ko' => nameKo.isNotEmpty ? nameKo : nameEn,
+        _ => nameEn,
+      };
+
   String note(String lang) => lang == 'zh' ? noteZh : noteEn;
+
+  String hint(String lang) => lang == 'zh' ? hintZh : hintEn;
+
+  /// 「保存图片」是动作入口而非分发渠道：不参与多选、不进发布队列，
+  /// 点按即把成品存入相册（见 share_flow 的保存动作）。
+  bool get isSave => id == 'save';
 }
 
 const List<ShareChannel> shareChannels = [
@@ -69,8 +99,10 @@ const List<ShareChannel> shareChannels = [
     color: Color(0xFF07C160),
     domestic: true,
     androidPackage: 'com.tencent.mm',
-    noteZh: '在微信里选“发送给朋友”',
-    noteEn: 'Choose a chat in WeChat',
+    noteZh: '打开微信后选“发送给朋友”',
+    noteEn: 'In WeChat, choose a chat to send to',
+    hintZh: '单图卡片',
+    hintEn: 'Single card',
   ),
   ShareChannel(
     id: 'moments',
@@ -80,8 +112,10 @@ const List<ShareChannel> shareChannels = [
     color: Color(0xFF1AAD19),
     domestic: true,
     androidPackage: 'com.tencent.mm',
-    noteZh: '微信内选“分享到朋友圈”',
-    noteEn: 'Pick "Share to Moments" in WeChat',
+    noteZh: '打开微信后选“分享到朋友圈”（素材已在相册，可选九宫格）',
+    noteEn: 'In WeChat, pick "Share to Moments" (media is in your album)',
+    hintZh: '九宫格',
+    hintEn: 'Grid',
   ),
   ShareChannel(
     id: 'qq',
@@ -215,6 +249,66 @@ const List<ShareChannel> shareChannels = [
     webUrl: 'https://web.whatsapp.com',
   ),
   ShareChannel(
+    id: 'reddit',
+    nameZh: 'Reddit',
+    nameEn: 'Reddit',
+    initial: 'r',
+    color: Color(0xFFFF4500),
+    domestic: false,
+    androidPackage: 'com.reddit.frontpage',
+    webUrl: 'https://www.reddit.com/submit',
+  ),
+  ShareChannel(
+    id: 'line',
+    nameZh: 'LINE',
+    nameEn: 'LINE',
+    initial: 'L',
+    color: Color(0xFF06C755),
+    domestic: false,
+    androidPackage: 'jp.naver.line.android',
+    webUrl: 'https://line.me',
+  ),
+  ShareChannel(
+    id: 'kakaotalk',
+    nameZh: 'KakaoTalk',
+    nameEn: 'KakaoTalk',
+    initial: 'K',
+    color: Color(0xFFFEE500),
+    onColor: Color(0xFF3C1E1E),
+    domestic: false,
+    androidPackage: 'com.kakao.talk',
+    webUrl: 'https://www.kakaocorp.com',
+  ),
+  ShareChannel(
+    id: 'naver',
+    nameZh: 'Naver',
+    nameEn: 'Naver',
+    nameKo: '네이버',
+    initial: 'N',
+    color: Color(0xFF03C75A),
+    domestic: false,
+    androidPackage: 'com.nhn.android.search',
+    webUrl: 'https://www.naver.com',
+    // Naver 主 App 未必接受图片分享意图；拉不起时原生层回退系统分享面板，
+    // 素材也已在相册/剪贴板，不假装能直达发布。
+    noteZh: '若未能直达，可从相册选图在 Naver 里发布',
+    noteEn:
+        'If it does not open directly, pick the media from your album in Naver',
+  ),
+  // —— 动作入口（非渠道）——
+  ShareChannel(
+    id: 'save',
+    nameZh: '保存图片',
+    nameEn: 'Save',
+    nameJa: '保存',
+    nameKo: '저장',
+    initial: '↓',
+    color: Color(0xFF55565B),
+    domestic: false,
+    noteZh: '把成品存入相册',
+    noteEn: 'Save the finished media to your album',
+  ),
+  ShareChannel(
     id: 'linkedin',
     nameZh: '领英',
     nameEn: 'LinkedIn',
@@ -226,12 +320,33 @@ const List<ShareChannel> shareChannels = [
   ),
 ];
 
-/// 按语言给渠道分组排序：中文=国内在前，英文=海外在前。
-/// 两组都保留（用户原话"不影响全能用，只是优先级不同"）。
+/// 平台顺序按界面语言（原型定稿）：每种语言先给最常用的几个，
+/// 「保存图片」恒在该组末尾。ja/ko 界面未上线，顺序先备好，
+/// 语言表上线即生效，不用再改这里。
+const Map<String, List<String>> channelOrderByLang = {
+  'zh': ['wechat', 'moments', 'qq', 'weibo', 'bilibili', 'douyin', 'save'],
+  'en': ['x', 'facebook', 'youtube', 'reddit', 'whatsapp', 'telegram', 'save'],
+  'ja': ['line', 'x', 'youtube', 'instagram', 'facebook', 'save'],
+  'ko': ['kakaotalk', 'youtube', 'instagram', 'naver', 'x', 'save'],
+};
+
+ShareChannel _byId(String id) => shareChannels.firstWhere((c) => c.id == id);
+
+/// 该语言的常用平台（分享面板默认露出的那一组，含末尾的保存入口）。
+/// 未知语言回退英文组。
+List<ShareChannel> primaryChannels(String lang) => [
+      for (final id in channelOrderByLang[lang] ?? channelOrderByLang['en']!)
+        _byId(id)
+    ];
+
+/// 全部渠道按语言排序：常用组在前（保存入口除外），其余渠道按
+/// [shareChannels] 原序跟上（不影响全能用，只是优先级不同），
+/// 保存入口恒在最后。分享面板「更多」展开时即此顺序。
 List<ShareChannel> channelsFirst(String lang) {
-  final domestic = shareChannels.where((c) => c.domestic).toList();
-  final overseas = shareChannels.where((c) => !c.domestic).toList();
-  return lang == 'zh' ? [...domestic, ...overseas] : [...overseas, ...domestic];
+  final primary = primaryChannels(lang).where((c) => !c.isSave).toList();
+  final seen = {for (final c in primary) c.id, 'save'};
+  final rest = shareChannels.where((c) => !seen.contains(c.id)).toList();
+  return [...primary, ...rest, _byId('save')];
 }
 
 List<ShareChannel> domesticChannels() =>

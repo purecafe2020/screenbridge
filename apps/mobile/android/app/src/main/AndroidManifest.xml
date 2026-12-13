@@ -121,5 +121,9 @@
         <package android:name="org.telegram.messenger" />
         <package android:name="com.whatsapp" />
         <package android:name="com.linkedin.android" />
+        <package android:name="com.reddit.frontpage" />
+        <package android:name="jp.naver.line.android" />
+        <package android:name="com.kakao.talk" />
+        <package android:name="com.nhn.android.search" />
     </queries>
 </manifest>

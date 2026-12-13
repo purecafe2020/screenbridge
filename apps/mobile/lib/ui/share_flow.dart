@@ -61,26 +61,14 @@ class ShareFlow {
     String? cardDate,
     bool forceCard = false,
   }) async {
-    String sharePath = path;
-    // 图片 → 竖版卡片；视频 → 原文件
-    try {
-      if (!isVideo && bytes != null) {
-        final cardBytes = await ShareCard.build(
-          bytes,
-          caption,
-          style: ShareCardPrefs.style,
-          author: Profile.displayName,
-          signature: Profile.signature,
-          date: cardDate,
-          forceCard: forceCard,
-        );
-        final dir = await Directory.systemTemp.createTemp('sb_card_');
-        sharePath = '${dir.path}${Platform.pathSeparator}card.png';
-        await File(sharePath).writeAsBytes(cardBytes);
-      }
-    } catch (_) {
-      sharePath = path;
-    }
+    final sharePath = await _buildCardPath(
+      path: path,
+      bytes: bytes,
+      isVideo: isVideo,
+      caption: caption,
+      cardDate: cardDate,
+      forceCard: forceCard,
+    );
 
     // 关键改进：把素材真正交给用户——文案进剪贴板，图片/视频进相册。
     final captionReady = caption.isNotEmpty ? caption : S.tr('记下这一刻…');
@@ -100,6 +88,64 @@ class ShareFlow {
       source: source,
       originalPath: path,
     );
+  }
+
+  /// 生成成品文件：图片 → 竖版卡片（模板/署名/日期照旧）；视频 → 原文件。
+  /// 生成失败回退原文件，不阻断分享。
+  static Future<String> _buildCardPath({
+    required String path,
+    Uint8List? bytes,
+    required bool isVideo,
+    required String caption,
+    String? cardDate,
+    bool forceCard = false,
+  }) async {
+    if (isVideo || bytes == null) return path;
+    try {
+      final cardBytes = await ShareCard.build(
+        bytes,
+        caption,
+        style: ShareCardPrefs.style,
+        author: Profile.displayName,
+        signature: Profile.signature,
+        date: cardDate,
+        forceCard: forceCard,
+      );
+      final dir = await Directory.systemTemp.createTemp('sb_card_');
+      final cardPath = '${dir.path}${Platform.pathSeparator}card.png';
+      await File(cardPath).writeAsBytes(cardBytes);
+      return cardPath;
+    } catch (_) {
+      return path;
+    }
+  }
+
+  /// 「保存图片」动作：成品（卡片或原文件）存入相册，文案进剪贴板。
+  /// 不走归档流程——用户还没发布，不记作品墙、不动本地原文件。
+  static Future<void> _saveOnly(
+    BuildContext context, {
+    required String path,
+    Uint8List? bytes,
+    required bool isVideo,
+    required String caption,
+    String? cardDate,
+    bool forceCard = false,
+  }) async {
+    final sharePath = await _buildCardPath(
+      path: path,
+      bytes: bytes,
+      isVideo: isVideo,
+      caption: caption,
+      cardDate: cardDate,
+      forceCard: forceCard,
+    );
+    if (caption.isNotEmpty) await _copyText(caption);
+    await _saveToAlbum(sharePath, isVideo);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.tr('已保存到相册'))),
+      );
+    }
   }
 
   /// 一键分发（多选）：按平台备齐素材 → 发布队列逐个直达 → 一次性归档。
@@ -259,7 +305,7 @@ class ShareFlow {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade600,
+                  color: Theme.of(ctx).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -267,10 +313,10 @@ class ShareFlow {
             const SizedBox(height: 14),
             Row(
               children: [
-                Icon(Icons.check_circle, color: Colors.green.shade400),
+                Icon(Icons.check_circle,
+                    color: Theme.of(ctx).colorScheme.primary),
                 const SizedBox(width: 8),
-                Text(S.tr('素材已备好'),
-                    style: Theme.of(ctx).textTheme.titleMedium),
+                Text(S.tr('素材已备好'), style: Theme.of(ctx).textTheme.titleMedium),
               ],
             ),
             const SizedBox(height: 12),
@@ -282,6 +328,15 @@ class ShareFlow {
                       {'ch': channel.name(S.lang)}),
               style: Theme.of(ctx).textTheme.bodyMedium,
             ),
+            if (channel.note(S.lang).isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                channel.note(S.lang),
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
             const SizedBox(height: 12),
             // 文案预览，点一下可复制
             InkWell(
@@ -372,9 +427,7 @@ class ShareFlow {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            ShareGallery.keepLocal
-                ? S.tr('已归档，本地文件已保留')
-                : S.tr('已归档，本地文件已清理'),
+            ShareGallery.keepLocal ? S.tr('已归档，本地文件已保留') : S.tr('已归档，本地文件已清理'),
           ),
         ),
       );
@@ -407,7 +460,9 @@ class ShareFlow {
           try {
             // PowerShell Set-Clipboard 把图片文件作为位图放进剪贴板
             final r = await Process.run('powershell', [
-              '-NoProfile', '-Command', 'Set-Clipboard -Path "$path"',
+              '-NoProfile',
+              '-Command',
+              'Set-Clipboard -Path "$path"',
             ]);
             clipboardReady = r.exitCode == 0;
           } catch (_) {}
@@ -468,7 +523,11 @@ class _ShareSheet extends StatefulWidget {
 
 class _ShareSheetState extends State<_ShareSheet> {
   final _captionCtrl = TextEditingController();
-  final _ordered = channelsFirst(S.lang);
+
+  /// 默认只露该语言的常用平台（含保存入口）；「更多」展开全部渠道。
+  final _primary = primaryChannels(S.lang);
+  final _all = channelsFirst(S.lang);
+  bool _showAll = false;
   final _selected = <String>{};
   ShareCardStyle _cardStyle = ShareCardPrefs.style;
 
@@ -493,6 +552,12 @@ class _ShareSheetState extends State<_ShareSheet> {
     };
   }
 
+  String get _styleName => switch (_cardStyle) {
+        ShareCardStyle.light => S.tr('极简白'),
+        ShareCardStyle.blur => S.tr('幻影'),
+        ShareCardStyle.dark => S.tr('经典黑'),
+      };
+
   Future<void> _pickCardDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -516,7 +581,7 @@ class _ShareSheetState extends State<_ShareSheet> {
 
   void _confirm() {
     final chosen = [
-      for (final ch in _ordered)
+      for (final ch in _all)
         if (_selected.contains(ch.id)) ch,
     ];
     if (chosen.isEmpty) return;
@@ -547,213 +612,479 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
-  @override
-  Widget build(BuildContext ctx) {
-    final n = _selected.length;
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 16,
-        bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+  void _save() {
+    final caption = _captionCtrl.text.trim();
+    Navigator.pop(context);
+    ShareFlow._saveOnly(
+      widget.parentContext,
+      path: widget.path,
+      bytes: widget.bytes,
+      isVideo: widget.isVideo,
+      caption: caption,
+      cardDate: _cardDate,
+      forceCard: _dateTouched && _dateMode != 3,
+    );
+  }
+
+  /// 预览是主角：大图在上，文案与署名小字在图下（与成品卡片同一层级）。
+  Widget _preview(BuildContext ctx) {
+    final cs = Theme.of(ctx).colorScheme;
+    final byline = [Profile.displayName.trim(), Profile.signature.trim()]
+        .where((e) => e.isNotEmpty)
+        .join(' · ');
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cs.outlineVariant),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade600,
-                borderRadius: BorderRadius.circular(2),
+          AspectRatio(
+            aspectRatio: 4 / 3,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (widget.bytes != null)
+                  Image.memory(widget.bytes!, fit: BoxFit.cover)
+                else
+                  ColoredBox(
+                    color: cs.surfaceContainerHighest,
+                    child: Icon(
+                      widget.isVideo
+                          ? Icons.movie_outlined
+                          : Icons.image_outlined,
+                      size: 40,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                if (widget.isVideo)
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: cs.scrim.withValues(alpha: 0.45),
+                        shape: BoxShape.circle,
+                      ),
+                      child:
+                          Icon(Icons.play_arrow, color: cs.onPrimary, size: 26),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _captionCtrl,
+                  builder: (_, v, __) {
+                    final cap = v.text.trim();
+                    return Text(
+                      cap.isEmpty ? S.tr('记下这一刻…') : cap,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.45,
+                        fontWeight: FontWeight.w600,
+                        color: cap.isEmpty ? cs.onSurfaceVariant : cs.onSurface,
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  byline.isEmpty ? _cardDate : byline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tileShell(
+    BuildContext ctx, {
+    required Widget avatar,
+    required String label,
+    String hint = '',
+    bool selected = false,
+    required VoidCallback onTap,
+  }) {
+    final cs = Theme.of(ctx).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? cs.primary : cs.outlineVariant,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            avatar,
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: cs.onSurface),
+            ),
+            if (hint.isNotEmpty)
+              Text(
+                hint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 9, color: cs.onSurfaceVariant),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _channelTile(BuildContext ctx, ShareChannel ch) {
+    final cs = Theme.of(ctx).colorScheme;
+    if (ch.isSave) {
+      // 保存是动作不是渠道：中性色 + 下载图标，点按即存，不参与多选。
+      return _tileShell(
+        ctx,
+        avatar: CircleAvatar(
+          radius: 15,
+          backgroundColor: cs.surfaceContainerHighest,
+          child: Icon(Icons.download_outlined,
+              size: 16, color: cs.onSurfaceVariant),
+        ),
+        label: ch.name(S.lang),
+        onTap: _save,
+      );
+    }
+    final picked = _selected.contains(ch.id);
+    final tile = _tileShell(
+      ctx,
+      selected: picked,
+      avatar: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: cs.outlineVariant),
+            ),
+            child: CircleAvatar(
+              radius: 15,
+              backgroundColor:
+                  picked ? ch.color : ch.color.withValues(alpha: 0.55),
+              child: Text(
+                ch.initial,
+                style: TextStyle(
+                  color: ch.onColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          Text(
-            S.tr('分发到'),
-            style: Theme.of(ctx).textTheme.titleMedium,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _captionCtrl,
-            maxLines: 3,
-            minLines: 1,
-            decoration: InputDecoration(
-              labelText: S.tr('写一句文案（可选）'),
-              hintText: S.tr('记下这一刻…'),
-              border: const OutlineInputBorder(),
+          if (picked)
+            Positioned(
+              right: -3,
+              top: -3,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: cs.primary,
+                  shape: BoxShape.circle,
+                ),
+                padding: const EdgeInsets.all(2),
+                child: Icon(Icons.check, size: 10, color: cs.onPrimary),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            S.tr('可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。'),
-            style: Theme.of(ctx).textTheme.bodySmall,
-          ),
-          if (!widget.isVideo && widget.bytes != null) ...[
+        ],
+      ),
+      label: ch.name(S.lang),
+      hint: ch.hint(S.lang),
+      onTap: () => setState(() {
+        if (picked) {
+          _selected.remove(ch.id);
+        } else {
+          _selected.add(ch.id);
+        }
+      }),
+    );
+    final note = ch.note(S.lang);
+    return note.isEmpty ? tile : Tooltip(message: note, child: tile);
+  }
+
+  Widget _moreTile(BuildContext ctx) {
+    final cs = Theme.of(ctx).colorScheme;
+    return _tileShell(
+      ctx,
+      avatar: CircleAvatar(
+        radius: 15,
+        backgroundColor: cs.surfaceContainerHighest,
+        child: Icon(
+          _showAll ? Icons.expand_less : Icons.more_horiz,
+          size: 16,
+          color: cs.onSurfaceVariant,
+        ),
+      ),
+      label: _showAll ? S.tr('收起') : S.tr('更多'),
+      onTap: () => setState(() => _showAll = !_showAll),
+    );
+  }
+
+  /// 折叠区（文案 / 模板）：默认收起，标题行带当前值摘要，单行省略。
+  Widget _collapse(
+    BuildContext ctx, {
+    required String title,
+    required String summary,
+    required List<Widget> children,
+  }) {
+    final cs = Theme.of(ctx).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 13),
+        childrenPadding: const EdgeInsets.fromLTRB(13, 0, 13, 13),
+        dense: true,
+        title: Row(
+          children: [
+            Text(title, style: TextStyle(fontSize: 13, color: cs.onSurface)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                summary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+        children: children,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext ctx) {
+    final cs = Theme.of(ctx).colorScheme;
+    final n = _selected.length;
+    final channels = _showAll ? _all : _primary;
+    return ConstrainedBox(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.92),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 20,
+          right: 20,
+          top: 12,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: cs.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
             const SizedBox(height: 10),
             Row(
               children: [
-                Text(S.tr('卡片模板'),
-                    style: Theme.of(ctx).textTheme.bodyMedium),
-                const SizedBox(width: 10),
-                for (final s in ShareCardStyle.values) ...[
-                  ChoiceChip(
-                    label: Text(s == ShareCardStyle.light
-                        ? S.tr('极简白')
-                        : (s == ShareCardStyle.blur
-                            ? S.tr('幻影')
-                            : S.tr('经典黑'))),
-                    selected: _cardStyle == s,
-                    onSelected: (_) async {
-                      setState(() => _cardStyle = s);
-                      await ShareCardPrefs.save(s);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
+                Text(
+                  S.tr('分享'),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const Spacer(),
+                IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close, size: 20),
+                  visualDensity: VisualDensity.compact,
+                ),
               ],
             ),
             const SizedBox(height: 8),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Text(S.tr('卡片日期'),
-                    style: Theme.of(ctx).textTheme.bodyMedium),
-                ChoiceChip(
-                  label: Text(S.tr('今天')),
-                  selected: _dateMode == 0,
-                  onSelected: (_) => setState(() {
-                    _dateMode = 0;
-                    _dateTouched = true;
-                  }),
-                ),
-                ChoiceChip(
-                  label: Text(S.tr('昨天')),
-                  selected: _dateMode == 1,
-                  onSelected: (_) => setState(() {
-                    _dateMode = 1;
-                    _dateTouched = true;
-                  }),
-                ),
-                ChoiceChip(
-                  label: Text(_dateMode == 2 && _customDate != null
-                      ? _fmtDate(_customDate!)
-                      : S.tr('选日期')),
-                  selected: _dateMode == 2,
-                  onSelected: (_) => _pickCardDate(),
-                ),
-                ChoiceChip(
-                  label: Text(S.tr('不显示')),
-                  selected: _dateMode == 3,
-                  onSelected: (_) => setState(() {
-                    _dateMode = 3;
-                    _dateTouched = true;
-                  }),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 12),
-          Flexible(
-            child: GridView.builder(
+            _preview(ctx),
+            const SizedBox(height: 14),
+            GridView.builder(
               shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 4,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.82,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.92,
               ),
-              itemCount: _ordered.length,
-              itemBuilder: (_, i) {
-                final ch = _ordered[i];
-                final picked = _selected.contains(ch.id);
-                return InkWell(
-                  onTap: () => setState(() {
-                    if (picked) {
-                      _selected.remove(ch.id);
-                    } else {
-                      _selected.add(ch.id);
-                    }
-                  }),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+              itemCount: channels.length + 1, // + 更多/收起
+              itemBuilder: (_, i) => i < channels.length
+                  ? _channelTile(ctx, channels[i])
+                  : _moreTile(ctx),
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _captionCtrl,
+              builder: (_, v, __) => _collapse(
+                ctx,
+                title: S.tr('文案'),
+                summary: v.text.trim().isEmpty ? S.tr('可选') : v.text.trim(),
+                children: [
+                  TextField(
+                    controller: _captionCtrl,
+                    maxLines: 3,
+                    minLines: 1,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: S.tr('写一句文案（可选）'),
+                      hintStyle:
+                          TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    S.tr('可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。'),
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            if (!widget.isVideo && widget.bytes != null) ...[
+              const SizedBox(height: 8),
+              _collapse(
+                ctx,
+                title: S.tr('卡片模板'),
+                summary: _styleName,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
                     children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          CircleAvatar(
-                            radius: 26,
-                            backgroundColor:
-                                picked ? ch.color : ch.color.withValues(alpha: 0.45),
-                            child: Text(
-                              ch.initial,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          if (picked)
-                            Positioned(
-                              right: -2,
-                              top: -2,
-                              child: Container(
-                                decoration: const BoxDecoration(
-                                  color: Colors.green,
-                                  shape: BoxShape.circle,
-                                ),
-                                padding: const EdgeInsets.all(2),
-                                child: const Icon(Icons.check,
-                                    size: 12, color: Colors.white),
-                              ),
-                            ),
-                        ],
+                      for (final st in ShareCardStyle.values)
+                        ChoiceChip(
+                          label: Text(st == ShareCardStyle.light
+                              ? S.tr('极简白')
+                              : (st == ShareCardStyle.blur
+                                  ? S.tr('幻影')
+                                  : S.tr('经典黑'))),
+                          selected: _cardStyle == st,
+                          onSelected: (_) async {
+                            setState(() => _cardStyle = st);
+                            await ShareCardPrefs.save(st);
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text(S.tr('卡片日期'),
+                          style: TextStyle(
+                              fontSize: 12, color: cs.onSurfaceVariant)),
+                      ChoiceChip(
+                        label: Text(S.tr('今天')),
+                        selected: _dateMode == 0,
+                        onSelected: (_) => setState(() {
+                          _dateMode = 0;
+                          _dateTouched = true;
+                        }),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        ch.name(S.lang),
-                        style: Theme.of(ctx).textTheme.labelSmall,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      ChoiceChip(
+                        label: Text(S.tr('昨天')),
+                        selected: _dateMode == 1,
+                        onSelected: (_) => setState(() {
+                          _dateMode = 1;
+                          _dateTouched = true;
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: Text(_dateMode == 2 && _customDate != null
+                            ? _fmtDate(_customDate!)
+                            : S.tr('选日期')),
+                        selected: _dateMode == 2,
+                        onSelected: (_) => _pickCardDate(),
+                      ),
+                      ChoiceChip(
+                        label: Text(S.tr('不显示')),
+                        selected: _dateMode == 3,
+                        onSelected: (_) => setState(() {
+                          _dateMode = 3;
+                          _dateTouched = true;
+                        }),
                       ),
                     ],
                   ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  n == 0
-                      ? S.tr('先选要分发的平台')
-                      : S.tr('已选 {n} 个平台', {'n': '$n'}),
-                  style: Theme.of(ctx).textTheme.bodyMedium,
-                ),
-              ),
-              FilledButton(
-                onPressed: n == 0 ? null : _confirm,
-                child: Text(
-                  n <= 1
-                      ? S.tr('下一步')
-                      : S.tr('一键备齐 {n} 个平台', {'n': '$n'}),
-                ),
+                ],
               ),
             ],
-          ),
-        ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    n == 0 ? S.tr('先选要分发的平台') : S.tr('已选 {n} 个平台', {'n': '$n'}),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton(
+                  onPressed: n == 0 ? null : _confirm,
+                  child: Text(
+                    n <= 1 ? S.tr('下一步') : S.tr('一键备齐 {n} 个平台', {'n': '$n'}),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            // 品牌只留一行小字，不抢内容的戏。
+            Text(
+              'ScreenBridge',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -784,8 +1115,7 @@ class _QueueSheetState extends State<_QueueSheet> {
   Future<void> _openCurrent() async {
     final item = _q.currentItem;
     if (item == null) return;
-    final caption =
-        item.caption.isNotEmpty ? item.caption : S.tr('记下这一刻…');
+    final caption = item.caption.isNotEmpty ? item.caption : S.tr('记下这一刻…');
     await ShareFlow._copyText(caption);
     final ok = await ShareFlow._launch(
       item.channel,
@@ -822,7 +1152,7 @@ class _QueueSheetState extends State<_QueueSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey.shade600,
+                color: Theme.of(ctx).colorScheme.outlineVariant,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -830,8 +1160,7 @@ class _QueueSheetState extends State<_QueueSheet> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Text(S.tr('发布队列'),
-                  style: Theme.of(ctx).textTheme.titleMedium),
+              Text(S.tr('发布队列'), style: Theme.of(ctx).textTheme.titleMedium),
               const Spacer(),
               Text(
                 finished
@@ -863,7 +1192,7 @@ class _QueueSheetState extends State<_QueueSheet> {
                     child: Text(
                       item.channel.initial,
                       style:
-                          const TextStyle(color: Colors.white, fontSize: 12),
+                          TextStyle(color: item.channel.onColor, fontSize: 12),
                     ),
                   ),
                   title: Text(item.channel.name(S.lang)),
@@ -877,7 +1206,8 @@ class _QueueSheetState extends State<_QueueSheet> {
                         Text(
                           S.tr('平台推荐比例与素材不一致，未做适配（改比例需重编码）'),
                           style: TextStyle(
-                              color: Colors.amber.shade700, fontSize: 12),
+                              color: Theme.of(ctx).colorScheme.error,
+                              fontSize: 12),
                         ),
                     ],
                   ),
@@ -890,8 +1220,10 @@ class _QueueSheetState extends State<_QueueSheet> {
                     },
                     style: TextStyle(
                       color: st == QueueStatus.published
-                          ? Colors.green
-                          : (isCurrent ? Colors.amber.shade700 : null),
+                          ? Theme.of(ctx).colorScheme.primary
+                          : (isCurrent
+                              ? Theme.of(ctx).colorScheme.onSurface
+                              : Theme.of(ctx).colorScheme.onSurfaceVariant),
                       fontWeight:
                           isCurrent ? FontWeight.bold : FontWeight.normal,
                     ),
@@ -905,8 +1237,8 @@ class _QueueSheetState extends State<_QueueSheet> {
             FilledButton.icon(
               onPressed: _openCurrent,
               icon: const Icon(Icons.open_in_new),
-              label: Text(S.tr('打开 {ch}',
-                  {'ch': _q.currentItem!.channel.name(S.lang)})),
+              label: Text(S
+                  .tr('打开 {ch}', {'ch': _q.currentItem!.channel.name(S.lang)})),
             ),
             const SizedBox(height: 8),
             Row(
