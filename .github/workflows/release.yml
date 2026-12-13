@@ -25,6 +25,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Fail fast on known build-config defects before expensive builds.
+      # Local: python3 scripts/audit-build.py
+      - name: Build audit (preflight)
+        shell: pwsh
+        run: python scripts/audit-build.py
+
       - name: Stamp version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -205,6 +211,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Fail fast on known build-config defects before expensive builds.
+      # Local: python3 scripts/audit-build.py
+      - name: Build audit (preflight)
+        run: python3 scripts/audit-build.py
+
       - name: Stamp version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -284,7 +295,17 @@ jobs:
       - name: Build Android APK
         working-directory: apps/mobile
         # arm64 only: covers virtually all TVs/boxes/phones
-        run: flutter build apk --release --target-platform android-arm64
+        # On failure, grep the log and emit ::error:: annotations so the
+        # cause is visible on the public run page (no screenshots needed).
+        run: |
+          set -o pipefail
+          if ! flutter build apk --release --target-platform android-arm64 2>&1 | tee build-android.log; then
+            echo "=== android build errors (grep) ==="
+            grep -E "FAILURE|undefined|error:|Error:" build-android.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Report magnet engine size in APK
         run: |

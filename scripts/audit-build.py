@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Build audit / preflight for ScreenBridge releases.
+
+Why this exists: on 2026-12-13 the v0.23.0 release burned seven CI
+round-trips on defects that were all visible in the source tree before
+any build started (wrong extract-dir name, lowercase BUILD_SHARED_LIBS,
+tar|head SIGPIPE under pipefail, find_library re-rooted by the Android
+toolchain, NDK version drift between prebuild and gradle, '#' comments
+in a Kotlin DSL file, abiFilters not cleared so gradle also built
+armeabi-v7a against an arm64-only engine). Every check below encodes
+one of those failure modes so it fails in seconds, locally or as the
+first CI step, instead of after a 5-18 minute native build.
+
+Usage:
+    python3 scripts/audit-build.py        # from repo root, any cwd works
+
+Stdlib only. Prints one PASS/FAIL line per check; exit 1 if any FAIL.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+GRADLE = ROOT / "apps/mobile/android/app/build.gradle.kts"
+WORKFLOW = ROOT / ".github/workflows/release.yml"
+CMAKE = ROOT / "apps/mobile/native/sb_torrent/CMakeLists.txt"
+BRIDGE_CPP = ROOT / "apps/mobile/native/sb_torrent/sb_torrent.cpp"
+SCRIPT_SH = ROOT / "scripts/build-libtorrent-android.sh"
+SCRIPT_PS1 = ROOT / "scripts/build-libtorrent-windows.ps1"
+PUBSPEC = ROOT / "apps/mobile/pubspec.yaml"
+CHANGELOG = ROOT / "CHANGELOG.md"
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    mark = "PASS" if ok else "FAIL"
+    line = f"[{mark}] {name}"
+    if detail:
+        line += f" — {detail}"
+    print(line)
+
+
+def read(path):
+    return path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def strip_cpp_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+# ---------------------------------------------------------------- gradle
+def audit_gradle():
+    text = read(GRADLE)
+
+    hash_lines = [
+        i + 1
+        for i, ln in enumerate(text.splitlines())
+        if ln.lstrip().startswith("#")
+    ]
+    check(
+        "gradle: no '#' comments (Kotlin DSL needs //)",
+        not hash_lines,
+        f"lines {hash_lines}" if hash_lines else "",
+    )
+
+    m = re.search(r'ndkVersion\s*=\s*"([^"]+)"', text)
+    gradle_ndk = m.group(1) if m else None
+    check("gradle: ndkVersion pinned", gradle_ndk is not None, gradle_ndk or "missing")
+
+    workflow = read(WORKFLOW)
+    m = re.search(r'SB_NDK_VERSION:\s*"?([\d.]+)"?', workflow)
+    yml_ndk = m.group(1) if m else None
+    check(
+        "ndk: release.yml SB_NDK_VERSION matches gradle ndkVersion",
+        gradle_ndk is not None and yml_ndk == gradle_ndk,
+        f"gradle={gradle_ndk} yml={yml_ndk}",
+    )
+
+    script = read(SCRIPT_SH)
+    m = re.search(r'SB_NDK_VERSION:?-([\d.]+)\}', script) or re.search(
+        r'SB_NDK_VERSION="\$\{SB_NDK_VERSION:-([\d.]+)\}"', script
+    )
+    sh_ndk = m.group(1) if m else None
+    check(
+        "ndk: build-libtorrent-android.sh default matches gradle ndkVersion",
+        gradle_ndk is not None and sh_ndk == gradle_ndk,
+        f"gradle={gradle_ndk} script={sh_ndk}",
+    )
+
+    clear_at = text.find("abiFilters.clear()")
+    add_at = text.find('abiFilters += "arm64-v8a"')
+    other_abis = re.findall(r'abiFilters \+= "([^"]+)"', text)
+    check(
+        "gradle: abiFilters cleared, then arm64-v8a only",
+        0 <= clear_at < add_at and other_abis == ["arm64-v8a"],
+        f"filters={other_abis}",
+    )
+    return gradle_ndk
+
+
+# -------------------------------------------------------------- workflow
+def audit_workflow(gradle_ndk):
+    text = read(WORKFLOW)
+
+    # YAML sanity without pyyaml: no tabs, balanced job/step structure,
+    # and use pyyaml for a real parse when it happens to be installed.
+    tab_lines = [i + 1 for i, ln in enumerate(text.splitlines()) if "\t" in ln]
+    yaml_ok = not tab_lines and "jobs:" in text
+    yaml_detail = f"tab chars on lines {tab_lines}" if tab_lines else "structural"
+    try:
+        import yaml  # type: ignore
+
+        yaml.safe_load(text)
+        yaml_detail = "pyyaml parse ok"
+    except ImportError:
+        pass
+    except Exception as exc:  # yaml present but file broken
+        yaml_ok = False
+        yaml_detail = f"pyyaml: {exc}"
+    check("release.yml: YAML parses / no tabs", yaml_ok, yaml_detail)
+
+    check(
+        "release.yml: flutter build apk pins --target-platform android-arm64",
+        bool(re.search(r"flutter build apk[^\n]*--target-platform android-arm64", text)),
+    )
+
+    cache_keys = re.findall(r"^\s*key:\s*(\S+)", text, flags=re.M)
+    android_keys = [k for k in cache_keys if "android" in k]
+    check(
+        "release.yml: Android libtorrent cache key contains NDK version",
+        bool(android_keys)
+        and gradle_ndk is not None
+        and all(gradle_ndk in k for k in android_keys),
+        f"keys={android_keys}",
+    )
+
+    # Android build step must tee its log and emit ::error:: annotations
+    # (visible on the public run page) so failures are diagnosable
+    # without asking anyone for screenshots.
+    step = re.search(
+        r"- name: Build Android APK\n(.*?)(?=\n      - name: |\Z)", text, flags=re.S
+    )
+    step_text = step.group(1) if step else ""
+    check(
+        "release.yml: Android build step has tee + grep + ::error:: diagnostics",
+        "tee" in step_text and "grep" in step_text and "::error::" in step_text,
+    )
+
+    # The audit itself must run fail-fast in both jobs.
+    audit_steps = text.count("scripts/audit-build.py")
+    check(
+        "release.yml: audit-build.py wired into both jobs",
+        audit_steps >= 2,
+        f"mentions={audit_steps}",
+    )
+
+
+# ---------------------------------------------------------------- native
+DEPRECATED_FIELDS = [
+    "seeding_time",
+    "active_time",
+    "finished_time",
+    "time_since_upload",
+    "time_since_download",
+    "time_since_dht_announce",
+    "last_scrape",
+    "announce_interval",
+    "need_save_resume",
+    "upload_mode",
+    "share_mode",
+    "super_seeding",
+    "seed_mode",
+    "queued_for_checking",
+    "allocating",
+]
+
+
+def audit_native():
+    cmake = read(CMAKE)
+    cmake_code = "\n".join(
+        ln for ln in cmake.splitlines() if not ln.lstrip().startswith("#")
+    )
+    check(
+        "CMakeLists: no find_library (Android find-root re-roots absolute paths)",
+        "find_library" not in cmake_code,
+    )
+
+    cpp = strip_cpp_comments(read(BRIDGE_CPP))
+    hits = [
+        f
+        for f in DEPRECATED_FIELDS
+        if re.search(r"(?:\.|->)\s*" + f + r"\b", cpp)
+    ]
+    check(
+        "sb_torrent.cpp: no deprecated torrent_status fields (deprecated-functions=OFF)",
+        not hits,
+        f"found={hits}" if hits else "",
+    )
+
+    # snprintf sanity: for each call, count %-specifiers in the format
+    # string literal(s) and compare with the number of trailing args.
+    # %% is an escaped percent, not a specifier. This is a heuristic
+    # (args split on top-level commas), enough to catch the arg-count
+    # misalignment that produced MSVC C4473/C4477 cascades.
+    problems = []
+    for m in re.finditer(r"std::snprintf\s*\(", cpp):
+        start = m.end()
+        depth, i, in_str, esc = 1, start, False, False
+        while i < len(cpp) and depth:
+            ch = cpp[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            i += 1
+        call = cpp[start : i - 1]
+        # Split top-level commas (outside strings/parens).
+        parts, buf, depth, in_str, esc = [], "", 0, False, False
+        for ch in call:
+            if in_str:
+                buf += ch
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+                buf += ch
+            elif ch in "([":
+                depth += 1
+                buf += ch
+            elif ch in ")]":
+                depth -= 1
+                buf += ch
+            elif ch == "," and depth == 0:
+                parts.append(buf)
+                buf = ""
+            else:
+                buf += ch
+        if buf.strip():
+            parts.append(buf)
+        if len(parts) < 3:
+            continue
+        fmt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', parts[2]))
+        specs = len(re.findall(r"%(?!%)[-+ 0#]*\d*(?:\.\d+)?(?:hh|h|ll|l|z|j|t|L)?[diouxXeEfFgGaAcspn]", fmt))
+        args = len(parts) - 3
+        if specs != args:
+            line = cpp[: m.start()].count("\n") + 1
+            problems.append(f"line {line}: {specs} specifiers vs {args} args")
+    check(
+        "sb_torrent.cpp: snprintf format/arg counts match",
+        not problems,
+        "; ".join(problems),
+    )
+
+
+# --------------------------------------------------------------- scripts
+def audit_scripts():
+    for path, label in [(SCRIPT_SH, "android.sh"), (SCRIPT_PS1, "windows.ps1")]:
+        text = read(path)
+        code = "\n".join(
+            ln for ln in text.splitlines() if not ln.lstrip().startswith("#")
+        )
+        check(
+            f"{label}: no 'tar tzf | head' pipefail trap",
+            not re.search(r"tar\s+tzf[^\n]*\|\s*head", code),
+        )
+        check(
+            f"{label}: BUILD_SHARED_LIBS uppercase (lowercase is silently ignored)",
+            "BUILD_SHARED_LIBS=OFF" in code and "build_shared_libs" not in code,
+        )
+        check(
+            f"{label}: extract dir is libtorrent-rasterbar-<ver>",
+            "libtorrent-rasterbar-" in code,
+        )
+
+
+# --------------------------------------------------------------- version
+def audit_version():
+    pubspec = read(PUBSPEC)
+    m = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)", pubspec, flags=re.M)
+    check("pubspec: version parses as semver", m is not None,
+          m.group(0) if m else "missing")
+    if not m:
+        return
+    pub = tuple(int(g) for g in m.groups())
+
+    changelog = read(CHANGELOG)
+    # Top entry = first '## ' section; CI stamps pubspec from the tag,
+    # so the repo value may lag. Sanity = changelog documents a version
+    # at or ahead of pubspec (an Unreleased section counts if it names
+    # a version), never behind it.
+    top = re.search(r"^## .*$", changelog, flags=re.M)
+    section = changelog[top.start():] if top else ""
+    next_sec = re.search(r"^## ", section[3:], flags=re.M)
+    if next_sec:
+        section = section[: next_sec.start() + 3]
+    versions = [
+        tuple(int(x) for x in v.split("."))
+        for v in re.findall(r"v?(\d+\.\d+\.\d+)", section)
+    ]
+    ok = bool(versions) and max(versions) >= pub
+    check(
+        "CHANGELOG: top entry at/ahead of pubspec version",
+        ok,
+        f"pubspec={'.'.join(map(str, pub))} changelog_top_max="
+        f"{'.'.join(map(str, max(versions))) if versions else 'none'}",
+    )
+
+
+def main():
+    for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
+                 PUBSPEC, CHANGELOG]:
+        if not path.exists():
+            check(f"exists: {path.relative_to(ROOT)}", False, "missing")
+    if any(not ok for _, ok, _ in results):
+        print("\nAUDIT FAILED (missing files)")
+        return 1
+
+    gradle_ndk = audit_gradle()
+    audit_workflow(gradle_ndk)
+    audit_native()
+    audit_scripts()
+    audit_version()
+
+    failed = [name for name, ok, _ in results if not ok]
+    print()
+    if failed:
+        print(f"AUDIT FAILED: {len(failed)}/{len(results)} checks failed")
+        for name in failed:
+            print(f"  - {name}")
+        return 1
+    print(f"AUDIT PASSED: {len(results)}/{len(results)} checks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
