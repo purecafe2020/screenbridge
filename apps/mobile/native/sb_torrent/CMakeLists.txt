@@ -44,9 +44,46 @@ else()
     -Wl,--gc-sections -Wl,--exclude-libs,ALL -s)
 endif()
 
-find_library(SB_LIBTORRENT_LIB
-  NAMES torrent-rasterbar libtorrent-rasterbar
-  PATHS "${SB_LIBTORRENT_PREFIX}/lib" NO_DEFAULT_PATH REQUIRED)
+# 不要用 find_library 找预编译库：Android 工具链设
+# CMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY，PATHS 里的绝对路径会被
+# 重根到 NDK sysroot 下（<sysroot>/home/runner/...），文件明明存在
+# 也找不到，configure 直接失败（Windows 原生构建无此问题）。
+# 手工按候选路径定位，失败时把搜过的地方全列出来。
+file(TO_CMAKE_PATH "${SB_LIBTORRENT_PREFIX}" SB_LIBTORRENT_PREFIX)
+set(_sb_lib_candidates
+  "${SB_LIBTORRENT_PREFIX}/lib/libtorrent-rasterbar.a"
+  "${SB_LIBTORRENT_PREFIX}/lib64/libtorrent-rasterbar.a"
+  "${SB_LIBTORRENT_PREFIX}/lib/torrent-rasterbar.lib"
+  "${SB_LIBTORRENT_PREFIX}/lib64/torrent-rasterbar.lib"
+  "${SB_LIBTORRENT_PREFIX}/lib/libtorrent-rasterbar.lib")
+set(SB_LIBTORRENT_LIB "")
+foreach(_cand IN LISTS _sb_lib_candidates)
+  if(EXISTS "${_cand}")
+    set(SB_LIBTORRENT_LIB "${_cand}")
+    break()
+  endif()
+endforeach()
+if(NOT SB_LIBTORRENT_LIB)
+  file(GLOB _sb_prefix_ls "${SB_LIBTORRENT_PREFIX}/*"
+       "${SB_LIBTORRENT_PREFIX}/lib/*" "${SB_LIBTORRENT_PREFIX}/lib64/*")
+  string(REPLACE ";" "\n  " _sb_candidates_str "${_sb_lib_candidates}")
+  string(REPLACE ";" "\n  " _sb_ls_str "${_sb_prefix_ls}")
+  message(FATAL_ERROR
+    "libtorrent static library not found under SB_LIBTORRENT_PREFIX="
+    "${SB_LIBTORRENT_PREFIX}\nSearched:\n  ${_sb_candidates_str}\n"
+    "Prefix contents:\n  ${_sb_ls_str}\n"
+    "Re-run scripts/build-libtorrent-android.sh / "
+    "build-libtorrent-windows.ps1 to (re)build the prefix.")
+endif()
+foreach(_hdr "include/libtorrent/torrent.hpp" "include/boost/version.hpp")
+  if(NOT EXISTS "${SB_LIBTORRENT_PREFIX}/${_hdr}")
+    message(FATAL_ERROR
+      "Missing header ${SB_LIBTORRENT_PREFIX}/${_hdr} — prefix is "
+      "incomplete (stale/partial CI cache?); rebuild libtorrent prefix.")
+  endif()
+endforeach()
+message(STATUS "sb_torrent: libtorrent prefix=${SB_LIBTORRENT_PREFIX}")
+message(STATUS "sb_torrent: libtorrent lib=${SB_LIBTORRENT_LIB}")
 target_link_libraries(sb_torrent PRIVATE "${SB_LIBTORRENT_LIB}")
 
 if(ANDROID)

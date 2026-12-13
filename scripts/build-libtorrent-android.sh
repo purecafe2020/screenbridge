@@ -12,9 +12,14 @@ WORK="${SB_LIBTORRENT_WORK:-${RUNNER_TEMP:-/tmp}/sb-libtorrent}"
 mkdir -p "$WORK" "$PREFIX/include" "$PREFIX/lib"
 cmake --version; ninja --version || true; uname -a
 
-if [ -f "$PREFIX/lib/libtorrent-rasterbar.a" ]; then
+if [ -f "$PREFIX/lib/libtorrent-rasterbar.a" ] \
+   && [ -f "$PREFIX/include/libtorrent/torrent.hpp" ] \
+   && [ -f "$PREFIX/include/boost/version.hpp" ]; then
   echo "libtorrent cache hit: $PREFIX"; ls -la "$PREFIX/lib"; exit 0
 fi
+echo "libtorrent prefix incomplete or absent, (re)building: $PREFIX"
+ls -laR "$PREFIX" > /tmp/prefix-before.txt 2>/dev/null || true
+head -40 /tmp/prefix-before.txt || true
 
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}}"
 if [ -z "$NDK" ] && [ -n "${ANDROID_HOME:-}" ]; then
