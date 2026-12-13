@@ -58,53 +58,68 @@ class YoutubeResolver implements StreamResolver {
   Future<ResolvedStream> resolveCapped(String url, int maxHeight) =>
       _resolve(url, maxHeight: maxHeight, backendFallback: false);
 
+  /// 换客户端重解析（声音备选链用）：跳过已失败的客户端，
+  /// 按既有顺序用其余客户端重新取流，拿到与新客户端 UA
+  /// 绑定的地址。不转交解析服务——那是备选链的下一级，
+  /// 由播放层决定。
+  Future<ResolvedStream> resolveAlternateClient(
+          String url, String excludeClientName) =>
+      _resolve(url,
+          backendFallback: false, excludeClients: {excludeClientName});
+
   Future<ResolvedStream> _resolve(String url,
-      {int? maxHeight, bool backendFallback = true}) async {
+      {int? maxHeight,
+      bool backendFallback = true,
+      Set<String> excludeClients = const {}}) async {
     final id = extractYoutubeVideoId(url);
     if (id == null) {
       throw StreamSourceException(S.tr(
           '没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
     final api = _YoutubeApi();
-    YoutubeStream? bestMuxed;
-    YoutubeStream? bestPair;
-    StreamSourceException? lastFailure;
+    // 全部客户端的候选都留着：首选声音轨下载/挂载失败时，
+    // 备选链要能换另一客户端的配对、另一声音格式或带声音
+    // 的合成流，而不是只剩一条死路静默无声（2026-12-13）。
+    final candidates = <YoutubeStream>[];
+    final clientFailures = <({String client, String message})>[];
     for (final client in youtubeClientProfiles) {
+      if (excludeClients.contains(client.clientName)) continue;
       final Map<String, dynamic> json;
       try {
         json = await api.player(id, client);
       } on StreamSourceException catch (e) {
-        lastFailure = e;
+        clientFailures.add((client: client.clientName, message: e.message));
         continue;
       }
       final outcome = tryParseYoutubePlayerResponse(json,
-          userAgent: client.userAgent, maxHeight: maxHeight);
+          userAgent: client.userAgent,
+          clientName: client.clientName,
+          maxHeight: maxHeight);
       final stream = outcome.stream;
       if (stream != null) {
-        if (stream.isPair) {
-          if (bestPair == null || stream.height > bestPair.height) {
-            bestPair = stream;
-          }
-        } else if (bestMuxed == null || stream.height > bestMuxed.height) {
-          bestMuxed = stream;
-        }
+        candidates.add(stream);
         // 拿到 360p 以上合成流就够播，不再逐个客户端耗时间；
         // 只有低清合成流或合流配对时继续试，合成流优先于合流。
+        // 合成流自带声音，备选由同响应配对/已收集候选兜底。
+        final bestMuxed = candidates
+            .where((s) => !s.isPair)
+            .fold<YoutubeStream?>(
+                null,
+                (a, s) =>
+                    a == null || s.height > a.height ? s : a);
         if (bestMuxed != null && bestMuxed.height >= 360) break;
         continue;
       }
-      lastFailure = StreamSourceException(outcome.failureMessage);
+      clientFailures
+          .add((client: client.clientName, message: outcome.failureMessage));
       // 明确不可播（已删除/私密等 ERROR）换客户端也不会变，
       // 直接停；登录墙/无可用流则继续换客户端试。
       if (outcome.failureKind == YoutubeFailureKind.unavailable) break;
     }
-    // 决策：≥360p 合成流优先（管线最简单）；其次合流配对
-    // （清晰度通常远高于低清合成流）；再其次低清合成流。
-    final chosen = (bestMuxed != null && bestMuxed.height >= 360)
-        ? bestMuxed
-        : (bestPair ?? bestMuxed);
-    if (chosen != null) {
-      final stream = chosen;
+    final selection = selectYoutubePlaybackCandidates(candidates);
+    if (selection != null) {
+      final stream = selection.primary;
+      final fallback = selection.fallback;
       final name = stream.qualityLabel.isEmpty
           ? stream.title
           : '${stream.title} · ${stream.qualityLabel}';
@@ -113,7 +128,11 @@ class YoutubeResolver implements StreamResolver {
           StreamChannel(
             name: name,
             url: stream.url,
-            group: 'YouTube',
+            // 客户端名进 group：声音失败诊断要能报出是哪家
+            // 客户端签发的地址（不同客户端地址规则不同）。
+            group: stream.clientName.isEmpty
+                ? 'YouTube'
+                : 'YouTube · ${stream.clientName}',
             // googlevideo 地址与签发客户端绑定：播放请求必须带
             // 同一客户端 UA，否则 403（合流/合成流都一样）。
             headers: stream.userAgent.isEmpty
@@ -123,10 +142,15 @@ class YoutubeResolver implements StreamResolver {
             audioHeaders: stream.userAgent.isEmpty
                 ? const {}
                 : {'User-Agent': stream.userAgent},
-            // HLS 清单在播放器里打不开（格式误探等）时，自动
-            // 改播同响应里的合流配对，不死等、不误报证书问题。
-            fallbackUrl: stream.fallbackUrl,
-            fallbackAudioUrl: stream.fallbackAudioUrl,
+            // 备选链下一环（同客户端签发、UA 可复用）：HLS
+            // 清单打不开改播同响应配对；配对声音失败改播另一
+            // 声音格式/带声音的合成流。跨客户端备选不能塞进
+            // 这里——频道模型没有备选头字段，UA 不符会被
+            // googlevideo 403；那一级由播放层调
+            // resolveAlternateClient 重新解析拿正确 UA 的流。
+            fallbackUrl: fallback?.url ?? stream.fallbackUrl,
+            fallbackAudioUrl:
+                fallback?.audioUrl ?? stream.fallbackAudioUrl,
           )
         ],
         sourceUrl: url,
@@ -134,9 +158,10 @@ class YoutubeResolver implements StreamResolver {
     }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
-    // 由播放看门狗决定何时转交解析服务。
-    final failure = lastFailure ??
-        StreamSourceException(S.tr('YouTube 接口没有返回播放信息，解析停止。'));
+    // 由播放看门狗决定何时转交解析服务。报错带逐客户端
+    // 诊断（哪个客户端、什么原因），不只报最后一个。
+    final failure = StreamSourceException(
+        formatYoutubeClientFailures(clientFailures));
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
   }
@@ -191,6 +216,9 @@ class YoutubeStream {
     this.userAgent = '',
     this.fallbackUrl = '',
     this.fallbackAudioUrl = '',
+    this.clientName = '',
+    this.audioFormat = '',
+    this.fallbackAudioFormat = '',
   });
   final String title;
   final String url;
@@ -202,11 +230,114 @@ class YoutubeStream {
   /// googlevideo 会校验（UA 不符返回 403）。
   final String userAgent;
 
-  /// 备选流（HLS 首选时的同响应合流配对画面/声音地址）。
+  /// 备选流（同客户端签发）：HLS 首选时的同响应合流配对，
+  /// 合成流首选时的同响应配对，或配对首选时的另一声音格式
+  /// （[fallbackUrl] 与 [url] 相同、只有声音地址不同）。
   final String fallbackUrl;
   final String fallbackAudioUrl;
 
+  /// 签发客户端名（VISIONOS/ANDROID/…，诊断与换客户端用）。
+  final String clientName;
+
+  /// 声音格式标签（如 mp4a.40.2 / opus，带 itag 时形如
+  /// 'mp4a.40.2#140'）：声音失败诊断要报出是哪种格式。
+  final String audioFormat;
+
+  /// 备选声音格式标签（同上）。
+  final String fallbackAudioFormat;
+
   bool get isPair => audioUrl.isNotEmpty;
+}
+
+/// 首选 + 备选的播放候选（纯决策结果）。
+class YoutubeCandidateSelection {
+  const YoutubeCandidateSelection(this.primary, this.fallback);
+  final YoutubeStream primary;
+
+  /// 同客户端签发的备选（UA 可复用）；跨客户端备选不在此列，
+  /// 由播放层 resolveAlternateClient 重新解析。无备选为 null。
+  final YoutubeStream? fallback;
+}
+
+/// 从多客户端候选里选首选与备选（纯函数，可单测）。
+/// 首选规则与既有行为一致：≥360p 合成流/HLS 优先，其次
+/// 最高合流配对，再其次低清合成流。备选只取与首选同一
+/// UA 的流（频道模型无备选头字段，跨 UA 地址必 403）：
+/// 首选自带的同响应备选（配对/另一声音格式）优先，其次
+/// 同 UA 的另一条候选（合成流↔配对互备）。
+YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
+    List<YoutubeStream> candidates) {
+  if (candidates.isEmpty) return null;
+  YoutubeStream? bestMuxed;
+  YoutubeStream? bestPair;
+  for (final s in candidates) {
+    if (s.isPair) {
+      if (bestPair == null || s.height > bestPair.height) bestPair = s;
+    } else if (bestMuxed == null || s.height > bestMuxed.height) {
+      bestMuxed = s;
+    }
+  }
+  final primary = (bestMuxed != null && bestMuxed.height >= 360)
+      ? bestMuxed
+      : (bestPair ?? bestMuxed)!;
+  YoutubeStream? fallback;
+  if (primary.fallbackUrl.isNotEmpty &&
+      (primary.fallbackUrl != primary.url ||
+          primary.fallbackAudioUrl != primary.audioUrl)) {
+    fallback = YoutubeStream(
+      title: primary.title,
+      url: primary.fallbackUrl,
+      audioUrl: primary.fallbackAudioUrl,
+      qualityLabel: primary.qualityLabel,
+      height: primary.height,
+      userAgent: primary.userAgent,
+      clientName: primary.clientName,
+      audioFormat: primary.fallbackAudioFormat,
+    );
+  } else {
+    // 同 UA 的另一条候选：首选是配对时优先带声音的合成流
+    // （哪怕低清，有声胜无声），首选是合成流时取最高配对。
+    final sameUa = candidates
+        .where((s) =>
+            !identical(s, primary) &&
+            s.userAgent == primary.userAgent &&
+            (s.url != primary.url || s.audioUrl != primary.audioUrl))
+        .toList();
+    if (sameUa.isNotEmpty) {
+      sameUa.sort((a, b) {
+        int rank(YoutubeStream s) => primary.isPair
+            ? (s.isPair ? 1 : 0) // 合成流优先
+            : (s.isPair ? 0 : 1); // 配对优先
+        final r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : b.height.compareTo(a.height);
+      });
+      fallback = sameUa.first;
+    }
+  }
+  return YoutubeCandidateSelection(primary, fallback);
+}
+
+/// 逐客户端失败诊断（纯函数）：全部客户端都拿不到流时，
+/// 报错要逐个报客户端与原因，而不是只报最后一个让用户
+/// 以为只有一种失败。相同原因合并计数，防状态区刷屏。
+String formatYoutubeClientFailures(
+    List<({String client, String message})> failures) {
+  if (failures.isEmpty) {
+    return S.tr('YouTube 接口没有返回播放信息，解析停止。');
+  }
+  if (failures.length == 1) {
+    return S.tr('YouTube 解析失败（{client}）：{m}',
+        {'client': failures.first.client, 'm': failures.first.message});
+  }
+  final byMessage = <String, List<String>>{};
+  for (final f in failures) {
+    byMessage.putIfAbsent(f.message, () => []).add(f.client);
+  }
+  final parts = [
+    for (final e in byMessage.entries) '${e.value.join('/')}: ${e.key}',
+  ];
+  return S.tr('YouTube 全部客户端解析失败。{detail}',
+      {'detail': parts.join('；')});
 }
 
 enum YoutubeFailureKind {
@@ -239,9 +370,9 @@ class YoutubeParseOutcome {
 /// 优先带声音的合成流；只有分离音视频流时取合流配对；
 /// 无权播放/凑不齐配对时如实抛错，绝不解密签名、绝不绕过。
 YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json,
-    {String userAgent = '', int? maxHeight}) {
+    {String userAgent = '', String clientName = '', int? maxHeight}) {
   final outcome = tryParseYoutubePlayerResponse(json,
-      userAgent: userAgent, maxHeight: maxHeight);
+      userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
   final stream = outcome.stream;
   if (stream != null) return stream;
   throw StreamSourceException(outcome.failureMessage);
@@ -252,7 +383,7 @@ YoutubeStream parseYoutubePlayerResponse(Map<String, dynamic> json,
 /// 合流配对都按上限选，HLS 清单在限高时不取（ABR 起始码率
 /// 不可控，限高重试要的是确定低码率）。
 YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
-    {String userAgent = '', int? maxHeight}) {
+    {String userAgent = '', String clientName = '', int? maxHeight}) {
   final ps = json['playabilityStatus'] as Map<String, dynamic>?;
   final status = (ps?['status'] as String? ?? '').toUpperCase();
   if (status != 'OK') {
@@ -288,7 +419,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     // 打不开时直接改播配对，不必重新解析。
     final pair = isLive
         ? null
-        : selectAdaptivePair(sd ?? const {}, title, userAgent: userAgent);
+        : selectAdaptivePair(sd ?? const {}, title,
+            userAgent: userAgent, clientName: clientName);
     return YoutubeParseOutcome.ok(YoutubeStream(
       title: title.isEmpty ? 'YouTube' : title,
       url: hls,
@@ -297,6 +429,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       userAgent: userAgent,
       fallbackUrl: pair?.url ?? '',
       fallbackAudioUrl: pair?.audioUrl ?? '',
+      clientName: clientName,
+      fallbackAudioFormat: pair?.audioFormat ?? '',
     ));
   }
   if (isLive) {
@@ -354,7 +488,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
     // signatureCipher 等）才如实失败，转交解析服务。
     final pair = selectAdaptivePair(sd, title,
-        userAgent: userAgent, maxHeight: maxHeight);
+        userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
     if (pair != null) return YoutubeParseOutcome.ok(pair);
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
@@ -362,12 +496,21 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     );
   }
   final url = best['url'] as String;
+  // 合成流首选时也把同响应合流配对留作备选：合成流地址被
+  // 播放器拒绝时改播配对，不必重新解析才有第二条路。
+  final pair = selectAdaptivePair(sd, title,
+      userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
   return YoutubeParseOutcome.ok(YoutubeStream(
     title: title.isEmpty ? 'YouTube' : title,
     url: url,
     qualityLabel: (best['qualityLabel'] as String?) ?? '',
     height: bestHeight,
     userAgent: userAgent,
+    fallbackUrl: pair?.url ?? '',
+    fallbackAudioUrl: pair?.audioUrl ?? '',
+    clientName: clientName,
+    audioFormat: youtubeAudioFormatLabel(best),
+    fallbackAudioFormat: pair?.audioFormat ?? '',
   ));
 }
 
@@ -384,13 +527,15 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
 /// 同档优先 mp4a/aac，其次 opus，码率取高。
 /// 任一侧凑不齐返回 null，调用方如实失败/转交解析服务。
 YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
-    {String userAgent = '', int? maxHeight}) {
+    {String userAgent = '', String clientName = '', int? maxHeight}) {
   final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
   final cap = maxHeight == null || maxHeight > 1080 ? 1080 : maxHeight;
   // 画面候选先全收集，再按 codec 规则收窄池子（见函数头注释）
   final videoCandidates = <({Map<String, dynamic> format, int height, int codec})>[];
-  Map<String, dynamic>? bestAudio;
-  var bestAudioScore = -1;
+  // 声音候选全收集排序：首选之外还要备选格式（m4a 失败换
+  // opus 等），只留一条是声音死路的来源。
+  final audioCandidates =
+      <({Map<String, dynamic> format, int score, bool isOriginal, String codec})>[];
   for (final f in adaptive) {
     if (f is! Map) continue;
     final m = f.cast<String, dynamic>();
@@ -411,15 +556,18 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
     } else if (mime.contains('audio/')) {
       final track = m['audioTrack'];
       final isOriginal = track is! Map || track['isDefault'] == true;
-      final codecScore = mime.contains('mp4a') ? 2 : 1; // opus 等垫底
+      final codec = mime.contains('mp4a')
+          ? 'mp4a'
+          : mime.contains('opus')
+              ? 'opus'
+              : 'other';
+      final codecScore = codec == 'mp4a' ? 2 : 1; // opus 等垫底
       final bitrate = (m['bitrate'] as num?)?.toInt() ?? 0;
       // 原声轨压倒一切，其次 codec，最后码率（码率封顶防溢出权重）
       final score =
           (isOriginal ? 1 << 30 : 0) + codecScore * 1000000 + bitrate ~/ 1000;
-      if (score > bestAudioScore) {
-        bestAudioScore = score;
-        bestAudio = m;
-      }
+      audioCandidates.add(
+          (format: m, score: score, isOriginal: isOriginal, codec: codec));
     }
   }
   // codec 收窄：有 ≥360p avc1 只选 avc1；否则 vp9/av01 封顶 720p
@@ -441,18 +589,75 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
       bestVideo = c.format;
     }
   }
-  if (bestVideo == null || bestAudio == null) return null;
+  if (bestVideo == null || audioCandidates.isEmpty) return null;
+  audioCandidates.sort((a, b) => b.score.compareTo(a.score));
+  final bestAudio = audioCandidates.first;
+  // 备选声音：与首选同为原声轨（绝不静默换成 AI 配音轨）、
+  // 地址不同，优先不同 codec（m4a↔opus），其次次高分。
+  ({Map<String, dynamic> format, int score, bool isOriginal, String codec})?
+      alternateAudio;
+  for (final c in audioCandidates.skip(1)) {
+    if (c.isOriginal != bestAudio.isOriginal) continue;
+    if (c.format['url'] == bestAudio.format['url']) continue;
+    if (c.codec != bestAudio.codec) {
+      alternateAudio = c;
+      break;
+    }
+    alternateAudio ??= c;
+  }
   final height = (bestVideo['height'] as num?)?.toInt() ?? 0;
   final label = (bestVideo['qualityLabel'] as String?) ??
       (height > 0 ? '${height}p' : '');
+  final audioLabel = youtubeAudioFormatLabel(bestAudio.format);
   return YoutubeStream(
     title: title.isEmpty ? 'YouTube' : title,
     url: bestVideo['url'] as String,
-    audioUrl: bestAudio['url'] as String,
-    qualityLabel: label.isEmpty ? S.tr('合流') : '$label · ${S.tr('合流')}',
+    audioUrl: bestAudio.format['url'] as String,
+    qualityLabel: label.isEmpty
+        ? S.tr('合流')
+        : '$label · ${S.tr('合流')}${audioLabel.isEmpty ? '' : ' · $audioLabel'}',
     height: height,
     userAgent: userAgent,
+    // 备选 = 同画面 + 另一声音格式，合并/挂载失败时直接换。
+    fallbackUrl:
+        alternateAudio == null ? '' : bestVideo['url'] as String,
+    fallbackAudioUrl:
+        alternateAudio?.format['url'] as String? ?? '',
+    clientName: clientName,
+    audioFormat: audioLabel,
+    fallbackAudioFormat: alternateAudio == null
+        ? ''
+        : youtubeAudioFormatLabel(alternateAudio.format),
   );
+}
+
+/// 声音格式标签（纯函数）：从 mimeType 的 codecs 里取音频
+/// codec（mp4a.40.2/opus），带 itag 时附 '#itag'。
+/// 只作诊断展示，不参与选择。
+String youtubeAudioFormatLabel(Map<String, dynamic> format) {
+  final mime = (format['mimeType'] as String? ?? '').toLowerCase();
+  String codec = '';
+  final m = RegExp(r'codecs="([^"]*)"').firstMatch(mime);
+  if (m != null) {
+    for (final part in m.group(1)!.split(',')) {
+      final c = part.trim();
+      if (c.startsWith('mp4a') || c == 'opus' || c.startsWith('ac-3') ||
+          c.startsWith('ec-3')) {
+        codec = c;
+        break;
+      }
+    }
+  }
+  if (codec.isEmpty) {
+    codec = mime.contains('mp4a')
+        ? 'mp4a'
+        : mime.contains('opus')
+            ? 'opus'
+            : '';
+  }
+  final itag = format['itag'];
+  if (codec.isEmpty) return itag == null ? '' : 'itag$itag';
+  return itag == null ? codec : '$codec#$itag';
 }
 
 /// Innertube 游客客户端配置。顺序按「地址可播性」排（与 yt-dlp
@@ -590,12 +795,14 @@ class _YoutubeApi {
           .timeout(const Duration(seconds: 15));
     } catch (e) {
       throw StreamSourceException(
-        S.tr('连不上 YouTube 接口：{e}。请检查网络（海外站点常需代理）。', {'e': '$e'}),
+        S.tr('连不上 YouTube 接口（{client}）：{e}。请检查网络（海外站点常需代理）。',
+            {'client': client.clientName, 'e': '$e'}),
       );
     }
     if (res.statusCode != 200) {
       throw StreamSourceException(
-        S.tr('YouTube 接口请求失败：HTTP {c}。', {'c': '${res.statusCode}'}),
+        S.tr('YouTube 接口请求失败（{client}）：HTTP {c}。',
+            {'client': client.clientName, 'c': '${res.statusCode}'}),
       );
     }
     final decoded = jsonDecode(res.body);

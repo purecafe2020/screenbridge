@@ -335,13 +335,31 @@ MasterPlaylistInfo parseMasterPlaylist(String body, String baseUrl) {
 /// 分段只有画面；只取变体必然无声。带 [audioUrl] 时调用方必须
 /// 双路下载并合流（TS 见 ts_muxer.dart），不得只录画面冒充完整。
 class HlsSourceSelection {
-  const HlsSourceSelection({required this.videoUrl, this.audioUrl = ''});
+  const HlsSourceSelection({
+    required this.videoUrl,
+    this.audioUrl = '',
+    this.alternateAudioUrl = '',
+    this.audioGroup = '',
+    this.declaredAudioGroupMissing = false,
+  });
 
   final String videoUrl;
 
   /// 独立音频 rendition 的媒体播单地址；空 = 变体本身音画合一
   /// （或源本无声音），按单路处理。
   final String audioUrl;
+
+  /// 同一音频组里的第二条 rendition（不同语言/码率）：首选
+  /// 声音播单下载/挂载失败时的备选，不静默无声。
+  final String alternateAudioUrl;
+
+  /// 选中变体声明的 AUDIO 组名（诊断用，空 = 未声明独立音轨）。
+  final String audioGroup;
+
+  /// 变体声明了独立音频组、但组里没有任何带 URI 的 rendition：
+  /// 只播画面必然无声，调用方必须如实提示/改走备选，
+  /// 不能当作音画合一静默播放。
+  final bool declaredAudioGroupMissing;
 
   bool get hasSeparateAudio => audioUrl.isNotEmpty;
 }
@@ -351,24 +369,55 @@ class HlsSourceSelection {
 HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
   final master = parseMasterPlaylist(body, baseUrl);
   if (master.variants.isEmpty) return null;
+
+  List<MediaRendition> usableAudio(VariantInfo v) => v.audioGroup.isEmpty
+      ? const []
+      : master.audio
+          .where((a) => a.groupId == v.audioGroup && a.url.isNotEmpty)
+          .toList();
+
   var best = master.variants.first;
   for (final v in master.variants) {
     if (v.bandwidth > best.bandwidth) best = v;
   }
+  // 最高码率变体声明了独立音轨却拿不到声音播单、而低一档
+  // 变体的音轨可用时，宁可降一档也要有声（无声高清不如
+  // 有声次高清）；全都拿不到才如实标记 missing 交调用方。
+  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty) {
+    VariantInfo? withAudio;
+    for (final v in master.variants) {
+      if (usableAudio(v).isEmpty) continue;
+      if (withAudio == null || v.bandwidth > withAudio.bandwidth) {
+        withAudio = v;
+      }
+    }
+    if (withAudio != null) best = withAudio;
+  }
+  final group = usableAudio(best);
   var audioUrl = '';
-  if (best.audioGroup.isNotEmpty) {
-    final group = master.audio
-        .where((a) => a.groupId == best.audioGroup && a.url.isNotEmpty)
-        .toList();
-    if (group.isNotEmpty) {
-      final chosen = group.firstWhere(
-        (a) => a.isDefault,
-        orElse: () => group.first,
-      );
-      audioUrl = chosen.url;
+  var alternateAudioUrl = '';
+  if (group.isNotEmpty) {
+    // DEFAULT 优先，其余按声明顺序作备选链（去重）。
+    final ordered = [
+      ...group.where((a) => a.isDefault),
+      ...group.where((a) => !a.isDefault),
+    ];
+    audioUrl = ordered.first.url;
+    for (final r in ordered.skip(1)) {
+      if (r.url != audioUrl) {
+        alternateAudioUrl = r.url;
+        break;
+      }
     }
   }
-  return HlsSourceSelection(videoUrl: best.url, audioUrl: audioUrl);
+  return HlsSourceSelection(
+    videoUrl: best.url,
+    audioUrl: audioUrl,
+    alternateAudioUrl: alternateAudioUrl,
+    audioGroup: best.audioGroup,
+    declaredAudioGroupMissing:
+        best.audioGroup.isNotEmpty && audioUrl.isEmpty,
+  );
 }
 
 /// 播放用独立音轨决策（纯函数）：master 带独立音频 rendition
@@ -404,9 +453,76 @@ bool isHlsPlaylistUrl(String url) {
       path.contains('/manifest/hls');
 }
 
-/// 抓 master 播单并做独立音轨决策；抓取失败返回 null
-/// （调用方照原地址播，不因探测失败拖垮播放）。
-Future<HlsSourceSelection?> fetchSeparateAudioSelection(
+/// 独立音轨探测的结局分类：探测失败与「确认音画合一」必须
+/// 区分——前者照原地址播可能播出无声画面，必须如实告诉
+/// 用户并走备选链；旧实现两者都返回 null，是静默无声的
+/// 来源之一（2026-12-13）。
+enum SeparateAudioProbeStage {
+  /// 探到独立音轨，[SeparateAudioProbeResult.selection] 可用。
+  separateAudio,
+
+  /// 确认无独立音轨（媒体播单或音画合一 master），照原地址播。
+  noSeparateAudio,
+
+  /// 变体声明了独立音频组但组里没有可用 rendition：
+  /// 只播画面必然无声。
+  missingRendition,
+
+  /// 探测请求被服务器拒绝（带 HTTP 状态码）。
+  httpError,
+
+  /// 探测请求网络层失败（超时/连接/DNS，带错误摘要）。
+  networkError,
+
+  /// 探测响应不是可识别的 HLS 播单。
+  invalidPlaylist,
+}
+
+class SeparateAudioProbeResult {
+  const SeparateAudioProbeResult({
+    required this.stage,
+    this.selection,
+    this.httpStatus,
+    this.detail = '',
+  });
+
+  final SeparateAudioProbeStage stage;
+  final HlsSourceSelection? selection;
+  final int? httpStatus;
+
+  /// 错误摘要（截断，不含完整签名地址）。
+  final String detail;
+
+  /// 探测没能确认声音形态：照原地址播有无声风险，必须提示。
+  bool get probeFailed =>
+      stage == SeparateAudioProbeStage.httpError ||
+      stage == SeparateAudioProbeStage.networkError ||
+      stage == SeparateAudioProbeStage.invalidPlaylist ||
+      stage == SeparateAudioProbeStage.missingRendition;
+
+  /// 给状态区的一行精确诊断（阶段 + HTTP 状态/组名）。
+  String get diagnostic => switch (stage) {
+        SeparateAudioProbeStage.separateAudio => S.tr('已探到独立声音轨'),
+        SeparateAudioProbeStage.noSeparateAudio => S.tr('该源音画合一，无独立声音轨'),
+        SeparateAudioProbeStage.missingRendition => S.tr(
+            '声音轨探测：清单声明了独立音频组「{g}」却没有可用的声音地址，只播画面会无声',
+            {'g': selection?.audioGroup ?? '-'}),
+        SeparateAudioProbeStage.httpError => S.tr(
+            '声音轨探测失败：抓取播放清单被拒绝（HTTP {c}），无法确认声音形态',
+            {'c': '${httpStatus ?? '-'}'}),
+        SeparateAudioProbeStage.networkError => S.tr(
+            '声音轨探测失败：连不上播放清单（{e}），无法确认声音形态',
+            {'e': detail}),
+        SeparateAudioProbeStage.invalidPlaylist =>
+          S.tr('声音轨探测失败：播放清单内容无法识别，无法确认声音形态'),
+      };
+}
+
+/// 抓 master 播单并做独立音轨探测，带分类诊断。
+/// 探测失败不抛错（调用方照原地址播不拖垮播放），但结局
+/// 必须经 [SeparateAudioProbeResult.diagnostic] 如实呈现，
+/// 绝不静默当作音画合一。
+Future<SeparateAudioProbeResult> probeSeparateAudioSelection(
   String playlistUrl, {
   Map<String, String> headers = const {},
   http.Client? client,
@@ -417,12 +533,62 @@ Future<HlsSourceSelection?> fetchSeparateAudioSelection(
     final req = http.Request('GET', Uri.parse(playlistUrl));
     if (headers.isNotEmpty) req.headers.addAll(headers);
     final res = await c.send(req).timeout(const Duration(seconds: 8));
-    if (res.statusCode != 200) return null;
+    if (res.statusCode != 200) {
+      // 排空响应体让连接可复用/干净关闭，内容不入诊断。
+      await res.stream.drain<void>().catchError((_) {});
+      return SeparateAudioProbeResult(
+        stage: SeparateAudioProbeStage.httpError,
+        httpStatus: res.statusCode,
+      );
+    }
     final body = await res.stream.bytesToString();
-    return separateAudioPlaybackSelection(body, playlistUrl);
-  } catch (_) {
-    return null;
+    if (!body.contains('#EXTM3U')) {
+      return const SeparateAudioProbeResult(
+          stage: SeparateAudioProbeStage.invalidPlaylist);
+    }
+    final selection = selectHlsSource(body, playlistUrl);
+    if (selection == null) {
+      // 媒体播单（无变体）：分段本身音画合一或源本无声。
+      return const SeparateAudioProbeResult(
+          stage: SeparateAudioProbeStage.noSeparateAudio);
+    }
+    if (selection.declaredAudioGroupMissing) {
+      return SeparateAudioProbeResult(
+        stage: SeparateAudioProbeStage.missingRendition,
+        selection: selection,
+      );
+    }
+    if (!selection.hasSeparateAudio) {
+      return SeparateAudioProbeResult(
+        stage: SeparateAudioProbeStage.noSeparateAudio,
+        selection: selection,
+      );
+    }
+    return SeparateAudioProbeResult(
+      stage: SeparateAudioProbeStage.separateAudio,
+      selection: selection,
+    );
+  } catch (e) {
+    final s = '$e';
+    return SeparateAudioProbeResult(
+      stage: SeparateAudioProbeStage.networkError,
+      detail: s.length > 80 ? '${s.substring(0, 80)}…' : s,
+    );
   } finally {
     if (own) c.close();
   }
+}
+
+/// 旧入口保留兼容：只取选源，诊断走
+/// [probeSeparateAudioSelection]。
+Future<HlsSourceSelection?> fetchSeparateAudioSelection(
+  String playlistUrl, {
+  Map<String, String> headers = const {},
+  http.Client? client,
+}) async {
+  final result = await probeSeparateAudioSelection(playlistUrl,
+      headers: headers, client: client);
+  return result.stage == SeparateAudioProbeStage.separateAudio
+      ? result.selection
+      : null;
 }

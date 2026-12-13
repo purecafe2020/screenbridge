@@ -54,6 +54,11 @@ class StreamPlayer {
   bool lastProxyUsed = false;
   List<String> lastHeaderNames = const [];
 
+  /// 最近一次外挂音轨挂载的诊断（成功为空）：失败阶段
+  /// （画面未加载/挂载被拒/轨未出现）+ mpv 日志摘要，
+  /// UI 必须呈现，不能只报「声音轨加载失败」。
+  String lastAudioAttachDiagnostic = '';
+
   /// 打开一个流地址并开始播放。master playlist 由 libmpv 自己选码率。
   /// [headers] 透传给 libmpv（如 B 站 CDN 要求的 Referer 防盗链头）。
   ///
@@ -103,6 +108,7 @@ class StreamPlayer {
     await _applyDemuxerProperties(url);
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
+    lastAudioAttachDiagnostic = '';
     if (audioUrl.isEmpty) return true;
     // 画面先播起来再挂音轨：挂载验证最长数秒，不能让画面
     // 等声音（合流黑屏缓冲的体感来源之一）。
@@ -234,29 +240,50 @@ class StreamPlayer {
         player.state.duration > Duration.zero ||
         player.state.position > Duration.zero;
     final loadDeadline = DateTime.now().add(const Duration(seconds: 8));
+    var loaded = false;
     while (DateTime.now().isBefore(loadDeadline)) {
       if (gen != _openGen) return false;
-      if (videoLoaded()) break;
+      if (videoLoaded()) {
+        loaded = true;
+        break;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
+    var rejected = false;
     for (var attempt = 0; attempt < 3; attempt++) {
       if (gen != _openGen) return false;
-      if (audioPresent()) return true;
+      if (audioPresent()) {
+        lastAudioAttachDiagnostic = '';
+        return true;
+      }
       try {
         await player.setAudioTrack(
           AudioTrack.uri(audioUrl, title: 'external-audio'),
         );
       } catch (_) {
+        rejected = true;
         // mpv 拒绝时下面轨列表验证会判失败，走重试/如实返回
       }
       final deadline = DateTime.now().add(const Duration(seconds: 4));
       while (DateTime.now().isBefore(deadline)) {
         if (gen != _openGen) return false;
-        if (audioPresent()) return true;
+        if (audioPresent()) {
+          lastAudioAttachDiagnostic = '';
+          return true;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
-    return audioPresent();
+    final ok = audioPresent();
+    lastAudioAttachDiagnostic = ok
+        ? ''
+        : formatAudioAttachDiagnostic(
+            videoLoaded: loaded,
+            attachRejected: rejected,
+            attempts: 3,
+            mpvLog: formatMpvLogDiagnostic(_recentLogs),
+          );
+    return ok;
   }
 
   Future<void> play() => player.play();
@@ -315,6 +342,28 @@ class StreamPlayer {
 /// 含 auto/no 占位轨，不能把占位当挂载/加载成功证据。
 bool hasRealTrackId(Iterable<String> ids) =>
     ids.any((id) => id != 'auto' && id != 'no' && id.isNotEmpty);
+
+/// 外挂音轨挂载失败诊断（纯函数）：报清失败阶段——画面
+/// 一直没加载出来（音轨无从挂）、mpv 直接拒绝挂载、还是
+/// 挂了但真实音轨始终没出现（地址被 CDN 拒/格式不支持，
+/// mpv 日志里通常有 403/格式原文）。
+String formatAudioAttachDiagnostic({
+  required bool videoLoaded,
+  required bool attachRejected,
+  required int attempts,
+  String mpvLog = '',
+}) {
+  final stage = !videoLoaded
+      ? S.tr('画面轨一直没有加载出来，声音轨无从挂载')
+      : attachRejected
+          ? S.tr('播放器拒绝挂载声音轨（重试 {n} 次）', {'n': '$attempts'})
+          : S.tr('声音轨挂载后始终没有出现（重试 {n} 次，地址可能被拒绝或格式不支持）',
+              {'n': '$attempts'});
+  return mpvLog.isEmpty
+      ? S.tr('外挂声音轨失败：{stage}', {'stage': stage})
+      : S.tr('外挂声音轨失败：{stage}。播放器日志：{log}',
+          {'stage': stage, 'log': mpvLog});
+}
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
 /// 此时没有可拖的进度条，UI 显示「直播中」。

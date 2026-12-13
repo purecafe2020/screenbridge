@@ -109,6 +109,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _reResolveTried = false;
   bool _tlsRetryTried = false;
   bool _audioVariantTried = false;
+  // 声音备选链各一级只试一次：备选地址（另一声音格式/合成流）
+  // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实报错。
+  bool _audioAltClientTried = false;
+  bool _audioBackendTried = false;
+  // 声音警告常驻状态区：位置推进改写「正在播放」时也要带上，
+  // 不能警告一闪而过又变回静默无声。
+  String _audioWarning = '';
   final Set<PlaybackVariant> _variantsTried = {};
   bool _recovering = false;
   bool _buffering = false;
@@ -244,7 +251,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           setState(() {
             _stage = PlaybackStage.playing;
             _status =
-                S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': name});
+                S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': name}) +
+                    (_audioWarning.isEmpty ? '' : ' $_audioWarning');
           });
         } else {
           _awaitingFirstFrame = false;
@@ -653,41 +661,78 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       } else if (!keepRecovery) {
         _fallbackStage = PlaybackFallbackStage.primary;
       }
+      _audioWarning = '';
       if (!keepRecovery) {
         _fallbackTried = false;
         _reResolveTried = false;
         _tlsRetryTried = false;
         _audioVariantTried = false;
+        _audioAltClientTried = false;
+        _audioBackendTried = false;
         _variantsTried.clear();
       }
     });
     _armWatchdog();
     try {
-      // HLS 独立音轨（X 等平台声音不在视频变体里）：显式选
-      // 画面变体 + 把声音播单作外挂音轨同播，不靠 mpv 自选
-      // rendition（真机出现过只播无声画面）。探测失败照原
-      // 地址播，不拖垮播放。合流频道已有 audioUrl 不重复探测。
+      // HLS 独立音轨（X/YouTube 清单声音不在视频变体里）：
+      // 显式选画面变体 + 把声音播单作外挂音轨同播，不靠 mpv
+      // 自选 rendition（真机出现过只播无声画面）。探测带
+      // 分类诊断：探测失败照原地址播不拖垮播放，但必须如实
+      // 警告可能无声；清单声明独立音轨却无可用声音地址时
+      // 直接改播备选，不播注定无声的画面。合流频道已有
+      // audioUrl 不重复探测。
       var playUrl = url;
       var playAudioUrl = c.audioUrl;
+      var alternateAudioUrl = '';
+      var audioDiagnostic = '';
       if (playAudioUrl.isEmpty && isHlsPlaylistUrl(url)) {
-        final selection =
-            await fetchSeparateAudioSelection(url, headers: c.headers);
+        final probe =
+            await probeSeparateAudioSelection(url, headers: c.headers);
         if (!mounted) return;
-        if (selection != null) {
+        final selection = probe.selection;
+        if (probe.stage == SeparateAudioProbeStage.separateAudio &&
+            selection != null) {
           playUrl = selection.videoUrl;
           playAudioUrl = selection.audioUrl;
+          alternateAudioUrl = selection.alternateAudioUrl;
+        } else if (probe.probeFailed) {
+          audioDiagnostic = probe.diagnostic;
+          if (probe.stage == SeparateAudioProbeStage.missingRendition &&
+              !_fallbackTried &&
+              c.fallbackUrl.isNotEmpty) {
+            await _tryFallbackChannel(c,
+                status: S.tr('{d}，正在改播备选地址…', {'d': audioDiagnostic}));
+            return;
+          }
+          _audioWarning = S.tr(
+              '{d}。若现在没有声音，请重新解析这条链接，或配置自建解析服务后自动转交处理。',
+              {'d': audioDiagnostic});
         }
+      }
+      // 备选声音格式（同画面另一声音地址）供合并层换格式重试。
+      if (alternateAudioUrl.isEmpty &&
+          c.fallbackUrl.isNotEmpty &&
+          c.fallbackUrl == playUrl &&
+          c.fallbackAudioUrl.isNotEmpty &&
+          c.fallbackAudioUrl != playAudioUrl) {
+        alternateAudioUrl = c.fallbackAudioUrl;
       }
       // 合并后播放（分离音视频源的可靠主路）：Dart 下载双轨
       // 本地合并成单文件再播，声音必然在；外挂音轨只作
-      // 合并失败/直播/超限时的回退。进度如实显示在状态区。
+      // 合并失败/直播/超限时的回退。合并失败的阶段/HTTP
+      // 诊断留着，挂载也失败时一并如实呈现，绝不静默无声。
+      var mergeDiagnostic = '';
       if (playAudioUrl.isNotEmpty) {
-        final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl);
+        final merged = await _prepareMergedPlayback(
+            c, playUrl, playAudioUrl,
+            alternateAudioUrl: alternateAudioUrl);
         if (!mounted) return;
-        if (merged != null) {
-          playUrl = merged;
+        if (merged.path != null) {
+          playUrl = merged.path!;
           playAudioUrl = '';
           _openStartedAt = DateTime.now();
+        } else {
+          mergeDiagnostic = merged.diagnostic;
         }
       }
       final audioOk = await player.open(
@@ -700,37 +745,132 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       );
       await player.play();
       if (!mounted) return;
-      // 音轨挂载失败且本次走了系统代理：外部声音文件可能被
-      // 代理出口拒绝（403），改直连整频道重试一次；仍失败
-      // 才如实提示无声，绝不静默假装有声。
-      if (!audioOk &&
-          playAudioUrl.isNotEmpty &&
-          variant == PlaybackVariant.normal &&
-          player.lastProxyUsed &&
-          !_audioVariantTried) {
-        _audioVariantTried = true;
-        setState(() {
-          _stage = PlaybackStage.connecting;
-          _status = S.tr('声音轨加载失败，正在改走直连重试…');
-        });
-        await _selectChannel(c,
-            keepRecovery: true, variant: PlaybackVariant.noProxy);
-        return;
+      // 音轨挂载失败备选链（绝不静默无声）：直连重试（代理
+      // 出口被拒时）→ 备选地址（另一声音格式/带声音合成流）
+      // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实
+      // 报错带阶段诊断。每一级只试一次。
+      final attachDiagnostic = player.lastAudioAttachDiagnostic;
+      final failureDetail = [
+        if (audioDiagnostic.isNotEmpty) audioDiagnostic,
+        if (mergeDiagnostic.isNotEmpty) mergeDiagnostic,
+        if (attachDiagnostic.isNotEmpty) attachDiagnostic,
+      ].join('；');
+      if (!audioOk && playAudioUrl.isNotEmpty) {
+        if (variant == PlaybackVariant.normal &&
+            player.lastProxyUsed &&
+            !_audioVariantTried) {
+          _audioVariantTried = true;
+          setState(() {
+            _stage = PlaybackStage.connecting;
+            _status = S.tr('声音轨加载失败，正在改走直连重试…');
+          });
+          await _selectChannel(c,
+              keepRecovery: true, variant: PlaybackVariant.noProxy);
+          return;
+        }
+        if (!_fallbackTried &&
+            c.fallbackUrl.isNotEmpty &&
+            !(c.fallbackUrl == playUrl &&
+                c.fallbackAudioUrl == playAudioUrl)) {
+          await _tryFallbackChannel(c,
+              status: S.tr('声音轨加载失败（{d}），正在改播备选地址…',
+                  {'d': failureDetail}));
+          return;
+        }
+        final source = extractFirstUrl(_urlCtrl.text);
+        final clientName = c.group.contains('·')
+            ? c.group.split('·').last.trim()
+            : '';
+        if (!_audioAltClientTried &&
+            clientName.isNotEmpty &&
+            const YoutubeResolver().canHandle(source)) {
+          _audioAltClientTried = true;
+          setState(() {
+            _stage = PlaybackStage.connecting;
+            _status = S.tr('声音轨加载失败（{d}），正在换 YouTube 客户端重新解析…',
+                {'d': failureDetail});
+          });
+          _recovering = true;
+          try {
+            final resolved = await const YoutubeResolver()
+                .resolveAlternateClient(source, clientName);
+            if (!mounted) return;
+            if (resolved.channels.isNotEmpty) {
+              setState(() => _channels = resolved.channels);
+              // 新候选自带备选声音格式，允许再试一级备选地址
+              // （本级已由 _audioAltClientTried 限一次，不循环）。
+              _fallbackTried = false;
+              await _selectChannel(resolved.channels.first,
+                  keepRecovery: true);
+              return;
+            }
+          } catch (_) {
+            // 换客户端也拿不到：落到解析服务/如实报错
+          } finally {
+            _recovering = false;
+          }
+          if (!mounted) return;
+        }
+        if (!_audioBackendTried &&
+            ParseBackend.configured &&
+            source.startsWith('http')) {
+          _audioBackendTried = true;
+          setState(() {
+            _stage = PlaybackStage.connecting;
+            _status = S.tr('声音轨加载失败（{d}），正在转交解析服务重试…',
+                {'d': failureDetail});
+          });
+          _recovering = true;
+          try {
+            final resolved =
+                await const RemoteParserResolver().resolve(source);
+            if (!mounted) return;
+            if (resolved.channels.isNotEmpty) {
+              setState(() => _channels = resolved.channels);
+              _fallbackTried = false;
+              await _selectChannel(resolved.channels.first,
+                  keepRecovery: true);
+              return;
+            }
+          } catch (_) {
+            // 解析服务也失败：落到如实报错
+          } finally {
+            _recovering = false;
+          }
+          if (!mounted) return;
+        }
+      }
+      // 声音最终状态如实呈现并常驻：合并失败但外挂挂载成功
+      // 也要说明走的是哪条路；全部失败明确说现在只有画面。
+      if (!audioOk && playAudioUrl.isNotEmpty) {
+        _audioWarning = S.tr(
+            '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端{backend}；'
+            '请重新解析这条链接，或配置自建解析服务后自动转交处理。',
+            {
+              'd': failureDetail.isEmpty
+                  ? S.tr('声音轨加载失败')
+                  : failureDetail,
+              'backend': ParseBackend.configured ? S.tr('/解析服务') : '',
+            });
+      } else if (mergeDiagnostic.isNotEmpty) {
+        _audioWarning =
+            S.tr('（{d}，已改用外挂声音轨播放）', {'d': mergeDiagnostic});
       }
       setState(() {
         _playing = true;
         _stage =
             _positionAdvanced ? PlaybackStage.playing : PlaybackStage.buffering;
         // 还没出画就只说缓冲中；位置推进后由位置监听改成
-        // 「正在播放」。音轨失败如实提示不等待。
-        _status = !audioOk
-            ? S.tr('合流声音轨加载失败（地址可能已过期），画面缓冲中；重新解析这条链接可重试')
-            : (_positionAdvanced
+        // 「正在播放」（带声音警告）。音轨失败如实提示不等待。
+        _status = (_positionAdvanced
                 ? S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': c.name})
-                : S.tr('缓冲中「{name}」…', {'name': c.name}));
+                : S.tr('缓冲中「{name}」…', {'name': c.name})) +
+            (_audioWarning.isEmpty ? '' : ' $_audioWarning');
       });
-      if (!audioOk) {
-        _toast(S.tr('合流声音轨加载失败，现在只有画面；重新解析链接可重试'));
+      if (!audioOk && playAudioUrl.isNotEmpty) {
+        _toast(S.tr('声音轨加载失败，现在只有画面；诊断见状态区'));
+      } else if (_audioWarning.isNotEmpty) {
+        _toast(_audioWarning);
       }
       _showControls();
       _pushBgState();
@@ -762,11 +902,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   }
 
   /// 分离音视频源合并准备：MP4 配对（YouTube 合流）走
-  /// MergedPlayback；HLS 独立音轨点播（X 等）走双路合流
-  /// 整文件下载到缓存。直播/失败/超限返回 null，调用方
-  /// 回退外挂音轨并如实提示，不死等。
-  Future<String?> _prepareMergedPlayback(
-      StreamChannel c, String playUrl, String playAudioUrl) async {
+  /// MergedPlayback（含只重下声音/换备选声音格式重试）；
+  /// HLS 独立音轨点播（X 等）走双路合流整文件下载到缓存。
+  /// 直播返回 (null, '') 外挂音轨同播；失败返回
+  /// (null, 阶段诊断)，调用方回退外挂音轨并如实呈现，
+  /// 不死等、不吞原因。
+  Future<({String? path, String diagnostic})> _prepareMergedPlayback(
+      StreamChannel c, String playUrl, String playAudioUrl,
+      {String alternateAudioUrl = ''}) async {
     void progress(String label, double? fraction) {
       if (!mounted) return;
       setState(() {
@@ -784,7 +927,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (isHlsPlaylistUrl(playUrl) || isHlsPlaylistUrl(c.url)) {
         final source = isHlsPlaylistUrl(c.url) ? c.url : playUrl;
         if (await StreamDownloader.probeHlsIsLive(source, headers: c.headers)) {
-          return null; // 直播没有完整文件，外挂音轨同播
+          return (path: null, diagnostic: ''); // 直播外挂音轨同播
         }
         progress(S.tr('正在合并音视频（下载中）…'), null);
         final tmp = await getTemporaryDirectory();
@@ -797,24 +940,37 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           fileName: '${MergedPlayback.cacheKeyFor(source, playAudioUrl)}.ts',
           onProgress: (stats) => progress(S.tr('正在合并音视频（下载中）…'), null),
         );
-        return file.path;
+        return (path: file.path, diagnostic: '');
       }
-      return await MergedPlayback.prepareMp4Pair(
+      final path = await MergedPlayback.prepareMp4Pair(
         videoUrl: playUrl,
         audioUrl: playAudioUrl,
+        alternateAudioUrl: alternateAudioUrl,
         headers: c.headers,
         audioHeaders: c.audioHeaders,
         onProgress: (stage, fraction) {
           final label = switch (stage) {
             'download-video' => S.tr('正在下载画面轨…'),
             'download-audio' => S.tr('正在下载声音轨…'),
+            'download-audio-alt' => S.tr('首选声音轨失败，正在换备选声音格式下载…'),
             _ => S.tr('正在合并音视频…'),
           };
           progress(label, fraction);
         },
       );
-    } catch (_) {
-      return null;
+      return (path: path, diagnostic: '');
+    } on MergedPlaybackException catch (e) {
+      return (path: null, diagnostic: e.diagnostic);
+    } on StreamSourceException catch (e) {
+      return (
+        path: null,
+        diagnostic: S.tr('合并播放失败：{m}', {'m': e.message})
+      );
+    } catch (e) {
+      return (
+        path: null,
+        diagnostic: S.tr('合并播放失败：{e}', {'e': '$e'})
+      );
     }
   }
 
