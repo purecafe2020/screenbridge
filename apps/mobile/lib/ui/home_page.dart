@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/app_theme.dart';
 import '../core/disclaimer.dart';
 import '../core/hls_recorder.dart';
 import '../core/parse_backend.dart';
@@ -13,6 +14,8 @@ import '../core/updater.dart';
 import 'about_page.dart';
 import 'device_page.dart';
 import 'guide_page.dart';
+import 'loop_push_page.dart';
+import 'magnet_page.dart';
 import 'profile_page.dart';
 import 'self_host_guide.dart';
 import 'settings_page.dart';
@@ -130,7 +133,8 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _scanning = false;
           if (_devices.isEmpty) {
-            _status = S.tr('没有发现设备。\n\n请确认：\n1. 电视已开启「无线调试」\n2. 手机与电视连在同一个 Wi-Fi\n3. 路由器未开启 AP 隔离\n\n仍搜不到可点右下角手动连接。');
+            _status = S.tr(
+                '没有发现设备。\n\n请确认：\n1. 电视已开启「无线调试」\n2. 手机与电视连在同一个 Wi-Fi\n3. 路由器未开启 AP 隔离\n\n仍搜不到可点右下角手动连接。');
           }
         });
       }
@@ -151,7 +155,8 @@ class _HomePageState extends State<HomePage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(S.tr('电视屏幕「无线调试」页面显示的 6 位数字。\n地址：{ep}', {'ep': device.endpoint})),
+            Text(S.tr(
+                '电视屏幕「无线调试」页面显示的 6 位数字。\n地址：{ep}', {'ep': device.endpoint})),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
@@ -167,7 +172,8 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: Text(S.tr('配对')),
@@ -233,9 +239,8 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                S.tr('电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，再用「手动连接」填电视无线调试主页显示的连接端口。')
-              ),
+              Text(S.tr(
+                  '电视上：开发者选项 → 无线调试 →「使用配对码配对设备」，会显示一对 IP、端口和 6 位码。\n\n填到下面完成配对后，再用「手动连接」填电视无线调试主页显示的连接端口。')),
               const SizedBox(height: 12),
               TextField(
                 controller: hostCtrl,
@@ -354,9 +359,8 @@ class _HomePageState extends State<HomePage> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              S.tr('输入电视 IP，端口留空默认 5555。\n\n注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。')
-            ),
+            Text(S.tr(
+                '输入电视 IP，端口留空默认 5555。\n\n注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。')),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
@@ -369,7 +373,8 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: Text(S.tr('连接')),
@@ -382,7 +387,12 @@ class _HomePageState extends State<HomePage> {
     final parts = raw.split(':');
     final host = parts.first;
     final port = parts.length > 1 ? (int.tryParse(parts[1]) ?? 5555) : 5555;
-    _openDevice(AdbDevice(name: host, host: host, port: port, kind: 'connect', service: 'manual'));
+    _openDevice(AdbDevice(
+        name: host,
+        host: host,
+        port: port,
+        kind: 'connect',
+        service: 'manual'));
   }
 
   void _openDevice(AdbDevice device) {
@@ -404,31 +414,17 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final pairing = _devices.where((d) => d.isPairing).toList();
     final connectable = _devices.where((d) => !d.isPairing).toList();
+    final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ScreenBridge'),
+        title: Text('ScreenBridge',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600)),
         actions: [
-          if (Platform.isWindows)
-            IconButton(
-              tooltip: S.tr('配对新设备'),
-              onPressed: _showPairDialog,
-              icon: const Icon(Icons.link),
-            ),
-          IconButton(
-            tooltip: S.tr('设备连接指南'),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const GuidePage(),
-              ));
-            },
-            icon: const Icon(Icons.help_outline),
-          ),
-          IconButton(
-            tooltip: S.tr('重新扫描'),
-            onPressed: _scanning ? null : _scan,
-            icon: const Icon(Icons.refresh),
-          ),
+          const ThemeToggleButton(),
           IconButton(
             tooltip: S.tr('我的'),
             onPressed: () {
@@ -443,14 +439,37 @@ class _HomePageState extends State<HomePage> {
             onPressed: _showSettings,
             icon: const Icon(Icons.settings_outlined),
           ),
-          IconButton(
-            tooltip: S.tr('关于'),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const AboutPage(),
-              ));
+          // 次要入口收进溢出菜单：配对（桌面）/指南/重新扫描/关于，功能不丢。
+          PopupMenuButton<String>(
+            tooltip: S.tr('更多'),
+            icon: const Icon(Icons.more_vert),
+            onSelected: (v) {
+              switch (v) {
+                case 'pair':
+                  _showPairDialog();
+                case 'guide':
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const GuidePage(),
+                  ));
+                case 'rescan':
+                  if (!_scanning) _scan();
+                case 'about':
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const AboutPage(),
+                  ));
+              }
             },
-            icon: const Icon(Icons.info_outline),
+            itemBuilder: (_) => [
+              if (Platform.isWindows)
+                PopupMenuItem(value: 'pair', child: Text(S.tr('配对新设备'))),
+              PopupMenuItem(value: 'guide', child: Text(S.tr('设备连接指南'))),
+              PopupMenuItem(
+                value: 'rescan',
+                enabled: !_scanning,
+                child: Text(S.tr('重新扫描')),
+              ),
+              PopupMenuItem(value: 'about', child: Text(S.tr('关于'))),
+            ],
           ),
         ],
       ),
@@ -464,129 +483,193 @@ class _HomePageState extends State<HomePage> {
       body: Column(
         children: [
           if (_scanning) const LinearProgressIndicator(),
-          _buildModeSelector(),
           Expanded(
-            child: _devices.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.tv_off_outlined,
-                              size: 64, color: Theme.of(context).disabledColor),
-                          const SizedBox(height: 16),
-                          Text(
-                            _status ?? S.tr('在电视上打开「无线调试」，然后点下方按钮扫描'),
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 24),
-                          FilledButton.icon(
-                            onPressed: _scanning ? null : _scan,
-                            icon: const Icon(Icons.wifi_find),
-                            label: Text(_scanning ? S.tr('搜索中…') : S.tr('开始搜索')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.only(bottom: 88),
-                    children: [
-                      if (_lastDevice != null) _lastDeviceCard(),
-                      if (pairing.isNotEmpty) _sectionHeader(S.tr('待配对'), S.tr('首次使用需要输入电视上的配对码')),
-                      ...pairing.map(_deviceTile),
-                      if (connectable.isNotEmpty) _sectionHeader(S.tr('可直接连接'), S.tr('已配对过的设备')),
-                      ...connectable.map(_deviceTile),
-                    ],
-                  ),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              children: [
+                _buildHero(),
+                const SizedBox(height: 16),
+                _buildTiles(),
+                if (PlayHistory.items.isNotEmpty) _recentRow(),
+                const SizedBox(height: 16),
+                _selfHostCard(),
+                const SizedBox(height: 8),
+                if (_lastDevice != null) _lastDeviceCard(),
+                if (_devices.isEmpty)
+                  _emptyDevices(cs)
+                else ...[
+                  if (pairing.isNotEmpty)
+                    _sectionHeader(S.tr('待配对'), S.tr('首次使用需要输入电视上的配对码')),
+                  ...pairing.map(_deviceTile),
+                  if (connectable.isNotEmpty)
+                    _sectionHeader(S.tr('可直接连接'), S.tr('已配对过的设备')),
+                  ...connectable.map(_deviceTile),
+                ],
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  /// 两条主路径的直观入口：直连大屏 vs 源流解析·播放。
-  /// 下方是实用入口：自建配置（带探活状态）+ 最近播放直达。
-  /// 原「分发工作台」（选相册图/视频分享）已移除——没人会特意进
-  /// 本 App 分享相册内容；分发流程仍可从捕获结果与作品墙进入。
-  Widget _buildModeSelector() {
+  /// 极简 hero：原型标题 + 一行定位说明，不放与四宫格重复的按钮。
+  Widget _buildHero() {
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      padding: const EdgeInsets.only(top: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              S.tr('想把大屏画面存下来？'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+          Text(
+            S.tr('电视画面，一键到手机'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleLarge
+                ?.copyWith(fontSize: 19, fontWeight: FontWeight.w600),
           ),
-          Row(
-            children: [
-              Expanded(
-                child: _modeCard(
-                  icon: Icons.tv,
-                  color: Theme.of(context).colorScheme.primary,
-                  title: S.tr('截图 / 录屏'),
-                  subtitle: S.tr('连电视，抓当前画面'),
-                  onTap: _onDirectMode,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _modeCard(
-                  icon: Icons.link,
-                  color: const Color(0xFF3DDC97),
-                  title: S.tr('源流解析·播放'),
-                  subtitle: S.tr('贴链接或 M3U，解析播放'),
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const StreamPage()),
-                    );
-                    // 源流页可能新增/更新最近播放，回来刷新
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-            ],
+          const SizedBox(height: 6),
+          Text(
+            S.tr('零安装抓大屏 · 源流解析 · 包装推流'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12, color: theme.colorScheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 10),
-          _selfHostCard(),
-          if (PlayHistory.items.isNotEmpty) _recentRow(),
         ],
       ),
     );
   }
 
-  Widget _modeCard({
+  /// 四宫格（2×2）优先入口：抓大屏 / 源流解析 / 播单推流 / 磁力。
+  Widget _buildTiles() {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _tile(
+                icon: Icons.tv_outlined,
+                label: S.tr('抓大屏'),
+                subtitle: S.tr('截图 · 录像'),
+                onTap: _onDirectMode,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _tile(
+                icon: Icons.link,
+                label: S.tr('源流解析'),
+                subtitle: S.tr('贴链接即播'),
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const StreamPage()),
+                  );
+                  // 源流页可能新增/更新最近播放，回来刷新
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _tile(
+                icon: Icons.playlist_play,
+                label: S.tr('播单推流'),
+                subtitle: S.tr('无人直播'),
+                onTap: () {
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const LoopPushPage(),
+                  ));
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _tile(
+                icon: Icons.hub_outlined,
+                label: S.tr('磁力'),
+                subtitle: S.tr('边下边播'),
+                proBadge: true,
+                onTap: () {
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const MagnetPage(),
+                  ));
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _tile({
     required IconData icon,
-    required Color color,
-    required String title,
+    required String label,
     required String subtitle,
     required VoidCallback onTap,
+    bool proBadge = false,
   }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return Material(
-      color: color.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(12),
+      color: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 92),
           padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: cs.outlineVariant),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: color, size: 26),
+              Row(
+                children: [
+                  Icon(icon, size: 20, color: cs.onSurface),
+                  const Spacer(),
+                  if (proBadge)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: cs.inverseSurface,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Pro',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onInverseSurface,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 10),
-              Text(title,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge
+                    ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 2),
               Text(
                 subtitle,
-                style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(fontSize: 11, color: cs.onSurfaceVariant),
               ),
             ],
           ),
@@ -595,38 +678,71 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 无设备时的状态说明 + 扫描按钮（原空状态，收紧为卡片）。
+  Widget _emptyDevices(ColorScheme cs) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        children: [
+          Icon(Icons.tv_off_outlined, size: 40, color: cs.onSurfaceVariant),
+          const SizedBox(height: 12),
+          Text(
+            _status ?? S.tr('在电视上打开「无线调试」，然后点下方按钮扫描'),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12, color: cs.onSurfaceVariant, height: 1.5),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _scanning ? null : _scan,
+            icon: const Icon(Icons.wifi_find, size: 18),
+            label: Text(_scanning ? S.tr('搜索中…') : S.tr('开始搜索')),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 自建配置入口：显示解析后端配置与探活状态（不假装已连接）。
   Widget _selfHostCard() {
     final configured = ParseBackend.configured;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final (dotColor, status) = !configured
-        ? (Colors.grey, S.tr('未配置，点此看自建引导'))
+        ? (cs.onSurfaceVariant, S.tr('未配置，点此看自建引导'))
         : _checkingBackend
-            ? (Colors.orange, S.tr('正在检查连接…'))
+            ? (Colors.amber, S.tr('正在检查连接…'))
             : _backendOnline == true
                 ? (Colors.green, S.tr('已连接 · {u}', {'u': ParseBackend.url}))
                 : _backendOnline == false
                     ? (Colors.red, S.tr('连不上 · {u}', {'u': ParseBackend.url}))
-                    : (Colors.grey, ParseBackend.url);
+                    : (cs.onSurfaceVariant, ParseBackend.url);
     return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest
-          .withValues(alpha: 0.5),
-      borderRadius: BorderRadius.circular(12),
+      color: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: _openSelfHost,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: cs.outlineVariant),
+          ),
           child: Row(
             children: [
-              const Icon(Icons.dns_outlined, size: 24),
+              Icon(Icons.dns_outlined, size: 20, color: cs.onSurface),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(S.tr('自建配置'),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 15)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
                     Row(
                       children: [
@@ -642,7 +758,8 @@ class _HomePageState extends State<HomePage> {
                             status,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11, color: cs.onSurfaceVariant),
                           ),
                         ),
                       ],
@@ -653,10 +770,10 @@ class _HomePageState extends State<HomePage> {
               if (configured)
                 IconButton(
                   tooltip: S.tr('重新检查'),
-                  icon: const Icon(Icons.refresh, size: 20),
+                  icon: const Icon(Icons.refresh, size: 18),
                   onPressed: _checkingBackend ? null : _checkBackend,
                 ),
-              const Icon(Icons.chevron_right),
+              Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
             ],
           ),
         ),
@@ -667,22 +784,17 @@ class _HomePageState extends State<HomePage> {
   /// 最近播放横排（首页快捷）：点一下直达源流页续播，长按删除。
   Widget _recentRow() {
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 6),
-            child: Row(
-              children: [
-                Icon(Icons.history,
-                    size: 14,
-                    color: Theme.of(context).colorScheme.primary),
-                const SizedBox(width: 4),
-                Text(S.tr('最近播放'),
-                    style: Theme.of(context).textTheme.labelSmall),
-              ],
-            ),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(S.tr('最近播放'),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ),
           SizedBox(
             height: 36,
@@ -704,9 +816,7 @@ class _HomePageState extends State<HomePage> {
                   child: Chip(
                     avatar: const Icon(Icons.play_arrow, size: 16),
                     label: Text(
-                      label.length > 24
-                          ? '${label.substring(0, 24)}…'
-                          : label,
+                      label.length > 24 ? '${label.substring(0, 24)}…' : label,
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -737,27 +847,52 @@ class _HomePageState extends State<HomePage> {
 
   Widget _lastDeviceCard() {
     final d = _lastDevice!;
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      child: ListTile(
-        leading: const Icon(Icons.history, color: Colors.green),
-        title: Text(S.tr('快速连接 · {name}', {'name': d.name.isEmpty ? d.endpoint : d.name})),
-        subtitle: Text(d.endpoint),
-        onTap: () => _openDevice(AdbDevice(
-          name: d.name,
-          host: d.host,
-          port: d.port,
-          kind: 'connect',
-          service: 'saved',
-        )),
-        trailing: IconButton(
-          tooltip: S.tr('忘记此设备'),
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () async {
-            await _api.forgetDevice(d.key);
-            if (!mounted) return;
-            setState(() => _lastDevice = null);
-          },
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: ListTile(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            leading: Icon(Icons.history, size: 20, color: cs.onSurface),
+            title: Text(
+              S.tr('快速连接 · {name}',
+                  {'name': d.name.isEmpty ? d.endpoint : d.name}),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge
+                  ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(d.endpoint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(fontSize: 11, color: cs.onSurfaceVariant)),
+            onTap: () => _openDevice(AdbDevice(
+              name: d.name,
+              host: d.host,
+              port: d.port,
+              kind: 'connect',
+              service: 'saved',
+            )),
+            trailing: IconButton(
+              tooltip: S.tr('忘记此设备'),
+              icon: const Icon(Icons.delete_outline, size: 20),
+              onPressed: () async {
+                await _api.forgetDevice(d.key);
+                if (!mounted) return;
+                setState(() => _lastDevice = null);
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -765,32 +900,71 @@ class _HomePageState extends State<HomePage> {
 
   Widget _sectionHeader(String title, String subtitle) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleSmall),
-          Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context)
+                  .textTheme
+                  .labelLarge
+                  ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
       ),
     );
   }
 
   Widget _deviceTile(AdbDevice d) {
-    return ListTile(
-      leading: Icon(d.isPairing ? Icons.link : Icons.tv),
-      title: Text(d.displayName),
-      subtitle: Text('${d.endpoint} · ${d.service}'),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: _scanning
-          ? null
-          : () async {
-              if (d.isPairing) {
-                await _pairAndConnect(d);
-              } else {
-                _openDevice(d);
-              }
-            },
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: ListTile(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            leading: Icon(d.isPairing ? Icons.link : Icons.tv_outlined,
+                size: 20, color: cs.onSurface),
+            title: Text(d.displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge
+                    ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600)),
+            subtitle: Text('${d.endpoint} · ${d.service}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(fontSize: 11, color: cs.onSurfaceVariant)),
+            trailing:
+                Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+            onTap: _scanning
+                ? null
+                : () async {
+                    if (d.isPairing) {
+                      await _pairAndConnect(d);
+                    } else {
+                      _openDevice(d);
+                    }
+                  },
+          ),
+        ),
+      ),
     );
   }
 }
