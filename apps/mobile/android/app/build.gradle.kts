@@ -43,6 +43,7 @@ android {
         versionName = flutter.versionName
         // 包体精简：只打 arm64-v8a（CI 亦 --target-platform android-arm64）
         ndk {
+            abiFilters.clear()
             abiFilters += "arm64-v8a"
         }
     }
