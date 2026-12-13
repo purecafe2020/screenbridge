@@ -19,3 +19,15 @@ Kadb's Android pairing flow additionally depends on:
 
 A copy of the Apache License, Version 2.0 is included in the LICENSE file
 at the root of this repository.
+
+This product includes libtorrent (the BitTorrent engine also used by
+qBittorrent), statically linked into the sb_torrent bridge library:
+
+  libtorrent — https://github.com/arvidn/libtorrent
+  Copyright (c) 2003-2026 Arvid Norberg and contributors.
+  Licensed under the BSD 3-Clause License.
+
+libtorrent is built with Boost headers:
+
+  Boost C++ Libraries — https://www.boost.org
+  Licensed under the Boost Software License, Version 1.0.

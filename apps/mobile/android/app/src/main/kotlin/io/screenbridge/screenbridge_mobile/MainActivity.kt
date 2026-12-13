@@ -6,6 +6,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.screenbridge.screenbridge_mobile.adb.AdbBridge
+import io.screenbridge.screenbridge_mobile.magnet.MagnetForegroundService
 import io.screenbridge.screenbridge_mobile.media.MediaBridge
 import io.screenbridge.screenbridge_mobile.storage.StorageBridge
 import io.screenbridge.screenbridge_mobile.web.DouyinWebBridge
@@ -38,6 +39,12 @@ class MainActivity : AudioServiceActivity() {
 
         // 分享页 WebView 加载桥（抖音/通用平台/视频号：页面 JS 自行
         // 运行，Dart 侧提取播放地址；视频号另含元宝登录页入口）
+        // 磁力下载前台服务保活
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MagnetForegroundService.CHANNEL)
+            .setMethodCallHandler { call, result ->
+                MagnetForegroundService.handle(applicationContext, call, result)
+            }
+
         val wb = DouyinWebBridge(this)
         webBridge = wb
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DouyinWebBridge.CHANNEL)

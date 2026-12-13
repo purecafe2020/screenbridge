@@ -49,6 +49,16 @@ endfunction()
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
+# 内置磁力引擎（libtorrent 薄桥）：仅当 CI 预编译库就绪
+# （SB_LIBTORRENT_PREFIX 环境变量）时构建 sb_torrent.dll 并随包
+# 拷贝到 exe 同目录；本地无预编译库时跳过，App 如实提示未内置。
+if(DEFINED ENV{SB_LIBTORRENT_PREFIX} AND NOT "$ENV{SB_LIBTORRENT_PREFIX}" STREQUAL "")
+  set(SB_LIBTORRENT_PREFIX "$ENV{SB_LIBTORRENT_PREFIX}")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native/sb_torrent" sb_torrent_build)
+  install(TARGETS sb_torrent RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+          LIBRARY DESTINATION "${CMAKE_INSTALL_PREFIX}")
+endif()
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 

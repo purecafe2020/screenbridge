@@ -39,6 +39,32 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 包体精简：只打 arm64-v8a（CI 亦 --target-platform android-arm64）
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    // 内置磁力引擎（libtorrent 薄桥）：仅当 CI 预编译库就绪
+    // （SB_LIBTORRENT_PREFIX 环境变量）时才编原生库；本地无预编译
+    // 库时跳过，App 运行时如实提示引擎未内置，不假装可用。
+    val sbTorrentPrefix = System.getenv("SB_LIBTORRENT_PREFIX")
+    if (!sbTorrentPrefix.isNullOrEmpty()) {
+        externalNativeBuild {
+            cmake {
+                path = file("../../native/sb_torrent/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
+        defaultConfig {
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DSB_LIBTORRENT_PREFIX=$sbTorrentPrefix"
+                    arguments += "-DANDROID_STL=c++_static"
+                    cppFlags += "-Os"
+                }
+            }
+        }
     }
 
     buildTypes {

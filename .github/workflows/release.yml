@@ -64,6 +64,21 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
+      # 内置磁力引擎：精简预编译 libtorrent（缓存命中则秒过）。
+      # SB_LIBTORRENT_PREFIX 让 windows/CMakeLists 构建 sb_torrent.dll。
+      - name: Cache libtorrent (Windows)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sb-libtorrent-prefix
+          key: libtorrent-2.0.11-boost-1.86.0-windows-x64-minsizerel-v1
+      - name: Build libtorrent (Windows, lean)
+        shell: pwsh
+        env:
+          SB_LIBTORRENT_PREFIX: ${{ runner.temp }}\sb-libtorrent-prefix
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-libtorrent-windows.ps1
+          "SB_LIBTORRENT_PREFIX=$env:SB_LIBTORRENT_PREFIX" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build Windows app
         working-directory: apps/mobile
         run: flutter build windows --release
@@ -77,6 +92,11 @@ jobs:
           }
           Copy-Item "desktop/bridge/out/*" "$release/bridge/" -Recurse -Force
           Copy-Item "desktop/WINDOWS_README.txt" "$release/" -Force
+          if (Test-Path "$release/sb_torrent.dll") {
+            Write-Host ("sb_torrent.dll MB=" + [math]::Round((Get-Item "$release/sb_torrent.dll").Length/1MB, 2))
+          } else {
+            Write-Host "WARNING: sb_torrent.dll missing; magnet engine not bundled"
+          }
           Get-ChildItem "$release/bridge" | Select-Object Name, Length
 
       - name: Zip release
@@ -239,10 +259,29 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
+      # 内置磁力引擎：精简预编译 libtorrent arm64（缓存命中则秒过）。
+      # SB_LIBTORRENT_PREFIX 让 gradle externalNativeBuild 编 libsb_torrent.so。
+      - name: Cache libtorrent (Android)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sb-libtorrent-prefix
+          key: libtorrent-2.0.11-boost-1.86.0-android-arm64-minsizerel-v1
+      - name: Build libtorrent (Android, lean)
+        env:
+          SB_LIBTORRENT_PREFIX: ${{ runner.temp }}/sb-libtorrent-prefix
+        run: |
+          bash scripts/build-libtorrent-android.sh
+          echo "SB_LIBTORRENT_PREFIX=$SB_LIBTORRENT_PREFIX" >> "$GITHUB_ENV"
+
       - name: Build Android APK
         working-directory: apps/mobile
         # arm64 only: covers virtually all TVs/boxes/phones
         run: flutter build apk --release --target-platform android-arm64
+
+      - name: Report magnet engine size in APK
+        run: |
+          unzip -l apps/mobile/build/app/outputs/flutter-apk/app-release.apk | grep -E "sb_torrent|\.so" || true
+          ls -la apps/mobile/build/app/outputs/flutter-apk/app-release.apk
 
       - name: Stage APK + checksum
         if: startsWith(github.ref, 'refs/tags/v')

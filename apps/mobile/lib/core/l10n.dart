@@ -1327,6 +1327,18 @@ class S {
     '合并播放失败：{e}': 'Merged playback failed: {e}',
     '磁力任务、声音备选链与智能填充': 'Magnet tasks, audio fallback chain & smart fill',
     '磁力任务中心正式可用（注册版创建、查看免费）：贴你自己的磁力链接，经自建网关转交你自己的 qBittorrent 下载（首次合规确认，做种分享率 1.0/24 小时），选文件、看进度，已完成文件进媒体库播放；加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。': 'Magnet task center is live (Pro to create, free to view): paste your own magnet link and your gateway hands it to your own qBittorrent (one-time compliance confirmation, seeding ratio 1.0 / 24h); pick files, watch progress, play completed files from the library; adding to streaming playlists comes in a later version. When separate audio tracks (YouTube etc.) fail, playback automatically tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
+    // —— 内置磁力引擎（零配置，v0.23） ——
+    '服务器下载（高级）': 'Server download (advanced)',
+    '做种者': 'seeders',
+    '磁力下载中': 'Magnet downloading',
+    'ScreenBridge 正在下载你添加的磁力任务': 'ScreenBridge is downloading your magnet tasks',
+    '内置引擎本机下载、边下边播，无需自建服务器；只处理你自己粘贴的链接，文件只落本机。': 'Built-in engine downloads on this device and streams while downloading — no server needed. Only links you paste are handled; files stay on this device.',
+    '本机磁力文件占用 {s}（删任务时选「连文件一起删」可清理）': 'Magnet files on this device: {s} (delete a task with its files to clean up)',
+    '此安装包未内置磁力引擎（{e}）。请使用官方发布的 Android/Windows 包；其余功能不受影响。': 'This package does not bundle the magnet engine ({e}). Please use the official Android/Windows build; other features are unaffected.',
+    '磁力引擎启动失败（代码 {c}），其余功能不受影响。': 'Magnet engine failed to start (code {c}); other features are unaffected.',
+    '磁力链接无法解析，请确认链接完整。': 'Could not parse the magnet link; make sure it is complete.',
+    '磁力任务只下载你自己粘贴的链接，下载在本机进行、文件只落本机。\n\n· 只下载你有权获取的内容，版权责任自负；\n· 本工具不提供资源搜索、索引或推荐，也不内置任何来源；\n· 做种默认分享率 1.0 或 24 小时先到为准，达到自动停止。': 'Magnet tasks only download links you paste yourself, on this device; files stay on this device.\n\n· Only download content you have the right to obtain; copyright responsibility is yours;\n· This tool provides no resource search, index or recommendations, and has no built-in sources;\n· Seeding stops automatically at a 1.0 ratio or 24 hours, whichever comes first.',
+    '磁力任务中心正式可用（注册版创建、查看免费，零配置）：引擎内置本机下载、边下边播，不用自建服务器；贴你自己的磁力链接（首次合规确认，做种分享率 1.0/24 小时自动停），选文件、看进度，已完成文件进媒体库播放；网关+qBittorrent 保留为可选高级项，加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。': 'Magnet task center is live (Pro to create, free to view, zero config): the engine is built in — download on-device and stream while downloading, no server needed. Paste your own magnet link (one-time compliance confirmation; seeding auto-stops at ratio 1.0 / 24h), pick files, watch progress, play completed files from the library. Gateway + qBittorrent remains an optional advanced route; adding to streaming playlists comes later. When separate audio tracks (YouTube etc.) fail, playback tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
