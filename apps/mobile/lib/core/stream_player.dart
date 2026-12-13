@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'l10n.dart';
+import 'playback_probe.dart';
 import 'tls_ca.dart';
 
 /// 封装 media_kit 播放器：真正播放 HLS/IPTV 流，并从当前播放画面截图。
@@ -79,6 +80,7 @@ class StreamPlayer {
     Map<String, String>? audioHeaders,
     bool tlsVerify = true,
     PlaybackVariant variant = PlaybackVariant.normal,
+    PlaybackOptionOverrides overrides = const PlaybackOptionOverrides(),
   }) async {
     final gen = ++_openGen;
     lastVariant = variant;
@@ -106,8 +108,8 @@ class StreamPlayer {
       ...split.rest.keys,
     ];
     await _applyHeaderProperties(split);
-    await _applyDemuxerProperties(url, audioUrl);
-    await _applyPlaylistAndCacheProperties(url, audioUrl);
+    await _applyDemuxerProperties(url, audioUrl, overrides);
+    await _applyPlaylistAndCacheProperties(url, audioUrl, overrides);
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
@@ -199,19 +201,28 @@ class StreamPlayer {
   /// （空串复位会触发 Unknown lavf format，见纯函数注释）。
   bool _demuxerForcedHls = false;
 
-  Future<void> _applyDemuxerProperties(String url, String audioUrl) async {
+  Future<void> _applyDemuxerProperties(String url, String audioUrl,
+      [PlaybackOptionOverrides overrides =
+          const PlaybackOptionOverrides()]) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    for (final e in playbackDemuxerProperties(url,
-            previouslyForced: _demuxerForcedHls, audioUrl: audioUrl)
-        .entries) {
+    // 探针/修复阶梯覆盖：force=true 强制 hls（带自动恢复），
+    // force=false 明确不强制（上一文件强制靠 reset 恢复）。
+    final props = overrides.forceHlsDemuxer == true
+        ? const {
+            'demuxer-lavf-format': 'hls',
+            'reset-on-next-file': 'demuxer-lavf-format',
+          }
+        : overrides.forceHlsDemuxer == false
+            ? const <String, String>{}
+            : playbackDemuxerProperties(url,
+                previouslyForced: _demuxerForcedHls, audioUrl: audioUrl);
+    for (final e in props.entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
-    _demuxerForcedHls =
-        playbackDemuxerProperties(url, audioUrl: audioUrl)
-            .containsKey('demuxer-lavf-format');
+    _demuxerForcedHls = props.containsKey('demuxer-lavf-format');
   }
 
   /// 播放列表安全策略 + 磁盘缓存目录（每次 open 复位，
@@ -231,7 +242,9 @@ class StreamPlayer {
   static Future<String?>? _cacheDirFuture;
 
   Future<void> _applyPlaylistAndCacheProperties(
-      String url, String audioUrl) async {
+      String url, String audioUrl,
+      [PlaybackOptionOverrides overrides =
+          const PlaybackOptionOverrides()]) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     _cacheDirFuture ??= _ensureMpvCacheDir();
@@ -239,6 +252,10 @@ class StreamPlayer {
     final props = {
       ...playbackPlaylistProperties(url, audioUrl: audioUrl),
       ...playbackCacheProperties(cacheDir),
+      if (overrides.loadUnsafePlaylists != null)
+        'load-unsafe-playlists':
+            overrides.loadUnsafePlaylists! ? 'yes' : 'no',
+      if (overrides.cacheOnDisk == false) 'cache-on-disk': 'no',
     };
     for (final e in props.entries) {
       try {

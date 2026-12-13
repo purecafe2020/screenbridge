@@ -22,6 +22,7 @@ import '../core/magnet_client.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
+import '../core/playback_probe.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
 import '../core/record_schedule.dart';
@@ -120,6 +121,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 不能警告一闪而过又变回静默无声。
   String _audioWarning = '';
   final Set<PlaybackVariant> _variantsTried = {};
+  // 自动修复阶梯：失败分类 -> 修正选项重试，最多 3 次
+  final Set<RepairAction> _repairTried = {};
+  int _repairAttempts = 0;
+  PlaybackOptionOverrides _repairOverrides =
+      const PlaybackOptionOverrides();
   bool _recovering = false;
   bool _buffering = false;
   Duration _buffered = Duration.zero; // 已缓冲位置（缓冲进度条）
@@ -673,6 +679,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _audioAltClientTried = false;
         _audioBackendTried = false;
         _variantsTried.clear();
+        _repairTried.clear();
+        _repairAttempts = 0;
+        _repairOverrides = const PlaybackOptionOverrides();
       }
     });
     _armWatchdog();
@@ -738,6 +747,27 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           mergeDiagnostic = merged.diagnostic;
         }
       }
+      // 播放探针：首字节分类喂选项（清单强制 demuxer、
+      // MP4 明确不强制、HTML 错误页如实警告），探针失败
+      // 不拖垮播放。本地合并产物/本机代理不探。
+      var overrides = _repairOverrides;
+      if (shouldProbePlaybackUrl(playUrl)) {
+        final probe = await probePlaybackUrl(playUrl,
+            headers: c.headers.isEmpty ? null : c.headers);
+        if (!mounted) return;
+        if (probe.kind == ProbeContentKind.hlsPlaylist) {
+          overrides = overrides.merge(
+              const PlaybackOptionOverrides(forceHlsDemuxer: true));
+        } else if (probe.kind == ProbeContentKind.mp4 ||
+            probe.kind == ProbeContentKind.ts) {
+          overrides = overrides.merge(
+              const PlaybackOptionOverrides(forceHlsDemuxer: false));
+        } else if (probe.kind == ProbeContentKind.htmlError) {
+          _audioWarning = S.tr(
+              '探针发现播放地址返回的是错误页（{s}），地址可能已过期，失败将自动重新解析。',
+              {'s': probe.summary});
+        }
+      }
       final audioOk = await player.open(
         playUrl,
         headers: c.headers.isEmpty ? null : c.headers,
@@ -745,6 +775,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         audioHeaders: c.audioHeaders.isEmpty ? null : c.audioHeaders,
         tlsVerify: tlsVerify,
         variant: variant,
+        overrides: overrides,
       );
       await player.play();
       if (!mounted) return;
@@ -1173,6 +1204,50 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           url: url,
           separateAudio: channel.hasSeparateAudio,
           group: channel.group));
+      return;
+    }
+    // 自动修复阶梯：分类 mpv 错误+日志，修正选项重试（≤3 次）。
+    // TLS/403/重解析已有专用路径，只处理选项类修复。
+    final failureKind = classifyMpvFailure(
+        '$error\n${(_player?.recentLogLines ?? const []).join('\n')}');
+    final repair = nextRepairAction(failureKind,
+        tried: _repairTried, attempts: _repairAttempts);
+    if (repair != null &&
+        repair != RepairAction.tlsRetry &&
+        repair != RepairAction.variantRetry &&
+        repair != RepairAction.reResolve) {
+      _repairTried.add(repair);
+      _repairAttempts++;
+      _repairOverrides = _repairOverrides.merge(switch (repair) {
+        RepairAction.unsafePlaylists =>
+          const PlaybackOptionOverrides(loadUnsafePlaylists: true),
+        RepairAction.forceHlsDemuxer =>
+          const PlaybackOptionOverrides(forceHlsDemuxer: true),
+        RepairAction.clearDemuxer =>
+          const PlaybackOptionOverrides(forceHlsDemuxer: false),
+        RepairAction.cacheOff =>
+          const PlaybackOptionOverrides(cacheOnDisk: false),
+        _ => const PlaybackOptionOverrides(),
+      });
+      _recovering = true;
+      setState(() {
+        _stage = PlaybackStage.connecting;
+        _status = S.tr('播放失败，正在自动修复重试（第 {n}/3 次：{a}）…', {
+          'n': '$_repairAttempts',
+          'a': switch (repair) {
+            RepairAction.unsafePlaylists => S.tr('放行清单跨主机地址'),
+            RepairAction.forceHlsDemuxer => S.tr('按 HLS 清单打开'),
+            RepairAction.clearDemuxer => S.tr('清除清单格式强制'),
+            RepairAction.cacheOff => S.tr('关闭磁盘缓存'),
+            _ => S.tr('修正播放选项'),
+          },
+        });
+      });
+      try {
+        await _selectChannel(channel, keepRecovery: true);
+      } finally {
+        _recovering = false;
+      }
       return;
     }
     // 容器格式识别失败（如 YouTube HLS 清单被误探成 mp4）：

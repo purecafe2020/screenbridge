@@ -252,6 +252,15 @@ class S {
         'Playback failed: {kind}{stage} ({type}, {host}). Diagnostics: {raw}',
     '证书校验失败，正在仅对本次播放跳过证书校验重试…':
         'Certificate check failed; retrying this playback only without certificate verification…',
+    '播放失败，正在自动修复重试（第 {n}/3 次：{a}）…':
+        'Playback failed, auto-repair retry ({n}/3: {a})…',
+    '放行清单跨主机地址': 'allow cross-host playlist URLs',
+    '按 HLS 清单打开': 'open as HLS playlist',
+    '清除清单格式强制': 'clear forced playlist format',
+    '关闭磁盘缓存': 'disable disk cache',
+    '修正播放选项': 'fix playback options',
+    '探针发现播放地址返回的是错误页（{s}），地址可能已过期，失败将自动重新解析。':
+        'Probe found the playback URL returns an error page ({s}); it may have expired and will be re-resolved on failure.',
     '（含跳过证书校验重试仍失败）':
         ' (still failed after retrying without certificate verification)',
     '（已带内置 CA 证书包仍失败）':

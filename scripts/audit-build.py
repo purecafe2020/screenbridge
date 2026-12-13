@@ -322,11 +322,21 @@ def audit_stream_player():
         "'demuxer-lavf-format': ''" not in text
         and "'reset-on-next-file': 'demuxer-lavf-format'" in text,
     )
+    # 空串复位白名单：只有 referrer/http-proxy 允许写空串
+    # （mpv 语义=无 referrer/无代理，已真机验证）；其余属性
+    # 空串复位一律禁止（demuxer-lavf-format 空串曾致全挂）。
+    empty_resets = set(re.findall(r"'([a-z0-9-]+)':\s*(?:proxy \?\? )?''", text))
+    empty_resets |= set(re.findall(r"setProperty\('([a-z0-9-]+)', [^)]*\?\? ''\)", text))
+    check(
+        "stream_player: empty-string resets only referrer/http-proxy",
+        empty_resets <= {"referrer", "http-proxy"},
+        f"found={sorted(empty_resets)}",
+    )
     check(
         "stream_player: playlist/cache props applied before player.open",
-        text.find("_applyPlaylistAndCacheProperties(url, audioUrl)")
+        text.find("_applyPlaylistAndCacheProperties(url, audioUrl")
         < text.find("await player.open(")
-        and text.find("_applyPlaylistAndCacheProperties(url, audioUrl)") != -1,
+        and text.find("_applyPlaylistAndCacheProperties(url, audioUrl") != -1,
     )
 
 
