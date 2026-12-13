@@ -81,7 +81,14 @@ jobs:
 
       - name: Build Windows app
         working-directory: apps/mobile
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          flutter build windows --release 2>&1 | Tee-Object build-windows.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "=== link/compile errors (grep) ==="
+            Select-String -Path build-windows.log -Pattern "error LNK|error C[0-9]+|fatal error" | Select-Object -First 40
+            exit $LASTEXITCODE
+          }
 
       - name: Bundle bridge next to the exe
         shell: pwsh

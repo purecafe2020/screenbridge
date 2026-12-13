@@ -269,7 +269,7 @@ char* sb_list_json() {
     double ratio = st.all_time_download > 0
                        ? double(st.all_time_upload) / st.all_time_download
                        : 0.0;
-    char num[512];
+    char num[1024];
     std::snprintf(
         num, sizeof(num),
         "{\"id\":%d,\"name\":\"%s\",\"state\":\"%s\",\"progress\":%.6f,"
@@ -278,8 +278,9 @@ char* sb_list_json() {
         "\"hasMetadata\":%s,\"seedingTime\":%lld,\"error\":\"%s\"}",
         t.id, json_escape(st.name).c_str(), state_name(st, t.user_paused),
         double(st.progress), (long long)st.total_wanted,
-        (long long)st.total_wanted_done, st.download_payload_rate,
-        st.upload_payload_rate, eta, ratio, st.num_seeds, st.num_peers,
+        (long long)st.total_wanted_done, (int)st.download_payload_rate,
+        (int)st.upload_payload_rate, (long long)eta, (double)ratio,
+        (int)st.num_seeds, (int)st.num_peers,
         st.has_metadata ? "true" : "false",
         (long long)st.seeding_time.count(),
         json_escape(st.errc ? st.errc.message() : "").c_str());

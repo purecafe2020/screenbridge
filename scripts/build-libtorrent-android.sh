@@ -73,7 +73,7 @@ for d in "libtorrent-rasterbar-${LIBTORRENT_VERSION}" "libtorrent-${LIBTORRENT_V
 done
 if [ -z "$SRC" ]; then
   fetch "https://github.com/arvidn/libtorrent/releases/download/v${LIBTORRENT_VERSION}/libtorrent-rasterbar-${LIBTORRENT_VERSION}.tar.gz" libtorrent.tar.gz
-  tar tzf libtorrent.tar.gz | head -5
+  tar tzf libtorrent.tar.gz > /tmp/tar-list.txt; head -5 /tmp/tar-list.txt
   tar xzf libtorrent.tar.gz
   for d in "libtorrent-rasterbar-${LIBTORRENT_VERSION}" "libtorrent-${LIBTORRENT_VERSION}"; do
     [ -d "$d" ] && SRC="$d" && break
@@ -103,7 +103,7 @@ cmake -S "$SRC" -B build-android -G Ninja \
   -Ddht=ON
 cmake --build build-android -j"$(nproc)" --verbose
 cmake --install build-android
-ls -laR "$PREFIX/lib" | head -40
+ls -laR "$PREFIX/lib" > /tmp/lib-list.txt; head -40 /tmp/lib-list.txt
 test -f "$PREFIX/lib/libtorrent-rasterbar.a"
 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
   --strip-unneeded "$PREFIX/lib/libtorrent-rasterbar.a" || true
