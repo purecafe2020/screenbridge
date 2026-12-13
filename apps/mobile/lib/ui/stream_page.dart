@@ -18,6 +18,7 @@ import '../core/hls_playlist.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
+import '../core/magnet_client.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
@@ -38,6 +39,7 @@ import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'live_push_page.dart';
+import 'magnet_page.dart';
 import 'share_flow.dart';
 import 'video_trim_page.dart';
 import 'yuanbao_login_page.dart';
@@ -485,6 +487,15 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ];
 
   Future<void> _parse({bool afterYuanbaoLogin = false}) async {
+    // 磁力链接自动识别：转到磁力任务中心走添加流程
+    // （合规确认与注册版门控在任务中心内，不在此绕过）。
+    final magnet = extractMagnetLink(_urlCtrl.text);
+    if (magnet != null) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => MagnetPage(initialMagnet: magnet),
+      ));
+      return;
+    }
     // 粘贴的是整段分享文案（带标题汉字）时，先自动截出网址本体并回填，
     // 不再让用户自己从文案里抠链接
     final url = extractFirstUrl(_urlCtrl.text);

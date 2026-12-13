@@ -77,8 +77,6 @@ class YtdlpPickTest(unittest.TestCase):
         self.assertIsNone(pick_ytdlp_stream(info))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class HlsFallbackTest(unittest.TestCase):
@@ -210,3 +208,275 @@ class DrmPlatformTest(unittest.TestCase):
         self.assertIn("地区限制", classify_ytdlp_error(
             "국내에서만 시청 가능합니다"))
         self.assertIn("登录态", classify_ytdlp_error("ログインが必要です"))
+
+# ---------------------------------------------------------------------------
+# 磁力 P1：qBittorrent 全 mock（注入 transport，不走真实网络），
+# HTTP 层用本地回环临时端口验证路由/Range/错误形态。
+# ---------------------------------------------------------------------------
+
+import base64 as _b64
+import json as _json
+import os as _os
+import tempfile as _tempfile
+import threading as _threading
+import urllib.error as _urlerr
+import urllib.request as _urlreq
+from http.server import ThreadingHTTPServer as _Server
+
+import gateway as _gw
+
+_HASH = "0123456789abcdef0123456789abcdef01234567"
+_MAGNET = f"magnet:?xt=urn:btih:{_HASH}&dn=test"
+
+
+class FakeQbit:
+    """记录所有调用的假 qBittorrent transport。"""
+
+    def __init__(self, login_ok=True, unreachable=False):
+        self.calls = []
+        self.login_ok = login_ok
+        self.unreachable = unreachable
+
+    def __call__(self, method, url, form, headers):
+        self.calls.append((method, url, form, headers))
+        if self.unreachable:
+            raise OSError("connection refused")
+        if url.endswith("/api/v2/auth/login"):
+            if not self.login_ok:
+                return 200, {}, b"Fails."
+            return 200, {"Set-Cookie": "SID=fakesession; HttpOnly"}, b"Ok."
+        if url.endswith("/api/v2/torrents/info"):
+            return 200, {}, _json.dumps([{
+                "hash": _HASH, "name": "movie", "state": "downloading",
+                "progress": 0.5, "size": 1000, "downloaded": 500,
+                "dlspeed": 100, "upspeed": 10, "eta": 5, "ratio": 0.1,
+                "num_seeds": 3, "num_leechs": 1, "category": "screenbridge",
+                "save_path": "/downloads", "added_on": 1, "completion_on": 0,
+            }]).encode()
+        if "/api/v2/torrents/files" in url:
+            return 200, {}, _json.dumps([
+                {"index": 0, "name": "movie.mkv", "size": 900,
+                 "progress": 0.5, "priority": 1, "availability": 1.0},
+                {"index": 1, "name": "readme.txt", "size": 100,
+                 "progress": 0.0, "priority": 0, "availability": 1.0},
+            ]).encode()
+        return 200, {}, b""
+
+
+class MagnetPureTest(unittest.TestCase):
+    def test_extract_and_hash_hex(self):
+        text = f"【标题】{_MAGNET} 复制打开"
+        self.assertEqual(_gw.extract_magnet(text), _MAGNET)
+        self.assertEqual(_gw.magnet_info_hash(_MAGNET), _HASH)
+
+    def test_base32_hash(self):
+        b32 = _b64.b32encode(bytes.fromhex(_HASH)).decode().rstrip("=")
+        self.assertEqual(len(b32), 32)
+        self.assertEqual(
+            _gw.magnet_info_hash(f"magnet:?xt=urn:btih:{b32}"), _HASH)
+
+    def test_invalid_magnet(self):
+        self.assertIsNone(_gw.extract_magnet("magnet:?xt=urn:btih:xyz"))
+        self.assertIsNone(_gw.magnet_info_hash("https://example.com/x"))
+
+    def test_parse_range(self):
+        self.assertIsNone(_gw.parse_range("", 100))
+        self.assertEqual(_gw.parse_range("bytes=0-9", 100), (0, 9))
+        self.assertEqual(_gw.parse_range("bytes=90-", 100), (90, 99))
+        self.assertEqual(_gw.parse_range("bytes=-10", 100), (90, 99))
+        self.assertEqual(_gw.parse_range("bytes=0-9999", 100), (0, 99))
+        for bad in ("bytes=100-", "bytes=50-40", "bytes=0-1,3-4", "junk"):
+            with self.assertRaises(_gw.MagnetError) as cm:
+                _gw.parse_range(bad, 100)
+            self.assertEqual(cm.exception.status, 416)
+
+
+class MagnetGatewayHttpTest(unittest.TestCase):
+    """回环 HTTP 集成：monkeypatch 网关全局配置与 qBittorrent 客户端。"""
+
+    def setUp(self):
+        self.tmp = _tempfile.mkdtemp()
+        with open(_os.path.join(self.tmp, "movie.mkv"), "wb") as f:
+            f.write(b"0123456789" * 10)  # 100 字节
+        _os.makedirs(_os.path.join(self.tmp, "sub"))
+        with open(_os.path.join(self.tmp, "sub", "ep.mp4"), "wb") as f:
+            f.write(b"x" * 10)
+        with open(_os.path.join(self.tmp, "skip.part"), "wb") as f:
+            f.write(b"x")
+        self.fake = FakeQbit()
+        self._saved = (_gw.QBIT_URL, _gw.QBIT_USER, _gw.QBIT_PASS,
+                       _gw.MAGNET_DOWNLOAD_DIR, _gw._qbit_client)
+        _gw.QBIT_URL = "http://qbit.local:8081"
+        _gw.QBIT_USER = "admin"
+        _gw.QBIT_PASS = "secret"
+        _gw.MAGNET_DOWNLOAD_DIR = self.tmp
+        _gw._qbit_client = _gw.QbitClient(
+            _gw.QBIT_URL, _gw.QBIT_USER, _gw.QBIT_PASS,
+            transport=self.fake)
+        _gw._health_cache.update({"at": 0.0, "magnet": None})
+        self.server = _Server(("127.0.0.1", 0), _gw.Handler)
+        self.port = self.server.server_address[1]
+        self.thread = _threading.Thread(target=self.server.serve_forever,
+                                         daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        (_gw.QBIT_URL, _gw.QBIT_USER, _gw.QBIT_PASS,
+         _gw.MAGNET_DOWNLOAD_DIR, _gw._qbit_client) = self._saved
+
+    def _req(self, method, path, body=None, headers=None):
+        data = _json.dumps(body).encode() if body is not None else None
+        req = _urlreq.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data,
+            method=method,
+            headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with _urlreq.urlopen(req, timeout=5) as res:
+                return res.status, dict(res.headers.items()), res.read()
+        except _urlerr.HTTPError as e:
+            return e.code, dict(e.headers.items()), e.read()
+
+    def test_add_sets_sequential_and_share_limits(self):
+        status, _h, body = self._req("POST", "/magnet/add",
+                                     {"magnet": _MAGNET})
+        self.assertEqual(status, 200)
+        self.assertEqual(_json.loads(body)["data"]["hash"], _HASH)
+        add = [c for c in self.fake.calls
+               if c[1].endswith("/torrents/add")][0]
+        self.assertEqual(add[2]["sequentialDownload"], "true")
+        self.assertEqual(add[2]["firstLastPiecePrioritized"], "true")
+        self.assertEqual(add[2]["paused"], "true")
+        limits = [c for c in self.fake.calls
+                  if c[1].endswith("/torrents/setShareLimits")][0]
+        self.assertEqual(limits[2]["ratioLimit"], "1.0")
+        self.assertEqual(limits[2]["seedingTimeLimit"], "1440")
+        # 登录 cookie 被后续请求带上，凭据不出现在响应里
+        self.assertIn("SID=fakesession", add[3].get("Cookie", ""))
+        self.assertNotIn(b"secret", body)
+
+    def test_add_invalid_magnet_400(self):
+        status, _h, body = self._req("POST", "/magnet/add",
+                                     {"magnet": "https://example.com"})
+        self.assertEqual(status, 400)
+        self.assertEqual(_json.loads(body)["error"], "invalid_magnet")
+
+    def test_list_and_files(self):
+        status, _h, body = self._req("GET", "/magnet/list")
+        self.assertEqual(status, 200)
+        task = _json.loads(body)["data"][0]
+        self.assertEqual(task["name"], "movie")
+        self.assertEqual(task["dlspeed"], 100)
+        status, _h, body = self._req("GET", f"/magnet/files?hash={_HASH}")
+        data = _json.loads(body)["data"]
+        self.assertTrue(data["ready"])
+        self.assertEqual(data["files"][1]["priority"], 0)
+
+    def test_control_actions(self):
+        for action, endpoint, form_key, form_val in (
+            ("pause", "/torrents/pause", "hashes", _HASH),
+            ("resume", "/torrents/resume", "hashes", _HASH),
+            ("delete", "/torrents/delete", "deleteFiles", "false"),
+            ("deleteFiles", "/torrents/delete", "deleteFiles", "true"),
+        ):
+            status, _h, _b = self._req(
+                "POST", "/magnet/control",
+                {"hash": _HASH, "action": action})
+            self.assertEqual(status, 200, action)
+            call = [c for c in self.fake.calls
+                    if c[1].endswith(endpoint)][-1]
+            self.assertEqual(call[2][form_key], form_val)
+        status, _h, _b = self._req(
+            "POST", "/magnet/control",
+            {"hash": _HASH, "action": "filePrio",
+             "fileIds": [1], "priority": 0})
+        self.assertEqual(status, 200)
+        call = [c for c in self.fake.calls
+                if c[1].endswith("/torrents/filePrio")][0]
+        self.assertEqual(call[2], {"hash": _HASH, "id": "1",
+                                   "priority": "0"})
+
+    def test_library_list_and_range(self):
+        status, _h, body = self._req("GET", "/library/list")
+        items = _json.loads(body)["data"]
+        names = {i["name"] for i in items}
+        self.assertEqual(names, {"movie.mkv", "ep.mp4"})  # .part 不进库
+        movie = [i for i in items if i["name"] == "movie.mkv"][0]
+        status, headers, body = self._req(
+            "GET", f"/library/file/{movie['id']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), 100)
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        status, headers, body = self._req(
+            "GET", f"/library/file/{movie['id']}",
+            headers={"Range": "bytes=10-19"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, b"0123456789")
+        self.assertEqual(headers.get("Content-Range"), "bytes 10-19/100")
+        status, _h, body = self._req(
+            "GET", f"/library/file/{movie['id']}",
+            headers={"Range": "bytes=-5"})
+        self.assertEqual((status, body), (206, b"56789"))
+        status, headers, _b = self._req(
+            "GET", f"/library/file/{movie['id']}",
+            headers={"Range": "bytes=1000-"})
+        self.assertEqual(status, 416)
+        self.assertEqual(headers.get("Content-Range"), "bytes */100")
+
+    def test_library_traversal_rejected(self):
+        evil = _gw.library_id_for("../etc/passwd")
+        status, _h, body = self._req("GET", f"/library/file/{evil}")
+        self.assertEqual(status, 403)
+        self.assertEqual(_json.loads(body)["error"], "invalid_id")
+        abs_evil = _gw.library_id_for("/etc/passwd")
+        status, _h, _b = self._req("GET", f"/library/file/{abs_evil}")
+        self.assertIn(status, (403, 404))
+
+    def test_health_extended(self):
+        # 探活走独立客户端；把 QbitClient 换成注入 fake 的工厂验证形态
+        orig = _gw.QbitClient
+        _gw.QbitClient = lambda *a, **k: orig(
+            *a, transport=self.fake,
+            **{k2: v for k2, v in k.items() if k2 != "transport"})
+        try:
+            status, _h, body = self._req("GET", "/health")
+        finally:
+            _gw.QbitClient = orig
+        magnet = _json.loads(body)["magnet"]
+        self.assertTrue(magnet["configured"])
+        self.assertTrue(magnet["qbitReachable"])
+        self.assertTrue(magnet["qbitAuthOk"])
+        self.assertIsNotNone(magnet["diskFreeBytes"])
+
+    def test_auth_failed(self):
+        _gw._qbit_client = _gw.QbitClient(
+            _gw.QBIT_URL, _gw.QBIT_USER, "wrong",
+            transport=FakeQbit(login_ok=False))
+        status, _h, body = self._req("GET", "/magnet/list")
+        self.assertEqual(status, 502)
+        payload = _json.loads(body)
+        self.assertEqual(payload["error"], "auth_failed")
+        self.assertIn("QBIT_PASS", payload["guidance"])
+
+    def test_unreachable(self):
+        _gw._qbit_client = _gw.QbitClient(
+            _gw.QBIT_URL, _gw.QBIT_USER, _gw.QBIT_PASS,
+            transport=FakeQbit(unreachable=True))
+        status, _h, body = self._req("GET", "/magnet/list")
+        self.assertEqual(status, 502)
+        self.assertEqual(_json.loads(body)["error"], "unreachable")
+
+    def test_not_configured(self):
+        _gw.QBIT_URL = ""
+        _gw.QBIT_USER = ""
+        _gw._qbit_client = None
+        status, _h, body = self._req("POST", "/magnet/add",
+                                     {"magnet": _MAGNET})
+        self.assertEqual(status, 503)
+        payload = _json.loads(body)
+        self.assertEqual(payload["error"], "not_configured")
+        self.assertIn("QBIT_URL", payload["guidance"])
+
+
+if __name__ == "__main__":
+    unittest.main()
