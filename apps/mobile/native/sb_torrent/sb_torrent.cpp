@@ -269,6 +269,18 @@ char* sb_list_json() {
     double ratio = st.all_time_download > 0
                        ? double(st.all_time_upload) / st.all_time_download
                        : 0.0;
+    // 先落变量再格式化：避免临时 string 的 c_str() 与可变参数
+    // 类型/个数对不齐（MSVC C4477/C4473）。
+    const std::string name = json_escape(st.name);
+    const char* state = state_name(st, t.user_paused);
+    const char* has_metadata = st.has_metadata ? "true" : "false";
+    const std::string error =
+        json_escape(st.errc ? st.errc.message() : std::string());
+    // libtorrent 2.0（deprecated-functions=OFF / ABI 3）已移除
+    // torrent_status::seeding_time，替代字段是 seeding_duration
+    //（lt::seconds，累计做种秒数，含 resume 恢复）。
+    const long long seeding_time =
+        static_cast<long long>(st.seeding_duration.count());
     char num[1024];
     std::snprintf(
         num, sizeof(num),
@@ -276,14 +288,14 @@ char* sb_list_json() {
         "\"size\":%lld,\"downloaded\":%lld,\"dl\":%d,\"ul\":%d,"
         "\"eta\":%lld,\"ratio\":%.4f,\"seeds\":%d,\"peers\":%d,"
         "\"hasMetadata\":%s,\"seedingTime\":%lld,\"error\":\"%s\"}",
-        t.id, json_escape(st.name).c_str(), state_name(st, t.user_paused),
-        double(st.progress), (long long)st.total_wanted,
-        (long long)st.total_wanted_done, (int)st.download_payload_rate,
-        (int)st.upload_payload_rate, (long long)eta, (double)ratio,
-        (int)st.num_seeds, (int)st.num_peers,
-        st.has_metadata ? "true" : "false",
-        (long long)st.seeding_time.count(),
-        json_escape(st.errc ? st.errc.message() : "").c_str());
+        t.id, name.c_str(), state, static_cast<double>(st.progress),
+        static_cast<long long>(st.total_wanted),
+        static_cast<long long>(st.total_wanted_done),
+        static_cast<int>(st.download_payload_rate),
+        static_cast<int>(st.upload_payload_rate),
+        static_cast<long long>(eta), ratio,
+        static_cast<int>(st.num_seeds), static_cast<int>(st.num_peers),
+        has_metadata, seeding_time, error.c_str());
     out += num;
   }
   out += "]";
@@ -311,12 +323,12 @@ char* sb_files_json(int id) {
     int prio = (i < (int)prios.size() && prios[i] != lt::dont_download)
                    ? 1
                    : 0;
-    char num[256];
+    const std::string name = json_escape(fs.file_path(idx));
+    char num[1024];
     std::snprintf(num, sizeof(num),
                   "{\"index\":%d,\"name\":\"%s\",\"size\":%lld,"
                   "\"progress\":%.6f,\"priority\":%d}",
-                  i, json_escape(fs.file_path(idx)).c_str(),
-                  (long long)size, p, prio);
+                  i, name.c_str(), static_cast<long long>(size), p, prio);
     out += num;
   }
   out += "]}";
