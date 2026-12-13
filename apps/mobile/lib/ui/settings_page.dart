@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/app_theme.dart';
 import '../core/background_audio.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
@@ -48,8 +49,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'open'),
-            child: Text(
-                Platform.isWindows ? S.tr('打开文件夹') : S.tr('复制路径')),
+            child: Text(Platform.isWindows ? S.tr('打开文件夹') : S.tr('复制路径')),
           ),
           if (Updater.isCustomDir)
             SimpleDialogOption(
@@ -105,8 +105,7 @@ class _SettingsPageState extends State<SettingsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(S.tr('应用内部目录（默认）')),
-                Text(defPath,
-                    style: Theme.of(ctx).textTheme.bodySmall),
+                Text(defPath, style: Theme.of(ctx).textTheme.bodySmall),
               ],
             ),
           ),
@@ -117,8 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(S.tr('手机存储（应用目录）')),
-                  Text(extPath,
-                      style: Theme.of(ctx).textTheme.bodySmall),
+                  Text(extPath, style: Theme.of(ctx).textTheme.bodySmall),
                 ],
               ),
             ),
@@ -157,8 +155,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('激活'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.tr('取消'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.tr('激活'))),
         ],
       ),
     );
@@ -224,7 +226,8 @@ class _SettingsPageState extends State<SettingsPage> {
               },
               child: Text(S.tr('恢复默认')),
             ),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
             FilledButton(
               onPressed: () async {
                 final nav = Navigator.of(ctx);
@@ -264,10 +267,15 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(S.tr('保存位置')),
-        content: Text(S.tr('当前：{n}。要改回系统相册吗？', {'n': SaveLocation.displayName})),
+        content:
+            Text(S.tr('当前：{n}。要改回系统相册吗？', {'n': SaveLocation.displayName})),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('改回相册'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.tr('取消'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.tr('改回相册'))),
         ],
       ),
     );
@@ -298,7 +306,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              S.tr('兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。'),
+              S.tr(
+                  '兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 4),
@@ -322,7 +331,8 @@ class _SettingsPageState extends State<SettingsPage> {
             },
             child: Text(S.tr('清除')),
           ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
           FilledButton(
             onPressed: () async {
               final nav = Navigator.of(ctx);
@@ -358,15 +368,59 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(S.tr('语言 / Language'), style: Theme.of(context).textTheme.labelLarge),
+                  Text(S.tr('语言 / Language'),
+                      style: Theme.of(context).textTheme.labelLarge),
                   const SizedBox(height: 8),
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(value: 'zh', label: Text('中文'), icon: Icon(Icons.translate)),
-                      ButtonSegment(value: 'en', label: Text('English'), icon: Icon(Icons.language)),
+                      ButtonSegment(
+                          value: 'zh',
+                          label: Text('中文'),
+                          icon: Icon(Icons.translate)),
+                      ButtonSegment(
+                          value: 'en',
+                          label: Text('English'),
+                          icon: Icon(Icons.language)),
                     ],
                     selected: {S.lang},
                     onSelectionChanged: (v) => S.setLang(v.first),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 外观（默认浅色，可切深色 / 跟随系统；选择持久化，见 ThemePrefs）
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.tr('外观'),
+                      style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ThemeChoice>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: ThemeChoice.system,
+                        label: Text(S.tr('跟随系统')),
+                        icon: const Icon(Icons.brightness_auto_outlined),
+                      ),
+                      ButtonSegment(
+                        value: ThemeChoice.light,
+                        label: Text(S.tr('浅色')),
+                        icon: const Icon(Icons.light_mode_outlined),
+                      ),
+                      ButtonSegment(
+                        value: ThemeChoice.dark,
+                        label: Text(S.tr('深色')),
+                        icon: const Icon(Icons.dark_mode_outlined),
+                      ),
+                    ],
+                    selected: {ThemePrefs.choice},
+                    onSelectionChanged: (v) => ThemePrefs.set(v.first),
                   ),
                 ],
               ),
@@ -380,7 +434,9 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Row(
                 children: [
                   Icon(
-                    License.current == License.pro ? Icons.verified : Icons.person_outline,
+                    License.current == License.pro
+                        ? Icons.verified
+                        : Icons.person_outline,
                     color: License.current == License.pro ? Colors.green : null,
                   ),
                   const SizedBox(width: 12),
@@ -388,7 +444,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(License.statusText(), style: Theme.of(context).textTheme.titleSmall),
+                        Text(License.statusText(),
+                            style: Theme.of(context).textTheme.titleSmall),
                         Text(S.tr('个人学习研究免费使用；商用需授权'),
                             style: Theme.of(context).textTheme.bodySmall),
                         if (License.current == License.pro)
@@ -396,7 +453,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
                               S.tr('已绑定本机，卸载重装不影响；可在手机+平板共 2 台设备使用'),
-                              style: Theme.of(context).textTheme.bodySmall
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
                                   ?.copyWith(color: Colors.green),
                             ),
                           ),
@@ -404,7 +463,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                   if (License.current != License.pro)
-                    TextButton(onPressed: _enterLicense, child: Text(S.tr('激活'))),
+                    TextButton(
+                        onPressed: _enterLicense, child: Text(S.tr('激活'))),
                 ],
               ),
             ),
@@ -444,7 +504,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       leading: const Icon(Icons.workspace_premium_outlined),
                       title: Text(S.tr('开通解析会员（Pro）')),
                       subtitle: Text(
-                          '${S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')} · ${S.tr('一次性买断 {p}', {'p': Pricing.buyoutShort})}'),
+                          '${S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')} · ${S.tr('一次性买断 {p}', {
+                            'p': Pricing.buyoutShort
+                          })}'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _enterLicense,
                     ),
@@ -588,7 +650,8 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text(Support.email),
               trailing: const Icon(Icons.copy_outlined, size: 18),
               onTap: () async {
-                await Clipboard.setData(const ClipboardData(text: Support.email));
+                await Clipboard.setData(
+                    const ClipboardData(text: Support.email));
                 if (mounted) _snack(S.tr('客服邮箱已复制'));
               },
             ),

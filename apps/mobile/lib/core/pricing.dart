@@ -10,8 +10,9 @@ class Pricing {
   static const String domesticCny = '99.99';
   static const String overseasUsd = '19.99';
 
-  /// 按界面语言显示对应市场的价格：中文界面 → 国内价，英文 → 海外价
-  /// （与双轨销售链接一一对应）。
+  /// 按界面语言显示对应市场的价格：中文界面 → 国内价 ¥99.99，
+  /// 其余语言（en，以及未来的 ja/ko 等）→ 海外价 $19.99
+  /// （与双轨销售链接一一对应；日/韩暂无本地定价，统一走 Gumroad 美元价）。
   static String get buyoutShort =>
-      S.lang == 'en' ? '\$$overseasUsd' : '¥$domesticCny';
+      S.lang == 'zh' ? '¥$domesticCny' : '\$$overseasUsd';
 }

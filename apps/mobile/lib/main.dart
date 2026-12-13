@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/app_theme.dart';
 import 'core/background_audio.dart';
 import 'core/channel_fav.dart';
 import 'core/desktop_bridge.dart';
@@ -27,6 +28,7 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   S.initFromPlatform(); // 根据系统语言初始化中/英
   await S.loadPersistedLang(); // 用户手动选过的语言优先（重启保留）
+  await ThemePrefs.load(); // 外观偏好（默认浅色，用户选过则重启保留）
 
   // Headless bridge check: screenbridge_mobile.exe --bridge-selftest
   // Used to verify the Windows build without a GUI.
@@ -76,26 +78,23 @@ Future<void> main(List<String> args) async {
 class ScreenBridgeApp extends StatelessWidget {
   const ScreenBridgeApp({super.key});
 
-  // 主题只构建一次，语言切换时不重复计算（这是切换慢的主因之一）
-  static final ThemeData _theme = ThemeData(
-    useMaterial3: true,
-    colorScheme: ColorScheme.fromSeed(
-      seedColor: const Color(0xFF3DDC97),
-      brightness: Brightness.dark,
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: S.langNotifier,
-      builder: (context, lang, _) => MaterialApp(
-        title: 'ScreenBridge',
-        debugShowCheckedModeBanner: false,
-        theme: _theme,
-        // 用 ValueKey(lang) 强制语言变化时重建首页子树，让 S.tr() 重新取值。
-        // 不能是 const HomePage()，否则 Flutter 复用同一个实例不重建 → 首页不刷新。
-        home: HomePage(key: ValueKey<String>(lang)),
+      builder: (context, lang, _) => ValueListenableBuilder<ThemeMode>(
+        valueListenable: ThemePrefs.modeNotifier,
+        builder: (context, themeMode, _) => MaterialApp(
+          title: 'ScreenBridge',
+          debugShowCheckedModeBanner: false,
+          // 原型令牌主题（AppTheme 内只构建一次）；默认浅色，可切深色/跟随系统。
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: themeMode,
+          // 用 ValueKey(lang) 强制语言变化时重建首页子树，让 S.tr() 重新取值。
+          // 不能是 const HomePage()，否则 Flutter 复用同一个实例不重建 → 首页不刷新。
+          home: HomePage(key: ValueKey<String>(lang)),
+        ),
       ),
     );
   }
