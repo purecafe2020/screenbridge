@@ -70,7 +70,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sb-libtorrent-prefix
-          key: libtorrent-2.0.11-boost-1.86.0-windows-x64-minsizerel-v1
+          key: libtorrent-2.0.11-boost-1.86.0-windows-x64-minsizerel-v2
       - name: Build libtorrent (Windows, lean)
         shell: pwsh
         env:
@@ -265,7 +265,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sb-libtorrent-prefix
-          key: libtorrent-2.0.11-boost-1.86.0-android-arm64-minsizerel-v1
+          key: libtorrent-2.0.11-boost-1.86.0-android-arm64-minsizerel-v2
       - name: Build libtorrent (Android, lean)
         env:
           SB_LIBTORRENT_PREFIX: ${{ runner.temp }}/sb-libtorrent-prefix

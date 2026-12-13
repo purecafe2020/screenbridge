@@ -20,8 +20,15 @@ endif()
 add_library(sb_torrent SHARED sb_torrent.cpp)
 target_include_directories(sb_torrent PRIVATE
   "${SB_LIBTORRENT_PREFIX}/include")
+# 必须与 libtorrent 精简配置的 PUBLIC 定义一致（桥直链 .a/.lib，
+# 拿不到 target 的 INTERFACE 定义），否则 settings 枚举/ABI 对不上。
 target_compile_definitions(sb_torrent PRIVATE
   TORRENT_ABI_VERSION=3
+  TORRENT_NO_DEPRECATE
+  TORRENT_DISABLE_ENCRYPTION
+  TORRENT_USE_I2P=0
+  TORRENT_DISABLE_LOGGING
+  TORRENT_DISABLE_MUTABLE_TORRENTS
   BOOST_ALL_NO_LIB
   $<$<PLATFORM_ID:Windows>:_WIN32_WINNT=0x0A00>
   $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN>)

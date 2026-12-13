@@ -1,56 +1,98 @@
 #!/usr/bin/env bash
 # 精简预编译 libtorrent（Android arm64-v8a 静态库）供 sb_torrent 桥链接。
-# 精简项：MinSizeRel(-Os)、关 OpenSSL/WebTorrent/i2p/logging/mutable-torrents/
-# deprecated-functions/协议加密；只留 DHT/PEX/LSD/upnp + streaming(piece deadline)。
 # 产物：$SB_LIBTORRENT_PREFIX/{include,lib}（含 Boost 头文件）。
 set -euo pipefail
+set -x
 
 LIBTORRENT_VERSION="${LIBTORRENT_VERSION:-2.0.11}"
 BOOST_VERSION="${BOOST_VERSION:-1.86.0}"
 BOOST_VERSION_U="${BOOST_VERSION//./_}"
 PREFIX="${SB_LIBTORRENT_PREFIX:?SB_LIBTORRENT_PREFIX required}"
-WORK="${SB_LIBTORRENT_WORK:-$RUNNER_TEMP/sb-libtorrent}"
+WORK="${SB_LIBTORRENT_WORK:-${RUNNER_TEMP:-/tmp}/sb-libtorrent}"
 mkdir -p "$WORK" "$PREFIX/include" "$PREFIX/lib"
+cmake --version; ninja --version || true; uname -a
 
 if [ -f "$PREFIX/lib/libtorrent-rasterbar.a" ]; then
-  echo "libtorrent cache hit: $PREFIX"
-  ls -la "$PREFIX/lib"
-  exit 0
+  echo "libtorrent cache hit: $PREFIX"; ls -la "$PREFIX/lib"; exit 0
 fi
 
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}}"
-if [ -z "$NDK" ]; then
-  NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)"
+if [ -z "$NDK" ] && [ -n "${ANDROID_HOME:-}" ]; then
+  NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
 fi
-echo "NDK: $NDK"
+echo "NDK=$NDK ANDROID_HOME=${ANDROID_HOME:-}"
 test -n "$NDK" && test -d "$NDK"
+grep -m1 Pkg.Revision "$NDK/source.properties" || true
+
+fetch() { # url out
+  for attempt in 1 2 3; do
+    if curl -fSL --retry 3 --retry-delay 3 -o "$2" "$1"; then ls -la "$2"; return 0; fi
+    echo "download failed attempt $attempt: $1"; sleep 5
+  done
+  return 1
+}
 
 cd "$WORK"
-# Boost 只取头文件（libtorrent 头文件依赖；不链 Boost 库）
 if [ ! -d "$PREFIX/include/boost" ]; then
-  curl -sS -L --retry 3 -o boost.tar.gz \
-    "https://archives.boost.io/release/${BOOST_VERSION}/source/boost_${BOOST_VERSION_U}.tar.gz"
+  fetch "https://archives.boost.io/release/${BOOST_VERSION}/source/boost_${BOOST_VERSION_U}.tar.gz" boost.tar.gz
   tar xzf boost.tar.gz "boost_${BOOST_VERSION_U}/boost"
   cp -r "boost_${BOOST_VERSION_U}/boost" "$PREFIX/include/"
 fi
+# Boost 头文件版没有 BoostConfig.cmake；CMake 4 已移除 FindBoost，
+# 自备最小 config 让 find_package(Boost) 找到 Boost::headers。
+BOOST_CMAKE_DIR="$PREFIX/lib/cmake/Boost-${BOOST_VERSION}"
+mkdir -p "$BOOST_CMAKE_DIR"
+cat > "$BOOST_CMAKE_DIR/BoostConfig.cmake" <<EOF
+set(Boost_FOUND TRUE)
+set(Boost_VERSION "${BOOST_VERSION}")
+set(Boost_INCLUDE_DIRS "$PREFIX/include")
+if(NOT TARGET Boost::headers)
+  add_library(Boost::headers INTERFACE IMPORTED)
+  set_target_properties(Boost::headers PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "$PREFIX/include")
+endif()
+if(NOT TARGET Boost::boost)
+  add_library(Boost::boost INTERFACE IMPORTED)
+  set_target_properties(Boost::boost PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "$PREFIX/include")
+endif()
+EOF
+cat > "$BOOST_CMAKE_DIR/BoostConfigVersion.cmake" <<EOF
+set(PACKAGE_VERSION "${BOOST_VERSION}")
+if(PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
+  set(PACKAGE_VERSION_COMPATIBLE FALSE)
+else()
+  set(PACKAGE_VERSION_COMPATIBLE TRUE)
+endif()
+EOF
 
-if [ ! -d "libtorrent-${LIBTORRENT_VERSION}" ]; then
-  curl -sS -L --retry 3 -o libtorrent.tar.gz \
-    "https://github.com/arvidn/libtorrent/releases/download/v${LIBTORRENT_VERSION}/libtorrent-rasterbar-${LIBTORRENT_VERSION}.tar.gz"
+# 发布包解压目录名是 libtorrent-rasterbar-<ver>（不是 libtorrent-<ver>）
+SRC=""
+for d in "libtorrent-rasterbar-${LIBTORRENT_VERSION}" "libtorrent-${LIBTORRENT_VERSION}"; do
+  [ -d "$d" ] && SRC="$d" && break
+done
+if [ -z "$SRC" ]; then
+  fetch "https://github.com/arvidn/libtorrent/releases/download/v${LIBTORRENT_VERSION}/libtorrent-rasterbar-${LIBTORRENT_VERSION}.tar.gz" libtorrent.tar.gz
+  tar tzf libtorrent.tar.gz | head -5
   tar xzf libtorrent.tar.gz
+  for d in "libtorrent-rasterbar-${LIBTORRENT_VERSION}" "libtorrent-${LIBTORRENT_VERSION}"; do
+    [ -d "$d" ] && SRC="$d" && break
+  done
 fi
+echo "libtorrent source dir: $SRC"; test -n "$SRC" && test -f "$SRC/CMakeLists.txt"
+ls "$SRC/deps" || true
 
-cmake -S "libtorrent-${LIBTORRENT_VERSION}" -B build-android -G Ninja \
+rm -rf build-android
+cmake -S "$SRC" -B build-android -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-24 \
   -DANDROID_STL=c++_static \
   -DCMAKE_BUILD_TYPE=MinSizeRel \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-  -DBOOST_ROOT="$PREFIX" \
-  -DBoost_INCLUDE_DIR="$PREFIX/include" \
+  -DBoost_DIR="$BOOST_CMAKE_DIR" \
   -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON \
-  -Dbuild_shared_libs=OFF \
+  -DBUILD_SHARED_LIBS=OFF \
   -Dbuild_tests=OFF -Dbuild_examples=OFF -Dbuild_tools=OFF \
   -Ddeprecated-functions=OFF \
   -Dencryption=OFF \
@@ -59,9 +101,10 @@ cmake -S "libtorrent-${LIBTORRENT_VERSION}" -B build-android -G Ninja \
   -Dmutable-torrents=OFF \
   -Dstreaming=ON \
   -Ddht=ON
-cmake --build build-android -j"$(nproc)"
+cmake --build build-android -j"$(nproc)" --verbose
 cmake --install build-android
-# 静态库瘦身：去掉符号表（桥链接时 --gc-sections 再裁）
+ls -laR "$PREFIX/lib" | head -40
+test -f "$PREFIX/lib/libtorrent-rasterbar.a"
 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
   --strip-unneeded "$PREFIX/lib/libtorrent-rasterbar.a" || true
 ls -la "$PREFIX/lib"
