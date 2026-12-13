@@ -210,6 +210,35 @@ void main() {
     });
   });
 
+  group('isHlsPlaylistUrl 播单地址判定', () {
+    test('普通 .m3u8（含查询串）认，媒体文件不认', () {
+      expect(isHlsPlaylistUrl('https://cdn.example.com/a/master.m3u8'),
+          isTrue);
+      expect(
+          isHlsPlaylistUrl('https://cdn.example.com/a/master.m3u8?tok=1'),
+          isTrue);
+      expect(isHlsPlaylistUrl('https://cdn.example.com/a/video.mp4'),
+          isFalse);
+      expect(isHlsPlaylistUrl(''), isFalse);
+    });
+    test('YouTube HLS 清单地址（无 .m3u8 扩展名）也认', () {
+      // 与播放器侧 needsForcedHlsDemuxer 同口径：探测不认它，
+      // 独立音频 rendition 就永远探不到（2026-12-13 定位）。
+      expect(
+          isHlsPlaylistUrl(
+              'https://manifest.googlevideo.com/api/manifest/hls/playlist/x'),
+          isTrue);
+      expect(
+          isHlsPlaylistUrl('https://rr1---sn-x.manifest.googlevideo.com/y'),
+          isTrue);
+      expect(
+          isHlsPlaylistUrl('https://example.com/api/manifest/hls/x'),
+          isTrue);
+      expect(isHlsPlaylistUrl('https://example.com/manifest/video.mp4'),
+          isFalse);
+    });
+  });
+
   group('orderWebShareCandidates', () {
     test('单文件 MP4 优先于 HLS，同类保持原序', () {
       final ordered = orderWebShareCandidates([

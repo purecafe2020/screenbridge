@@ -384,8 +384,25 @@ HlsSourceSelection? separateAudioPlaybackSelection(
 }
 
 /// 地址是否 HLS 播单（纯函数，含带查询串的 .m3u8）。
-bool isHlsPlaylistUrl(String url) =>
-    Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') ?? false;
+/// YouTube 的 hlsManifestUrl 在 manifest.googlevideo.com 上、
+/// 路径形如 /api/manifest/hls/...，没有 .m3u8 扩展名——播放器
+/// 侧 needsForcedHlsDemuxer 已认它，独立音轨探测与合并准备
+/// 若不认，清单里的独立音频 rendition 永远探不到，播出
+/// 无声画面也不报错、备选合流配对触发不了（2026-12-13
+/// 定位）。两处判定口径必须一致。
+bool isHlsPlaylistUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final path = uri.path.toLowerCase();
+  if (path.endsWith('.m3u8')) return true;
+  final host = uri.host.toLowerCase();
+  if (host == 'manifest.googlevideo.com' ||
+      host.endsWith('.manifest.googlevideo.com')) {
+    return true;
+  }
+  return path.contains('/api/manifest/hls') ||
+      path.contains('/manifest/hls');
+}
 
 /// 抓 master 播单并做独立音轨决策；抓取失败返回 null
 /// （调用方照原地址播，不因探测失败拖垮播放）。
