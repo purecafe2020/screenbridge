@@ -12,22 +12,40 @@ WORK="${SB_LIBTORRENT_WORK:-${RUNNER_TEMP:-/tmp}/sb-libtorrent}"
 mkdir -p "$WORK" "$PREFIX/include" "$PREFIX/lib"
 cmake --version; ninja --version || true; uname -a
 
+SB_NDK_VERSION="${SB_NDK_VERSION:-28.2.13676358}"
+BUILD_STAMP="ndk=$SB_NDK_VERSION stl=c++_static api=24 libtorrent=$LIBTORRENT_VERSION boost=$BOOST_VERSION"
 if [ -f "$PREFIX/lib/libtorrent-rasterbar.a" ] \
    && [ -f "$PREFIX/include/libtorrent/torrent.hpp" ] \
-   && [ -f "$PREFIX/include/boost/version.hpp" ]; then
-  echo "libtorrent cache hit: $PREFIX"; ls -la "$PREFIX/lib"; exit 0
+   && [ -f "$PREFIX/include/boost/version.hpp" ] \
+   && [ "$(cat "$PREFIX/.sb-build-info" 2>/dev/null)" = "$BUILD_STAMP" ]; then
+  echo "libtorrent cache hit: $PREFIX ($BUILD_STAMP)"; ls -la "$PREFIX/lib"; exit 0
 fi
+echo "expected build stamp: $BUILD_STAMP"
+echo "existing build stamp: $(cat "$PREFIX/.sb-build-info" 2>/dev/null || echo none)"
 echo "libtorrent prefix incomplete or absent, (re)building: $PREFIX"
 ls -laR "$PREFIX" > /tmp/prefix-before.txt 2>/dev/null || true
 head -40 /tmp/prefix-before.txt || true
 
-NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}}"
-if [ -z "$NDK" ] && [ -n "${ANDROID_HOME:-}" ]; then
-  NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+# 必须与 gradle ndkVersion 同一 NDK（libc++ 符号面随 NDK 变，混链
+# undefined symbol 如 std::__ndk1::__hash_memory）。不用 runner 的
+# ANDROID_NDK_LATEST_HOME（版本随镜像漂移）。
+NDK=""
+if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk/$SB_NDK_VERSION" ]; then
+  NDK="$ANDROID_HOME/ndk/$SB_NDK_VERSION"
+fi
+if [ -z "$NDK" ]; then
+  SDKMANAGER="$(command -v sdkmanager || true)"
+  [ -z "$SDKMANAGER" ] && [ -n "${ANDROID_HOME:-}" ] && \
+    SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
+  echo "NDK $SB_NDK_VERSION not installed; sdkmanager=$SDKMANAGER"
+  test -n "$SDKMANAGER" && test -n "${ANDROID_HOME:-}"
+  yes | "$SDKMANAGER" --install "ndk;$SB_NDK_VERSION" || true
+  NDK="$ANDROID_HOME/ndk/$SB_NDK_VERSION"
 fi
 echo "NDK=$NDK ANDROID_HOME=${ANDROID_HOME:-}"
-test -n "$NDK" && test -d "$NDK"
-grep -m1 Pkg.Revision "$NDK/source.properties" || true
+test -d "$NDK"
+grep -m1 Pkg.Revision "$NDK/source.properties"
+grep -q "Pkg.Revision = $SB_NDK_VERSION" "$NDK/source.properties"
 
 fetch() { # url out
   for attempt in 1 2 3; do
@@ -113,3 +131,5 @@ test -f "$PREFIX/lib/libtorrent-rasterbar.a"
 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
   --strip-unneeded "$PREFIX/lib/libtorrent-rasterbar.a" || true
 ls -la "$PREFIX/lib"
+printf %s "$BUILD_STAMP" > "$PREFIX/.sb-build-info"
+echo "build stamp: $BUILD_STAMP"

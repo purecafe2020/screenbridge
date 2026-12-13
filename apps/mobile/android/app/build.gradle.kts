@@ -7,7 +7,9 @@ plugins {
 android {
     namespace = "io.screenbridge.screenbridge_mobile"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    # 与 scripts/build-libtorrent-android.sh 预编译 libtorrent 必须同一 NDK：
+    # 不同 NDK 的 libc++ 符号面不同（如 __hash_memory），混链 undefined symbol。
+    ndkVersion = "28.2.13676358"
 
     // Fixed signing key shared by local and CI builds so updates can overwrite
     // each other. Do NOT switch release back to the auto-generated debug key.
@@ -61,6 +63,7 @@ android {
                 cmake {
                     arguments += "-DSB_LIBTORRENT_PREFIX=$sbTorrentPrefix"
                     arguments += "-DANDROID_STL=c++_static"
+                    arguments += "-DANDROID_PLATFORM=android-24"
                     cppFlags += "-Os"
                 }
             }
