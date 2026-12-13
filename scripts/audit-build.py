@@ -30,6 +30,7 @@ BRIDGE_CPP = ROOT / "apps/mobile/native/sb_torrent/sb_torrent.cpp"
 SCRIPT_SH = ROOT / "scripts/build-libtorrent-android.sh"
 SCRIPT_PS1 = ROOT / "scripts/build-libtorrent-windows.ps1"
 PUBSPEC = ROOT / "apps/mobile/pubspec.yaml"
+STREAM_PLAYER = ROOT / "apps/mobile/lib/core/stream_player.dart"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
 results = []
@@ -291,6 +292,44 @@ def audit_scripts():
         )
 
 
+
+# ------------------------------------------------------------ stream player
+def audit_stream_player():
+    text = read(STREAM_PLAYER)
+    # 2026-12-13 Windows 真机：X twimg 清单被 mpv 以 unsafe URL
+    # 拒绝、YouTube 清单因 cache-on-disk 无可写 cache-dir 报
+    # Failed to create file cache 后 avformat_open 失败。
+    check(
+        "stream_player: load-unsafe-playlists set for http(s) streams",
+        "'load-unsafe-playlists'" in text
+        and "playbackPlaylistProperties" in text,
+    )
+    check(
+        "stream_player: cache-dir under app support, disk cache gated on it",
+        "getApplicationSupportDirectory" in text
+        and "'cache-dir'" in text
+        and "'cache-on-disk': 'no'" in text
+        and "playbackCacheProperties" in text,
+    )
+    check(
+        "stream_player: forced hls demuxer covers manifest + external audio",
+        "needsForcedHlsDemuxer" in text
+        and "manifest.googlevideo.com" in text
+        and "audioUrl" in text.split("playbackDemuxerProperties", 1)[-1],
+    )
+    check(
+        "stream_player: never empty-string reset of demuxer-lavf-format",
+        "'demuxer-lavf-format': ''" not in text
+        and "'reset-on-next-file': 'demuxer-lavf-format'" in text,
+    )
+    check(
+        "stream_player: playlist/cache props applied before player.open",
+        text.find("_applyPlaylistAndCacheProperties(url, audioUrl)")
+        < text.find("await player.open(")
+        and text.find("_applyPlaylistAndCacheProperties(url, audioUrl)") != -1,
+    )
+
+
 # --------------------------------------------------------------- version
 def audit_version():
     pubspec = read(PUBSPEC)
@@ -326,7 +365,7 @@ def audit_version():
 
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
-                 PUBSPEC, CHANGELOG]:
+                 PUBSPEC, CHANGELOG, STREAM_PLAYER]:
         if not path.exists():
             check(f"exists: {path.relative_to(ROOT)}", False, "missing")
     if any(not ok for _, ok, _ in results):
@@ -337,6 +376,7 @@ def main():
     audit_workflow(gradle_ndk)
     audit_native()
     audit_scripts()
+    audit_stream_player()
     audit_version()
 
     failed = [name for name, ok, _ in results if not ok]

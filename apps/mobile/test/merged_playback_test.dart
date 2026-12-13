@@ -55,11 +55,14 @@ void main() {
       expect(playbackDemuxerProperties('https://v.douyin.com/x/'), isEmpty);
       expect(
           playbackDemuxerProperties('https://manifest.googlevideo.com/api/manifest/hls/x'),
-          {'demuxer-lavf-format': 'hls'});
+          {
+            'demuxer-lavf-format': 'hls',
+            'reset-on-next-file': 'demuxer-lavf-format'
+          });
       expect(
           playbackDemuxerProperties('https://v.douyin.com/x/',
               previouslyForced: true),
-          {'demuxer-lavf-format': ''});
+          isEmpty);
     });
     test('看门狗：缓冲真实推进时不打断慢源', () {
       expect(

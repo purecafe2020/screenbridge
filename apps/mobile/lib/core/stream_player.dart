@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'l10n.dart';
 import 'tls_ca.dart';
@@ -105,7 +106,8 @@ class StreamPlayer {
       ...split.rest.keys,
     ];
     await _applyHeaderProperties(split);
-    await _applyDemuxerProperties(url);
+    await _applyDemuxerProperties(url, audioUrl);
+    await _applyPlaylistAndCacheProperties(url, audioUrl);
     await player.open(
         Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
@@ -193,20 +195,68 @@ class StreamPlayer {
   /// （manifest.googlevideo.com，无 .m3u8 扩展名）会被 ffmpeg
   /// 按 mp4 探测并报 Failed to recognize file format
   /// （2026-12-12 PC 真机），必须强制 hls demuxer；其余地址
-  /// 写空串恢复自动探测，避免上一频道的强制形态残留。
+  /// 靠 reset-on-next-file 自动恢复，避免上一频道强制形态残留
+  /// （空串复位会触发 Unknown lavf format，见纯函数注释）。
   bool _demuxerForcedHls = false;
 
-  Future<void> _applyDemuxerProperties(String url) async {
+  Future<void> _applyDemuxerProperties(String url, String audioUrl) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     for (final e in playbackDemuxerProperties(url,
-            previouslyForced: _demuxerForcedHls)
+            previouslyForced: _demuxerForcedHls, audioUrl: audioUrl)
         .entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
-    _demuxerForcedHls = needsForcedHlsDemuxer(url);
+    _demuxerForcedHls =
+        playbackDemuxerProperties(url, audioUrl: audioUrl)
+            .containsKey('demuxer-lavf-format');
+  }
+
+  /// 播放列表安全策略 + 磁盘缓存目录（每次 open 复位，
+  /// 画面/外挂音轨共用同一播放器级属性）：
+  /// 1. X 的 video.twimg.com master 清单里变体/分段是跨主机
+  ///    绝对地址，mpv 默认拒绝「potentially unsafe URL from
+  ///    a playlist」直接不出画（2026-12-13 Windows 真机）。
+  ///    本播放器只播用户自己解析出的地址，故 http(s) 流放行；
+  ///    本地文件（合并产物）复位为 no，不放宽本地播放列表
+  ///    读本地文件的面。
+  /// 2. media_kit 默认 cache-on-disk=yes 却不给 cache-dir，
+  ///    Windows 上 mpv 找不到可写默认目录报「Failed to
+  ///    create file cache」，HLS 嵌套连接随之 avformat_open
+  ///    失败（同日 YouTube 清单真机）。把 cache-dir 指到
+  ///    app support 下自建目录；建不出来就关磁盘缓存
+  ///    （内存缓存照常），绝不让缓存目录问题拖垮播放。
+  static Future<String?>? _cacheDirFuture;
+
+  Future<void> _applyPlaylistAndCacheProperties(
+      String url, String audioUrl) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    _cacheDirFuture ??= _ensureMpvCacheDir();
+    final cacheDir = await _cacheDirFuture;
+    final props = {
+      ...playbackPlaylistProperties(url, audioUrl: audioUrl),
+      ...playbackCacheProperties(cacheDir),
+    };
+    for (final e in props.entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
+  }
+
+  static Future<String?> _ensureMpvCacheDir() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory(
+          '${support.path}${Platform.pathSeparator}mpv-cache');
+      await dir.create(recursive: true);
+      return dir.path;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 把 UA/Referer 写进 mpv 属性（播放器级，画面与外挂音轨共用）。
@@ -248,6 +298,19 @@ class StreamPlayer {
         break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    // 画面文件加载后 reset-on-next-file 已把格式选项恢复
+    // 默认；外挂音轨本身是无扩展名清单时，挂载前重新强制
+    // （同样带自动恢复，不污染下一频道）。
+    if (needsForcedHlsDemuxer(audioUrl)) {
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        for (final e in playbackDemuxerProperties(audioUrl).entries) {
+          try {
+            await platform.setProperty(e.key, e.value);
+          } catch (_) {}
+        }
+      }
     }
     var rejected = false;
     for (var attempt = 0; attempt < 3; attempt++) {
@@ -559,16 +622,64 @@ bool needsForcedHlsDemuxer(String url) {
       path.contains('/manifest/hls');
 }
 
+/// 地址路径是否 .m3u8 清单（纯函数）。
+bool _isM3u8Path(String url) =>
+    (Uri.tryParse(url.trim())?.path.toLowerCase() ?? '').endsWith('.m3u8');
+
 /// demuxer 属性集（纯函数）：强制形态写 hls，否则写空串复位。
+/// 外挂音轨是无扩展名清单、画面本身也是 HLS 时一并强制
+/// （属性是播放器级的，画面+音轨同为 HLS 才安全）；画面是
+/// mp4 等非 HLS 时不强制，免得把画面探坏——那种配对的音轨
+/// 清单靠 .m3u8 扩展名自探。合并产物是本地单文件，无音轨，
+/// 走复位分支。
 Map<String, String> playbackDemuxerProperties(String url,
-    {bool previouslyForced = false}) {
-  if (needsForcedHlsDemuxer(url)) {
-    return {'demuxer-lavf-format': 'hls'};
+    {bool previouslyForced = false, String audioUrl = ''}) {
+  final force = needsForcedHlsDemuxer(url) ||
+      (audioUrl.isNotEmpty &&
+          needsForcedHlsDemuxer(audioUrl) &&
+          (_isM3u8Path(url) || needsForcedHlsDemuxer(url)));
+  if (force) {
+    // reset-on-next-file 让 mpv 在本文件结束后把格式选项
+    // 自动恢复默认（未设置）。绝不能写空串复位：
+    // mpv_set_property_string('') 把选项设成空字符串而非
+    // 未设置，lavf 拿空格式名 av_find_input_format 直接
+    // fatal「Unknown lavf format」——播过 YouTube 清单后
+    // 再播抖音 MP4 全挂（2026-12-13 Windows 真机）。
+    return {
+      'demuxer-lavf-format': 'hls',
+      'reset-on-next-file': 'demuxer-lavf-format',
+    };
   }
-  // 从未强制过就不写这个属性：每次 open 写空串是无谓干预
-  // 已验证可播路径（抖音等），空值在个别 libmpv 构建上
-  // 行为未定义。只有真强制过才复位。
-  return previouslyForced ? {'demuxer-lavf-format': ''} : const {};
+  // 非强制形态什么都不写：上一文件的强制已由
+  // reset-on-next-file 自动恢复，写任何值都是干预。
+  return const {};
+}
+
+/// 播放列表属性集（纯函数）：任一轨是 http(s) 用户解析流就
+/// 放行清单内跨主机绝对地址（X twimg 变体/分段）；纯本地
+/// 文件复位为 no。每次 open 都写，防上一频道残留。
+Map<String, String> playbackPlaylistProperties(String url,
+    {String audioUrl = ''}) {
+  bool isHttp(String u) {
+    final scheme = Uri.tryParse(u.trim())?.scheme.toLowerCase() ?? '';
+    return scheme == 'http' || scheme == 'https';
+  }
+
+  return {
+    'load-unsafe-playlists':
+        (isHttp(url) || isHttp(audioUrl)) ? 'yes' : 'no',
+  };
+}
+
+/// 缓存属性集（纯函数）：有可写目录才开磁盘缓存并指明
+/// cache-dir；没有就关磁盘缓存只留内存缓存。cache 本身
+/// 恒开（media_kit 默认亦开），cache-pause-initial 在
+/// 网络属性集里另行控制。
+Map<String, String> playbackCacheProperties(String? cacheDir) {
+  if (cacheDir == null || cacheDir.isEmpty) {
+    return {'cache': 'yes', 'cache-on-disk': 'no'};
+  }
+  return {'cache': 'yes', 'cache-on-disk': 'yes', 'cache-dir': cacheDir};
 }
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。

@@ -155,10 +155,61 @@ void main() {
       // 未强制过不写属性（不干预已验证可播路径）；强制过才复位
       expect(playbackDemuxerProperties('https://cdn.example.com/a.mp4'),
           isEmpty);
+      // 强制过也不写空串复位（Unknown lavf format 教训），
+      // 靠 reset-on-next-file 自动恢复
       expect(
           playbackDemuxerProperties('https://cdn.example.com/a.mp4',
-                  previouslyForced: true)['demuxer-lavf-format'],
-          '');
+              previouslyForced: true),
+          isEmpty);
+      expect(
+          playbackDemuxerProperties(
+                  'https://manifest.googlevideo.com/api/manifest/hls/x')
+              ['reset-on-next-file'],
+          'demuxer-lavf-format');
+    });
+    test('load-unsafe-playlists 只放行 http(s) 解析流', () {
+      // X twimg master 清单跨主机绝对地址被 mpv 默认拒绝
+      expect(
+          playbackPlaylistProperties(
+                  'https://video.twimg.com/ext_tw_video/pl.m3u8')
+              ['load-unsafe-playlists'],
+          'yes');
+      // 外挂音轨是网络流同样放行
+      expect(
+          playbackPlaylistProperties('/tmp/merged.flv',
+                  audioUrl: 'https://cdn.example.com/a.m3u8')
+              ['load-unsafe-playlists'],
+          'yes');
+      // 合并产物本地单文件复位，不放宽本地播放列表
+      expect(
+          playbackPlaylistProperties('/tmp/merged.flv')
+              ['load-unsafe-playlists'],
+          'no');
+    });
+    test('playbackCacheProperties 有目录才开磁盘缓存', () {
+      final withDir = playbackCacheProperties(r'C:\Users\x\mpv-cache');
+      expect(withDir['cache'], 'yes');
+      expect(withDir['cache-on-disk'], 'yes');
+      expect(withDir['cache-dir'], r'C:\Users\x\mpv-cache');
+      // 建不出目录：关磁盘缓存保播放，不再 Failed to create file cache
+      final noDir = playbackCacheProperties(null);
+      expect(noDir['cache-on-disk'], 'no');
+      expect(noDir.containsKey('cache-dir'), isFalse);
+      expect(playbackCacheProperties('')['cache-on-disk'], 'no');
+    });
+    test('外挂音轨清单 + HLS 画面一并强制 hls demuxer', () {
+      expect(
+          playbackDemuxerProperties('https://cdn.example.com/v.m3u8',
+                  audioUrl:
+                      'https://manifest.googlevideo.com/api/manifest/hls/a')
+              ['demuxer-lavf-format'],
+          'hls');
+      // 画面 mp4 + 音轨清单不强制，免探坏画面
+      expect(
+          playbackDemuxerProperties('https://cdn.example.com/v.mp4',
+                  audioUrl:
+                      'https://manifest.googlevideo.com/api/manifest/hls/a'),
+          isEmpty);
     });
     test('hasRealTrackId 占位轨不算挂载成功', () {
       // media_kit 默认 Tracks 含 auto/no 占位，旧验证恒真
