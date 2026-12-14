@@ -331,19 +331,18 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
       bestMuxed = s;
     }
   }
-  // 首选顺序：非清单合成流 ≥720p → 合流配对 ≥360p →
-  // 合成流 ≥360p → HLS 清单 → 低清。360p 合成流不再压过
-  // 高清配对：360p 对下载/分发没有意义（用户原话），
-  // 高清配对下载合并才是主路，360 只作最后兜底。
+  // 外科回退 v0.21 稳定管线（2026-12-14 用户反馈此前版本
+  // 解析播放更稳定）：播放首选合成流（音画一体、管线最
+  // 简单、不走整文件下载合并），高清配对作备选。v0.23 的
+  // 配对优先把播放绑在 googlevideo 整文件下载上，403 即
+  // 黑屏，是不稳定主因。下载/录像仍可用高清配对。
   final nonHlsMuxed =
       (bestMuxed != null && !bestMuxed.isHlsManifest) ? bestMuxed : null;
-  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 720)
+  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
       ? nonHlsMuxed
       : (bestPair != null && bestPair.height >= 360)
           ? bestPair
-          : (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
-              ? nonHlsMuxed
-              : (bestMuxed ?? bestPair)!;
+          : (bestMuxed ?? bestPair)!;
   YoutubeStream? fallback;
   if (primary.fallbackUrl.isNotEmpty &&
       (primary.fallbackUrl != primary.url ||
