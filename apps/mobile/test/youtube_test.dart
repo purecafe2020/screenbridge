@@ -368,7 +368,7 @@ expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
 expect(youtubeClientProfiles.first.clientId, '101');
 });
 
-test('VOD hlsManifestUrl preferred over adaptive pair', () {
+test('VOD adaptive pair preferred over hlsManifestUrl (merge first)', () {
 final stream = parseYoutubePlayerResponse({
 'playabilityStatus': {'status': 'OK'},
 'videoDetails': {'title': 'x', 'isLiveContent': false},
@@ -380,11 +380,13 @@ final stream = parseYoutubePlayerResponse({
 ],
 },
 });
-expect(stream.url, 'https://e/index.m3u8');
-expect(stream.isPair, isFalse);
-// HLS 首选时同响应合流配对作备选（清单打不开时改播配对）
-expect(stream.fallbackUrl, 'https://e/v.mp4');
-expect(stream.fallbackAudioUrl, 'https://e/a.m4a');
+// 合流配对首选（下载合并），HLS 清单降为备选：清单在 mpv
+// 里 avformat_open 失败是真机实测，旧顺序先黑屏后备选。
+expect(stream.url, 'https://e/v.mp4');
+expect(stream.audioUrl, 'https://e/a.m4a');
+expect(stream.isPair, isTrue);
+expect(stream.fallbackUrl, 'https://e/index.m3u8');
+expect(stream.fallbackAudioUrl, '');
 });
 
 test('capped resolve skips HLS and caps pair height', () {
@@ -402,6 +404,17 @@ final stream = parseYoutubePlayerResponse({
 }, maxHeight: 480);
 expect(stream.url, 'https://e/480.mp4');
 expect(stream.height, 480);
+});
+});
+
+group('selectYoutubePlaybackCandidates 候选排序', () {
+test('HLS 名义720 不压过 720 合流配对；合成流压过配对', () {
+  const hls = YoutubeStream(title: 'x', url: 'https://manifest.googlevideo.com/api/manifest/hls/y', qualityLabel: 'auto', height: 720, userAgent: 'ua');
+  const pair = YoutubeStream(title: 'x', url: 'https://e/v.mp4', audioUrl: 'https://e/a.m4a', qualityLabel: '720p', height: 720, userAgent: 'ua');
+  const muxed = YoutubeStream(title: 'x', url: 'https://e/m.mp4', qualityLabel: '360p', height: 360, userAgent: 'ua');
+  expect(selectYoutubePlaybackCandidates([hls, pair])!.primary, pair);
+  expect(selectYoutubePlaybackCandidates([pair, muxed])!.primary, muxed);
+  expect(selectYoutubePlaybackCandidates([hls])!.primary, hls);
 });
 });
 

@@ -143,6 +143,9 @@ Mp4Info parseMp4(Uint8List bytes) {
   var hasVideo = false, hasAudio = false;
   var durationMs = 0;
   String? unsupported;
+  // fMP4: trackId -> (timescale, isVideo); stbl 无样本的轨靠 moof 补
+  final fragTracks = <int, ({int timescale, bool isVideo})>{};
+  final stblSampleTracks = <int>{};
 
   for (final trak in _boxes(r, moov.contentStart, moov.end)
       .where((b) => b.type == 'trak')) {
@@ -175,6 +178,15 @@ Mp4Info parseMp4(Uint8List bytes) {
     if (isAudio && codec != 'mp4a') {
       unsupported = '声音编码是 $codec，无人推流只支持 AAC（mp4a）';
       continue;
+    }
+    final tkhd = _find(r, trak.contentStart, trak.end, 'tkhd');
+    var trackId = 0;
+    if (tkhd != null) {
+      final v = r.u8(tkhd.contentStart);
+      trackId = r.u32(tkhd.contentStart + (v == 1 ? 20 : 12));
+    }
+    if (trackId > 0) {
+      fragTracks[trackId] = (timescale: timescale, isVideo: isVideo);
     }
     if (isVideo) {
       hasVideo = true;
@@ -226,6 +238,7 @@ Mp4Info parseMp4(Uint8List bytes) {
     if (stsz == null) continue;
     final sampleSize = r.u32(stsz.contentStart + 4);
     final count = r.u32(stsz.contentStart + 8);
+    if (count > 0 && trackId > 0) stblSampleTracks.add(trackId);
     for (var i = 0; i < count; i++) {
       sizes.add(sampleSize != 0
           ? sampleSize
@@ -313,6 +326,108 @@ Mp4Info parseMp4(Uint8List bytes) {
       ));
       if (ptsMs > durationMs) durationMs = ptsMs;
     }
+  }
+
+  // fMP4（YouTube adaptive / X 分段常见）：moov 里 stsz 为空，
+  // 样本在 moof/traf/trun 里。旧实现只认 stbl，fMP4 配对合并
+  // 必然失败（2026-12-14 审计）。解析 trex 默认值 + tfhd/tfdt/trun。
+  final topBoxes = _boxes(r, 0, bytes.length);
+  if (topBoxes.any((b) => b.type == 'moof')) {
+    final trexDefaults = <int, ({int duration, int size})>{};
+    final mvex = _find(r, moov.contentStart, moov.end, 'mvex');
+    if (mvex != null) {
+      for (final trex in _boxes(r, mvex.contentStart, mvex.end)
+          .where((b) => b.type == 'trex')) {
+        final id = r.u32(trex.contentStart + 4);
+        trexDefaults[id] = (
+          duration: r.u32(trex.contentStart + 12),
+          size: r.u32(trex.contentStart + 16),
+        );
+      }
+    }
+    for (final moof in topBoxes.where((b) => b.type == 'moof')) {
+      for (final traf in _boxes(r, moof.contentStart, moof.end)
+          .where((b) => b.type == 'traf')) {
+        final tfhd = _find(r, traf.contentStart, traf.end, 'tfhd');
+        if (tfhd == null) continue;
+        final flags = (r.u8(tfhd.contentStart + 1) << 16) |
+            (r.u8(tfhd.contentStart + 2) << 8) |
+            r.u8(tfhd.contentStart + 3);
+        var p = tfhd.contentStart + 4;
+        final trackId = r.u32(p);
+        p += 4;
+        int? baseOffset;
+        if (flags & 0x1 != 0) { baseOffset = r.u64(p); p += 8; }
+        if (flags & 0x2 != 0) p += 4;
+        int? defDuration, defSize;
+        if (flags & 0x8 != 0) { defDuration = r.u32(p); p += 4; }
+        if (flags & 0x10 != 0) { defSize = r.u32(p); p += 4; }
+        final meta = fragTracks[trackId];
+        if (meta == null || stblSampleTracks.contains(trackId)) continue;
+        defDuration ??= trexDefaults[trackId]?.duration;
+        defSize ??= trexDefaults[trackId]?.size;
+        var decodeTime = 0;
+        final tfdt = _find(r, traf.contentStart, traf.end, 'tfdt');
+        if (tfdt != null) {
+          decodeTime = r.u8(tfdt.contentStart) == 1
+              ? r.u64(tfdt.contentStart + 4)
+              : r.u32(tfdt.contentStart + 4);
+        }
+        var dataCursor = baseOffset ?? moof.start;
+        for (final trun in _boxes(r, traf.contentStart, traf.end)
+            .where((b) => b.type == 'trun')) {
+          final version = r.u8(trun.contentStart);
+          final tflags = (r.u8(trun.contentStart + 1) << 16) |
+              (r.u8(trun.contentStart + 2) << 8) |
+              r.u8(trun.contentStart + 3);
+          var q = trun.contentStart + 4;
+          final count = r.u32(q);
+          q += 4;
+          int? dataOffset;
+          if (tflags & 0x1 != 0) {
+            final v = r.u32(q);
+            dataOffset = v >= 0x80000000 ? v - 0x100000000 : v;
+            q += 4;
+          }
+          if (tflags & 0x4 != 0) q += 4;
+          var offset = dataOffset != null
+              ? (baseOffset ?? moof.start) + dataOffset
+              : dataCursor;
+          for (var i = 0; i < count; i++) {
+            var duration = defDuration ?? 0;
+            var size = defSize ?? 0;
+            var ctOffset = 0;
+            if (tflags & 0x100 != 0) { duration = r.u32(q); q += 4; }
+            if (tflags & 0x200 != 0) { size = r.u32(q); q += 4; }
+            if (tflags & 0x400 != 0) q += 4;
+            if (tflags & 0x800 != 0) {
+              final v = r.u32(q);
+              ctOffset = (version == 1 && v >= 0x80000000)
+                  ? v - 0x100000000
+                  : v;
+              q += 4;
+            }
+            if (size > 0 && offset + size <= bytes.length) {
+              final dtsMs = decodeTime * 1000 ~/ meta.timescale;
+              final ptsMs =
+                  (decodeTime + ctOffset) * 1000 ~/ meta.timescale;
+              samples.add(Mp4Sample(
+                offset: offset,
+                size: size,
+                dtsMs: dtsMs,
+                ptsMs: ptsMs,
+                isVideo: meta.isVideo,
+              ));
+              if (ptsMs > durationMs) durationMs = ptsMs;
+            }
+            offset += size;
+            decodeTime += duration;
+          }
+          dataCursor = offset;
+        }
+      }
+    }
+    samples.sort((a, b) => a.dtsMs.compareTo(b.dtsMs));
   }
 
   if (!hasVideo && !hasAudio) {

@@ -96,6 +96,16 @@ void main() {
       expect(types, containsAll([8, 9]));
       expect(offset, flv.length);
     });
+    test('fMP4 配对（moof/trun）可合并：YouTube adaptive 形态', () {
+      final bytes = buildSyntheticFmp4();
+      final info = parseMp4(bytes);
+      expect(info.hasVideo, isTrue);
+      expect(info.hasAudio, isTrue);
+      expect(info.samples.where((s) => s.isVideo).length, 2);
+      expect(info.samples.where((s) => !s.isVideo).length, 2);
+      final flv = mergeMp4PairToFlv(bytes, bytes);
+      expect(flv.sublist(0, 3), [0x46, 0x4C, 0x56]);
+    });
     test('非 MP4 如实抛不支持（调用方回退外挂音轨）', () {
       expect(
           () => mergeMp4PairToFlv(
@@ -217,4 +227,80 @@ Uint8List buildSyntheticMp4() {
 
   final moov = box('moov', [...vtrak, ...atrak]);
   return Uint8List.fromList([...ftyp, ...mdat, ...moov]);
+}
+
+
+/// 合成 fMP4：moov(stsz 空 + mvex/trex) + moof×2 + mdat×2。
+Uint8List buildSyntheticFmp4() {
+  const vSample = [0, 0, 0, 2, 0x65, 0x88];
+  const aSample = [0x11, 0x22, 0x33, 0x44];
+  final ftyp = box('ftyp', [...'iso5'.codeUnits, ...u32(0x200), ...'iso5'.codeUnits]);
+  List<int> mdhd(int ts) => [0,0,0,0, ...u32(0), ...u32(0), ...u32(ts), ...u32(0), ...u16(0x55c4), ...u16(0)];
+  List<int> hdlr(String h) => [0,0,0,0, ...u32(0), ...h.codeUnits, ...u32(0), ...u32(0), ...u32(0)];
+  List<int> tkhd(int id) => [0,0,0,7, ...u32(0), ...u32(0), ...u32(id), ...u32(0), ...u32(0)];
+  List<int> emptyStbl(Uint8List entry) => [
+        ...box('stsd', [0,0,0,0, ...u32(1), ...entry]),
+        ...box('stts', [0,0,0,0, ...u32(0)]),
+        ...box('stsc', [0,0,0,0, ...u32(0)]),
+        ...box('stsz', [0,0,0,0, ...u32(0), ...u32(0)]),
+        ...box('stco', [0,0,0,0, ...u32(0)]),
+      ];
+  final sps = [0x67, 0x64, 0x00, 0x1f];
+  final pps = [0x68, 0xee, 0x3c];
+  final avcC = box('avcC', [1,0x64,0,0x1f,0xff,0xe1, ...u16(sps.length), ...sps, 1, ...u16(pps.length), ...pps]);
+  final avc1 = box('avc1', [...List.filled(78, 0), ...avcC]);
+  final vtrak = box('trak', [
+    ...box('tkhd', tkhd(1)),
+    ...box('mdia', [
+      ...box('mdhd', mdhd(1000)),
+      ...box('hdlr', hdlr('vide')),
+      ...box('minf', [...box('stbl', emptyStbl(avc1))]),
+    ]),
+  ]);
+  final mp4aContent = List<int>.filled(28, 0);
+  mp4aContent[17] = 2;
+  const rate = 44100 << 16;
+  mp4aContent[24] = (rate >> 24) & 0xff;
+  mp4aContent[25] = (rate >> 16) & 0xff;
+  mp4aContent[26] = (rate >> 8) & 0xff;
+  mp4aContent[27] = rate & 0xff;
+  final atrak = box('trak', [
+    ...box('tkhd', tkhd(2)),
+    ...box('mdia', [
+      ...box('mdhd', mdhd(44100)),
+      ...box('hdlr', hdlr('soun')),
+      ...box('minf', [...box('stbl', emptyStbl(box('mp4a', mp4aContent)))]),
+    ]),
+  ]);
+  List<int> trex(int id, int dur, int size) =>
+      [...box('trex', [0,0,0,0, ...u32(id), ...u32(1), ...u32(dur), ...u32(size), ...u32(0)])];
+  final moov = box('moov', [
+    ...vtrak, ...atrak,
+    ...box('mvex', [...trex(1, 1000, 6), ...trex(2, 1024, 4)]),
+  ]);
+  // moof: mfhd + traf(tfhd default-base-is-moof, tfdt, trun data-offset+sizes)
+  Uint8List moof(int trackId, int sampleSize) {
+    final tfhd = box('tfhd', [0, 0x02, 0, 0, ...u32(trackId)]); // flags 0x020000
+    final tfdt = box('tfdt', [0,0,0,0, ...u32(0)]);
+    // trun flags: data-offset(0x1) + sample-size(0x200); placeholder offset
+    final trun = box('trun', [0,0,0x02,0x01, ...u32(2), ...u32(0), ...u32(sampleSize), ...u32(sampleSize)]);
+    final traf = box('traf', [...tfhd, ...tfdt, ...trun]);
+    final mfhd = box('mfhd', [0,0,0,0, ...u32(1)]);
+    final whole = box('moof', [...mfhd, ...traf]);
+    // data-offset = moof 总长 + mdat 头 8，样本紧跟 mdat 头
+    final dataOffset = whole.length + 8;
+    final patched = Uint8List.fromList(whole);
+    // trun data-offset 位置：moof头8+mfhd+traf头8+tfhd+tfdt+trun头8+ver/flags4+count4
+    final pos = 8 + mfhd.length + 8 + tfhd.length + tfdt.length + 8 + 4 + 4;
+    patched[pos] = (dataOffset >> 24) & 0xff;
+    patched[pos + 1] = (dataOffset >> 16) & 0xff;
+    patched[pos + 2] = (dataOffset >> 8) & 0xff;
+    patched[pos + 3] = dataOffset & 0xff;
+    return patched;
+  }
+  final vMoof = moof(1, 6);
+  final vMdat = box('mdat', [...vSample, ...vSample]);
+  final aMoof = moof(2, 4);
+  final aMdat = box('mdat', [...aSample, ...aSample]);
+  return Uint8List.fromList([...ftyp, ...moov, ...vMoof, ...vMdat, ...aMoof, ...aMdat]);
 }

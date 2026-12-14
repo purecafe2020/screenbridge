@@ -102,7 +102,7 @@ class YoutubeResolver implements StreamResolver {
         // 只有低清合成流或合流配对时继续试，合成流优先于合流。
         // 合成流自带声音，备选由同响应配对/已收集候选兜底。
         final bestMuxed = candidates
-            .where((s) => !s.isPair)
+            .where((s) => !s.isPair && !s.isHlsManifest)
             .fold<YoutubeStream?>(
                 null,
                 (a, s) =>
@@ -247,6 +247,20 @@ class YoutubeStream {
   final String fallbackAudioFormat;
 
   bool get isPair => audioUrl.isNotEmpty;
+
+  /// HLS 清单流（manifest.googlevideo.com 或 .m3u8）：名义
+  /// height 不是真实清晰度，不能压过可合流配对/合成流——
+  /// 清单在 mpv 里 avformat_open 失败是真机实测（2026-12-14），
+  /// 合流配对下载合并才是可靠主路，清单只作备选。
+  bool get isHlsManifest {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'manifest.googlevideo.com' ||
+        host.endsWith('.manifest.googlevideo.com') ||
+        uri.path.toLowerCase().endsWith('.m3u8') ||
+        uri.path.contains('/api/manifest/hls');
+  }
 }
 
 /// 首选 + 备选的播放候选（纯决策结果）。
@@ -277,9 +291,17 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
       bestMuxed = s;
     }
   }
-  final primary = (bestMuxed != null && bestMuxed.height >= 360)
-      ? bestMuxed
-      : (bestPair ?? bestMuxed)!;
+  // 首选顺序：非清单合成流 ≥360p（音画合一最稳）→ 合流配对
+  // ≥360p（下载合并，声音必然在）→ HLS 清单 → 低清配对/合成。
+  // HLS 名义 720p 不再压过配对：清单 avformat_open 失败时
+  // 备选链要等看门狗走完才触发，用户看到的是黑屏失败。
+  final nonHlsMuxed =
+      (bestMuxed != null && !bestMuxed.isHlsManifest) ? bestMuxed : null;
+  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
+      ? nonHlsMuxed
+      : (bestPair != null && bestPair.height >= 360)
+          ? bestPair
+          : (bestMuxed ?? bestPair)!;
   YoutubeStream? fallback;
   if (primary.fallbackUrl.isNotEmpty &&
       (primary.fallbackUrl != primary.url ||
@@ -411,7 +433,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   final isLive = vd?['isLiveContent'] == true;
   final hls = sd?['hlsManifestUrl'] as String?;
   if (hls != null && hls.isNotEmpty && (isLive || maxHeight == null)) {
-    // HLS 清单优先（直播必走；点播时 VISIONOS/IOS 等客户端也给）：
+    // HLS 清单（直播必走；点播时 VISIONOS/IOS 等客户端也给）：
     // 音画合一、自适应码率，分段请求天然避开 googlevideo 对
     // 单条 open-ended 请求的限速/拒绝，比合流配对稳得多。
     // height 取名义 720 参与多客户端排序（实际由 ABR 决定）。
@@ -421,6 +443,23 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
         ? null
         : selectAdaptivePair(sd ?? const {}, title,
             userAgent: userAgent, clientName: clientName);
+    // 点播且有合流配对：配对作首选（下载合并声音必然在），
+    // HLS 清单降为备选——清单在 mpv 里 avformat_open 失败
+    // 是 2026-12-14 真机实测，旧顺序用户先看到黑屏失败、
+    // 备选链要等看门狗走完。直播/无配对仍走清单。
+    if (pair != null && pair.height >= 360) {
+      return YoutubeParseOutcome.ok(YoutubeStream(
+        title: pair.title,
+        url: pair.url,
+        audioUrl: pair.audioUrl,
+        qualityLabel: pair.qualityLabel,
+        height: pair.height,
+        userAgent: userAgent,
+        fallbackUrl: hls,
+        clientName: clientName,
+        audioFormat: pair.audioFormat,
+      ));
+    }
     return YoutubeParseOutcome.ok(YoutubeStream(
       title: title.isEmpty ? 'YouTube' : title,
       url: hls,
