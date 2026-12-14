@@ -224,6 +224,79 @@ void main() {
       );
     });
 
+    test('googlevideo 分块 Range 下载合并（整下 403 形态避开）', () async {
+      final dir = await Directory.systemTemp.createTemp('merged-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final bytes = mp.buildSyntheticMp4();
+      var rangeHits = 0;
+      final client = MockClient((req) async {
+        final range = req.headers['Range'];
+        if (range == null) return http.Response('no', 403); // 整下被拒
+        rangeHits++;
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+        final start = int.parse(m.group(1)!);
+        final end = int.parse(m.group(2)!);
+        final slice = bytes.sublist(
+            start, end + 1 > bytes.length ? bytes.length : end + 1);
+        return http.Response.bytes(slice, 206, headers: {
+          'content-range':
+              'bytes $start-${start + slice.length - 1}/${bytes.length}',
+        });
+      });
+      final path = await MergedPlayback.prepareMp4Pair(
+        videoUrl: 'https://rr2---sn-x.googlevideo.com/videoplayback?itag=137',
+        audioUrl: 'https://rr2---sn-x.googlevideo.com/videoplayback?itag=140',
+        headers: const {'User-Agent': 'ua-client'},
+        client: client,
+        cacheDirOverride: dir,
+        chunkBytes: 64,
+      );
+      expect(File(path).existsSync(), isTrue);
+      expect(rangeHits, greaterThan(2)); // 双轨多块
+    });
+
+    test('Range 头 403 时换 &range= 参数形态', () async {
+      final dir = await Directory.systemTemp.createTemp('merged-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final bytes = mp.buildSyntheticMp4();
+      var queryHits = 0;
+      final client = MockClient((req) async {
+        final rangeParam = req.url.queryParameters['range'];
+        if (rangeParam == null) return http.Response('no', 403);
+        queryHits++;
+        final parts = rangeParam.split('-');
+        final start = int.parse(parts[0]);
+        final end = int.parse(parts[1]);
+        final slice = bytes.sublist(
+            start, end + 1 > bytes.length ? bytes.length : end + 1);
+        return http.Response.bytes(slice, 206, headers: {
+          'content-range':
+              'bytes $start-${start + slice.length - 1}/${bytes.length}',
+        });
+      });
+      final path = await MergedPlayback.prepareMp4Pair(
+        videoUrl: 'https://rr1.googlevideo.com/videoplayback?itag=137',
+        audioUrl: 'https://rr1.googlevideo.com/videoplayback?itag=140',
+        client: client,
+        cacheDirOverride: dir,
+        chunkBytes: 128,
+      );
+      expect(File(path).existsSync(), isTrue);
+      expect(queryHits, greaterThan(0));
+    });
+
+    test('googlevideo 主机与 Range 工具纯函数', () {
+      expect(isGoogleVideoHost('https://rr2---sn-a.googlevideo.com/x'), isTrue);
+      expect(isGoogleVideoHost('https://manifest.googlevideo.com/x'), isTrue);
+      expect(isGoogleVideoHost('https://video.twimg.com/x'), isFalse);
+      expect(chunkRangeHeader(100, 50), 'bytes=100-149');
+      expect(addRangeQueryParam('https://e/x?itag=140', 0, 99),
+          contains('range=0-98'));
+      expect(parseContentRange('bytes 0-99/1000')!.total, 1000);
+      expect(parseContentRange('bytes 0-99/*')!.total, isNull);
+      expect(parseContentRange(null), isNull);
+    });
+
     test('画面下载失败阶段为 downloadVideo', () async {
       final dir = await Directory.systemTemp.createTemp('merged-test');
       addTearDown(() => dir.delete(recursive: true));

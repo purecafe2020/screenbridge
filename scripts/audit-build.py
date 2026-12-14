@@ -31,6 +31,9 @@ SCRIPT_SH = ROOT / "scripts/build-libtorrent-android.sh"
 SCRIPT_PS1 = ROOT / "scripts/build-libtorrent-windows.ps1"
 PUBSPEC = ROOT / "apps/mobile/pubspec.yaml"
 STREAM_PLAYER = ROOT / "apps/mobile/lib/core/stream_player.dart"
+MERGED_PLAYBACK = ROOT / "apps/mobile/lib/core/merged_playback.dart"
+YOUTUBE_RESOLVER = ROOT / "apps/mobile/lib/core/youtube_resolver.dart"
+PLAYBACK_PROBE = ROOT / "apps/mobile/lib/core/playback_probe.dart"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
 results = []
@@ -322,21 +325,54 @@ def audit_stream_player():
         "'demuxer-lavf-format': ''" not in text
         and "'reset-on-next-file': 'demuxer-lavf-format'" in text,
     )
-    # 空串复位白名单：只有 referrer/http-proxy 允许写空串
+    # 空串复位白名单：只有 referrer/http-proxy/audio-files 允许写空串
     # （mpv 语义=无 referrer/无代理，已真机验证）；其余属性
     # 空串复位一律禁止（demuxer-lavf-format 空串曾致全挂）。
     empty_resets = set(re.findall(r"'([a-z0-9-]+)':\s*(?:proxy \?\? )?''", text))
     empty_resets |= set(re.findall(r"setProperty\('([a-z0-9-]+)', [^)]*\?\? ''\)", text))
     check(
-        "stream_player: empty-string resets only referrer/http-proxy",
-        empty_resets <= {"referrer", "http-proxy"},
+        "stream_player: empty-string resets only referrer/http-proxy/audio-files",
+        empty_resets <= {"referrer", "http-proxy", "audio-files"},
         f"found={sorted(empty_resets)}",
     )
     check(
         "stream_player: playlist/cache props applied before player.open",
         text.find("_applyPlaylistAndCacheProperties(url, audioUrl")
-        < text.find("await player.open(")
+        < text.find(".open(Media(")
         and text.find("_applyPlaylistAndCacheProperties(url, audioUrl") != -1,
+    )
+
+    # 2026-12-14 真机三连：YouTube 合流画面轨整下 403（合流
+    # 未执行）、audio-add 命令被拒、X dxva2-egl 建不出
+    # EGL surface。防回归：googlevideo 分块 Range 下载、
+    # 客户端可下载排名、audio-files 预置、EGL 软解阶梯。
+    merged = read(MERGED_PLAYBACK)
+    check(
+        "merged_playback: googlevideo downloads use bounded Range chunks",
+        "isGoogleVideoHost" in merged
+        and "chunkRangeHeader" in merged
+        and "addRangeQueryParam" in merged
+        and "'Range'" in merged,
+    )
+    yt = read(YOUTUBE_RESOLVER)
+    check(
+        "youtube: downloadable-client rank beats ANDROID height",
+        "youtubeClientDownloadRank" in yt
+        and "youtubeCandidateBetter" in yt,
+    )
+    check(
+        "stream_player: external audio preset via audio-files before open",
+        "'audio-files'" in text
+        and text.find("_applyAudioFilesProperty(audioUrl)")
+        < text.find(".open(Media(")
+        and text.find("_applyAudioFilesProperty(audioUrl)") != -1,
+    )
+    probe = read(PLAYBACK_PROBE)
+    check(
+        "probe: EGL failure classified, hwdecOff repair ladder",
+        "eglSurface" in probe
+        and "RepairAction.hwdecOff" in probe
+        and "'hwdec'" in text,
     )
 
 
@@ -375,7 +411,8 @@ def audit_version():
 
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
-                 PUBSPEC, CHANGELOG, STREAM_PLAYER]:
+                 PUBSPEC, CHANGELOG, STREAM_PLAYER, MERGED_PLAYBACK,
+                 YOUTUBE_RESOLVER, PLAYBACK_PROBE]:
         if not path.exists():
             check(f"exists: {path.relative_to(ROOT)}", False, "missing")
     if any(not ok for _, ok, _ in results):

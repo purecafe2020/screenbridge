@@ -416,6 +416,15 @@ test('HLS 名义720 不压过 720 合流配对；合成流压过配对', () {
   expect(selectYoutubePlaybackCandidates([pair, muxed])!.primary, muxed);
   expect(selectYoutubePlaybackCandidates([hls])!.primary, hls);
 });
+test('可下载客户端 720 配对压过 ANDROID 1080 配对（整下 403）', () {
+  const vision = YoutubeStream(title: 'x', url: 'https://rr1.googlevideo.com/v', audioUrl: 'https://rr1.googlevideo.com/a', qualityLabel: '720p', height: 720, userAgent: 'ua-v', clientName: 'VISIONOS');
+  const android = YoutubeStream(title: 'x', url: 'https://rr2.googlevideo.com/v', audioUrl: 'https://rr2.googlevideo.com/a', qualityLabel: '1080p60', height: 1080, userAgent: 'ua-a', clientName: 'ANDROID');
+  expect(selectYoutubePlaybackCandidates([android, vision])!.primary, vision);
+  expect(youtubeClientDownloadRank('VISIONOS'),
+      lessThan(youtubeClientDownloadRank('ANDROID')));
+  expect(youtubeClientDownloadRank('ANDROID_VR'),
+      greaterThan(youtubeClientDownloadRank('ANDROID')));
+});
 });
 
 group('selectAdaptivePair 合流配对选择', () {

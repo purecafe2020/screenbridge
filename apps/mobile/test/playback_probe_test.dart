@@ -39,8 +39,7 @@ void main() {
           ProbeContentKind.ts);
     });
     test('只探 http(s) 非本机地址', () {
-      expect(shouldProbePlaybackUrl('https://cdn.example.com/v.mp4'),
-          isTrue);
+      expect(shouldProbePlaybackUrl('https://cdn.example.com/v.mp4'), isTrue);
       expect(shouldProbePlaybackUrl('http://127.0.0.1:18080/sph'), isFalse);
       expect(shouldProbePlaybackUrl('/tmp/merged.flv'), isFalse);
       expect(shouldProbePlaybackUrl('file:///tmp/v.mp4'), isFalse);
@@ -55,9 +54,7 @@ void main() {
           MpvFailureKind.unsafePlaylist);
       expect(classifyMpvFailure('fatal [lavf] Unknown lavf format'),
           MpvFailureKind.unknownLavfFormat);
-      expect(
-          classifyMpvFailure(
-              'error [playlist] Failed to create file cache'),
+      expect(classifyMpvFailure('error [playlist] Failed to create file cache'),
           MpvFailureKind.fileCache);
       expect(classifyMpvFailure('error [lavf] avformat_open_input() failed'),
           MpvFailureKind.avformatOpen);
@@ -93,8 +90,7 @@ void main() {
     });
     test('最多 3 次', () {
       expect(
-          nextRepairAction(MpvFailureKind.avformatOpen,
-              tried: {}, attempts: 3),
+          nextRepairAction(MpvFailureKind.avformatOpen, tried: {}, attempts: 3),
           isNull);
     });
     test('选项覆盖合并', () {
@@ -102,6 +98,32 @@ void main() {
       final b = a.merge(const PlaybackOptionOverrides(cacheOnDisk: false));
       expect(b.forceHlsDemuxer, isTrue);
       expect(b.cacheOnDisk, isFalse);
+    });
+  });
+  eglTests();
+}
+
+// 2026-12-14 真机：X 播放 EGL 失败修复阶梯
+void eglTests() {
+  group('EGL 硬解失败', () {
+    test('分类 dxva2-egl', () {
+      expect(
+          classifyMpvFailure(
+              'error [libmpv_render/dxva2-egl] Failed to create EGL surface'),
+          MpvFailureKind.eglSurface);
+    });
+    test('阶梯先软解后重解析', () {
+      expect(
+          nextRepairAction(MpvFailureKind.eglSurface, tried: {}, attempts: 0),
+          RepairAction.hwdecOff);
+      expect(
+          nextRepairAction(MpvFailureKind.eglSurface,
+              tried: {RepairAction.hwdecOff}, attempts: 1),
+          RepairAction.reResolve);
+    });
+    test('hwdecOff 覆盖合并', () {
+      const a = PlaybackOptionOverrides(hwdecOff: true);
+      expect(a.merge(const PlaybackOptionOverrides()).hwdecOff, isTrue);
     });
   });
 }

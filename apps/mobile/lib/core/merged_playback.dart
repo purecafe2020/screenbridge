@@ -10,6 +10,46 @@ import 'hls_recorder.dart';
 import 'l10n.dart';
 import 'mp4_demuxer.dart';
 
+/// 是否 googlevideo 主机（纯函数）：这类地址对整文件
+/// open-ended GET 常直接 403（ANDROID 客户端签发地址
+/// 真机实测 2026-12-14，画面轨下载 HTTP 403 合流根本
+/// 没执行），只认有界 Range 分块；其余 CDN 保持整下。
+bool isGoogleVideoHost(String url) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  return host == 'googlevideo.com' || host.endsWith('.googlevideo.com');
+}
+
+/// 分块大小：4MiB。太小请求数爆炸，太大又接近整下形态
+/// 容易再被拒；yt-dlp 对同类地址用有界分块同理。
+const int mergeDownloadChunkBytes = 4 * 1024 * 1024;
+
+/// 有界 Range 头（纯函数）：bytes=start-end（含端点）。
+String chunkRangeHeader(int start, int chunkBytes) =>
+    'bytes=$start-${start + chunkBytes - 1}';
+
+/// 把 Range 写进 URL 查询参数（纯函数）：googlevideo 也认
+/// &range=start-end 形态（签名不覆盖 range 参数，yt-dlp
+/// 同路线）；Range 头形态被 403 时换这种再试一次。
+String addRangeQueryParam(String url, int start, int chunkBytes) {
+  final uri = Uri.parse(url);
+  final params = Map<String, String>.from(uri.queryParameters);
+  params['range'] = '$start-${start + chunkBytes - 1}';
+  return uri.replace(queryParameters: params).toString();
+}
+
+/// 解析 Content-Range 头（纯函数）：bytes start-end/total，
+/// total 未知（*）或头缺失返回 null。
+({int start, int end, int? total})? parseContentRange(String? header) {
+  if (header == null) return null;
+  final m = RegExp(r'bytes\s+(\d+)-(\d+)/(\d+|\*)').firstMatch(header.trim());
+  if (m == null) return null;
+  return (
+    start: int.parse(m.group(1)!),
+    end: int.parse(m.group(2)!),
+    total: m.group(3) == '*' ? null : int.parse(m.group(3)!),
+  );
+}
+
 /// 合并后播放（merge-then-play）：分离音视频源（YouTube
 /// adaptive 配对、X 独立音轨 HLS）的可靠播放路线。
 ///
@@ -62,8 +102,7 @@ class MergedPlaybackException extends StreamSourceException {
       MergeFailureStage.emptyResponse => S.tr('服务器返回空内容'),
       MergeFailureStage.network => S.tr('网络连接'),
     };
-    final httpPart =
-        httpStatus == null ? '' : ' HTTP $httpStatus';
+    final httpPart = httpStatus == null ? '' : ' HTTP $httpStatus';
     return S.tr('合并播放失败（{stage}{http}）：{m}',
         {'stage': stageLabel, 'http': httpPart, 'm': message});
   }
@@ -75,9 +114,7 @@ class MergedPlaybackException extends StreamSourceException {
 /// 同字节重试也无意义，换备选声音格式才行。
 bool mergeFailureRetryable(MergeFailureStage stage, int? httpStatus) {
   return switch (stage) {
-    MergeFailureStage.network ||
-    MergeFailureStage.emptyResponse =>
-      true,
+    MergeFailureStage.network || MergeFailureStage.emptyResponse => true,
     MergeFailureStage.downloadAudio ||
     MergeFailureStage.downloadVideo =>
       httpStatus != null && httpStatus >= 500,
@@ -180,8 +217,10 @@ Uint8List mergeMp4PairToFlv(Uint8List videoBytes, Uint8List audioBytes) {
       ..add(tag.payload);
     final prev = 11 + size;
     out.add([
-      (prev >> 24) & 0xff, (prev >> 16) & 0xff,
-      (prev >> 8) & 0xff, prev & 0xff,
+      (prev >> 24) & 0xff,
+      (prev >> 16) & 0xff,
+      (prev >> 8) & 0xff,
+      prev & 0xff,
     ]);
   }
   return out.toBytes();
@@ -243,6 +282,7 @@ class MergedPlayback {
     MergeProgress? onProgress,
     http.Client? client,
     Directory? cacheDirOverride,
+    int chunkBytes = mergeDownloadChunkBytes,
   }) async {
     final dir = cacheDirOverride ?? await _cacheDir();
     final target = File(
@@ -254,9 +294,9 @@ class MergedPlayback {
     final c = client ?? http.Client();
     try {
       onProgress?.call('download-video', 0);
-      final videoBytes = await _download(c, videoUrl, headers,
-          (f) => onProgress?.call('download-video', f),
-          track: 'video');
+      final videoBytes = await _download(
+          c, videoUrl, headers, (f) => onProgress?.call('download-video', f),
+          track: 'video', chunkBytes: chunkBytes);
       final flv = await _downloadAudioAndMerge(
         c,
         videoBytes: videoBytes,
@@ -264,6 +304,7 @@ class MergedPlayback {
         alternateAudioUrl: alternateAudioUrl,
         headers: {...headers, ...audioHeaders},
         onProgress: onProgress,
+        chunkBytes: chunkBytes,
       );
       final tmp = File('${target.path}.part');
       await tmp.writeAsBytes(flv, flush: true);
@@ -274,8 +315,7 @@ class MergedPlayback {
           .whereType<File>()
           .where((f) => f.path.endsWith('.flv'))
           .toList()
-        ..sort((a, b) =>
-            b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+        ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       for (final f in files.skip(4)) {
         try {
           await f.delete();
@@ -298,6 +338,7 @@ class MergedPlayback {
     required String alternateAudioUrl,
     required Map<String, String> headers,
     MergeProgress? onProgress,
+    int chunkBytes = mergeDownloadChunkBytes,
   }) async {
     final hasAlternate =
         alternateAudioUrl.isNotEmpty && alternateAudioUrl != audioUrl;
@@ -311,7 +352,7 @@ class MergedPlayback {
             alternateTried ? 'download-audio-alt' : 'download-audio', 0);
         final audioBytes = await _download(client, currentUrl, headers,
             (f) => onProgress?.call('download-audio', f),
-            track: 'audio');
+            track: 'audio', chunkBytes: chunkBytes);
         onProgress?.call('merge', null);
         try {
           return mergeMp4PairToFlv(videoBytes, audioBytes);
@@ -357,65 +398,145 @@ class MergedPlayback {
     Map<String, String> headers,
     void Function(double? fraction) onProgress, {
     required String track,
+    int chunkBytes = mergeDownloadChunkBytes,
   }) async {
     final downloadStage = track == 'audio'
         ? MergeFailureStage.downloadAudio
         : MergeFailureStage.downloadVideo;
-    final http.StreamedResponse res;
-    try {
-      final req = http.Request('GET', Uri.parse(url));
-      if (headers.isNotEmpty) req.headers.addAll(headers);
-      res = await client.send(req).timeout(const Duration(seconds: 30));
-    } catch (e) {
+
+    MergedPlaybackException httpError(int status) => MergedPlaybackException(
+          S.tr('服务器拒绝了下载请求（地址可能已过期或防盗链拦截）'),
+          stage: downloadStage,
+          httpStatus: status,
+          track: track,
+        );
+    MergedPlaybackException networkError(Object e) {
       final s = '$e';
-      throw MergedPlaybackException(
+      return MergedPlaybackException(
         S.tr('连不上播放服务器：{e}',
             {'e': s.length > 80 ? '${s.substring(0, 80)}…' : s}),
         stage: MergeFailureStage.network,
         track: track,
       );
     }
-    if (res.statusCode != 200 && res.statusCode != 206) {
-      await res.stream.drain<void>().catchError((_) {});
-      throw MergedPlaybackException(
-        S.tr('服务器拒绝了下载请求（地址可能已过期或防盗链拦截）'),
-        stage: downloadStage,
-        httpStatus: res.statusCode,
-        track: track,
-      );
-    }
-    final total = res.contentLength ?? -1;
-    if (total > maxTrackBytes) {
-      throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
-          stage: MergeFailureStage.tooLarge, track: track);
-    }
-    final builder = BytesBuilder();
-    var received = 0;
-    try {
-      await for (final chunk in res.stream) {
-        builder.add(chunk);
-        received += chunk.length;
-        if (received > maxTrackBytes) {
-          throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
-              stage: MergeFailureStage.tooLarge, track: track);
-        }
-        onProgress(total > 0 ? received / total : null);
+
+    Future<http.StreamedResponse> send(String u, Map<String, String> h) async {
+      try {
+        final req = http.Request('GET', Uri.parse(u));
+        if (h.isNotEmpty) req.headers.addAll(h);
+        return await client.send(req).timeout(const Duration(seconds: 30));
+      } catch (e) {
+        throw networkError(e);
       }
-    } on MergedPlaybackException {
-      rethrow;
-    } catch (e) {
-      final s = '$e';
-      throw MergedPlaybackException(
-        S.tr('下载中途中断：{e}',
-            {'e': s.length > 80 ? '${s.substring(0, 80)}…' : s}),
-        stage: MergeFailureStage.network,
-        track: track,
-      );
     }
-    if (received == 0) {
+
+    Future<Uint8List> readAll(http.StreamedResponse res, int? total,
+        {int alreadyReceived = 0}) async {
+      if (total != null && total > maxTrackBytes) {
+        throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
+            stage: MergeFailureStage.tooLarge, track: track);
+      }
+      final builder = BytesBuilder();
+      var received = 0;
+      try {
+        await for (final chunk in res.stream) {
+          builder.add(chunk);
+          received += chunk.length;
+          if (alreadyReceived + received > maxTrackBytes) {
+            throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
+                stage: MergeFailureStage.tooLarge, track: track);
+          }
+          if (total != null && total > 0) {
+            onProgress((alreadyReceived + received) / total);
+          }
+        }
+      } on MergedPlaybackException {
+        rethrow;
+      } catch (e) {
+        final s = '$e';
+        throw MergedPlaybackException(
+          S.tr('下载中途中断：{e}',
+              {'e': s.length > 80 ? '${s.substring(0, 80)}…' : s}),
+          stage: MergeFailureStage.network,
+          track: track,
+        );
+      }
+      return builder.toBytes();
+    }
+
+    // 非 googlevideo：整文件下载（既有已验证路径，不动）。
+    if (!isGoogleVideoHost(url)) {
+      final res = await send(url, headers);
+      if (res.statusCode != 200 && res.statusCode != 206) {
+        await res.stream.drain<void>().catchError((_) {});
+        throw httpError(res.statusCode);
+      }
+      final bytes = await readAll(res, res.contentLength);
+      if (bytes.isEmpty) {
+        throw MergedPlaybackException(S.tr('服务器没有返回内容'),
+            stage: MergeFailureStage.emptyResponse, track: track);
+      }
+      onProgress(1);
+      return bytes;
+    }
+
+    // googlevideo：有界 Range 分块下载。整文件 open-ended
+    // GET 会被 403（ANDROID 签发地址真机实测），分块是
+    // 播放器/yt-dlp 同款请求形状。头带签发客户端 UA
+    // （headers 已由解析层填好），Range 头形态被 403 时
+    // 换 &range= 查询参数形态再试（只换一次）。
+    final builder = BytesBuilder();
+    var offset = 0;
+    int? total;
+    var useQueryRange = false;
+    while (true) {
+      final reqUrl =
+          useQueryRange ? addRangeQueryParam(url, offset, chunkBytes) : url;
+      final reqHeaders = {
+        ...headers,
+        if (!useQueryRange) 'Range': chunkRangeHeader(offset, chunkBytes),
+      };
+      final res = await send(reqUrl, reqHeaders);
+      if (res.statusCode == 403 && !useQueryRange && offset == 0) {
+        await res.stream.drain<void>().catchError((_) {});
+        useQueryRange = true;
+        continue;
+      }
+      if (res.statusCode == 200 && offset == 0) {
+        // 服务器忽略 Range 整文件返回：照单全收，不拼块。
+        final bytes = await readAll(res, res.contentLength);
+        if (bytes.isEmpty) {
+          throw MergedPlaybackException(S.tr('服务器没有返回内容'),
+              stage: MergeFailureStage.emptyResponse, track: track);
+        }
+        onProgress(1);
+        return bytes;
+      }
+      if (res.statusCode != 206) {
+        await res.stream.drain<void>().catchError((_) {});
+        // 416 且已有数据：分块正好下完（total 未知时）。
+        if (res.statusCode == 416 && offset > 0) break;
+        throw httpError(res.statusCode);
+      }
+      final range = parseContentRange(res.headers['content-range']);
+      total ??= range?.total;
+      if (total != null && total > maxTrackBytes) {
+        await res.stream.drain<void>().catchError((_) {});
+        throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
+            stage: MergeFailureStage.tooLarge, track: track);
+      }
+      final chunk = await readAll(res, total, alreadyReceived: offset);
+      if (chunk.isEmpty) break;
+      builder.add(chunk);
+      offset += chunk.length;
+      if (total != null && offset >= total) break;
+      if (chunk.length < chunkBytes && total == null) break;
+    }
+    if (offset == 0) {
       throw MergedPlaybackException(S.tr('服务器没有返回内容'),
           stage: MergeFailureStage.emptyResponse, track: track);
     }
+    onProgress(1);
     return builder.toBytes();
   }
 }

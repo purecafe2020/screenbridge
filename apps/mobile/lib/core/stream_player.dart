@@ -110,8 +110,15 @@ class StreamPlayer {
     await _applyHeaderProperties(split);
     await _applyDemuxerProperties(url, audioUrl, overrides);
     await _applyPlaylistAndCacheProperties(url, audioUrl, overrides);
-    await player.open(
-        Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
+    await _applyHwdecProperties(overrides);
+    // 外挂音轨优先走 open 前预置 audio-files：mpv 在加载
+    // 画面文件时一并挂音轨，避开 audio-add 命令时机问题
+    // （画面未加载完发命令被拒，media_kit command
+    // audio-add 报错真机实测 2026-12-14）。预置失败/轨
+    // 没出现时仍回退 audio-add 阶梯（_attachExternalAudio）。
+    _audioFilePreset = await _applyAudioFilesProperty(audioUrl);
+    await player
+        .open(Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
     if (audioUrl.isEmpty) return true;
     // 画面先播起来再挂音轨：挂载验证最长数秒，不能让画面
@@ -141,7 +148,8 @@ class StreamPlayer {
   /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
   /// 需代理的网络下会一直缓冲（WebView2/Dart 能通、mpv
   /// 不通正是此形态），检测到代理时喂 http-proxy。
-  Future<void> _applyNetworkProperties(String url, PlaybackVariant variant) async {
+  Future<void> _applyNetworkProperties(
+      String url, PlaybackVariant variant) async {
     _proxyFuture ??= detectSystemProxy();
     final info = await _proxyFuture;
     // noProxy/minimalHeaders 形态与 Dart 直连探测同路：探针能通
@@ -241,8 +249,7 @@ class StreamPlayer {
   ///    （内存缓存照常），绝不让缓存目录问题拖垮播放。
   static Future<String?>? _cacheDirFuture;
 
-  Future<void> _applyPlaylistAndCacheProperties(
-      String url, String audioUrl,
+  Future<void> _applyPlaylistAndCacheProperties(String url, String audioUrl,
       [PlaybackOptionOverrides overrides =
           const PlaybackOptionOverrides()]) async {
     final platform = player.platform;
@@ -253,8 +260,7 @@ class StreamPlayer {
       ...playbackPlaylistProperties(url, audioUrl: audioUrl),
       ...playbackCacheProperties(cacheDir),
       if (overrides.loadUnsafePlaylists != null)
-        'load-unsafe-playlists':
-            overrides.loadUnsafePlaylists! ? 'yes' : 'no',
+        'load-unsafe-playlists': overrides.loadUnsafePlaylists! ? 'yes' : 'no',
       if (overrides.cacheOnDisk == false) 'cache-on-disk': 'no',
     };
     for (final e in props.entries) {
@@ -267,8 +273,8 @@ class StreamPlayer {
   static Future<String?> _ensureMpvCacheDir() async {
     try {
       final support = await getApplicationSupportDirectory();
-      final dir = Directory(
-          '${support.path}${Platform.pathSeparator}mpv-cache');
+      final dir =
+          Directory('${support.path}${Platform.pathSeparator}mpv-cache');
       await dir.create(recursive: true);
       return dir.path;
     } catch (_) {
@@ -290,6 +296,35 @@ class StreamPlayer {
     }
   }
 
+  bool _audioFilePreset = false;
+
+  /// 硬件解码属性（每次 open 复位）：修复阶梯要求软解时
+  /// hwdec=no（EGL/dxva2 互操作失败），否则恢复 auto-safe
+  /// 默认，不让一次软解污染后续频道。
+  Future<void> _applyHwdecProperties(PlaybackOptionOverrides overrides) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    for (final e in playbackHwdecProperties(overrides).entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
+  }
+
+  /// 预置/清除外挂音轨文件列表（每次 open 都写，防上一
+  /// 频道音轨串到下一频道）。返回是否成功写入非空值。
+  Future<bool> _applyAudioFilesProperty(String audioUrl) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+    try {
+      await platform.setProperty(
+          'audio-files', audioFilesPropertyValue(audioUrl));
+      return audioUrl.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 等画面文件真正加载后再 audio-add，并以 mpv 实际轨列表
   /// 验证挂载成功。两个真机教训（2026-12-12 Windows 合流/
   /// X 独立音轨无声）：
@@ -306,6 +341,25 @@ class StreamPlayer {
         hasRealTrackId(player.state.tracks.video.map((t) => t.id)) ||
         player.state.duration > Duration.zero ||
         player.state.position > Duration.zero;
+    // audio-files 预置成功时音轨随画面一并加载：先等真实
+    // 音轨出现（与画面加载同一窗口），出现即成功，不再发
+    // audio-add 命令；没出现才落到下面的命令阶梯。
+    if (_audioFilePreset) {
+      final presetDeadline = DateTime.now().add(const Duration(seconds: 8));
+      while (DateTime.now().isBefore(presetDeadline)) {
+        if (gen != _openGen) return false;
+        if (audioPresent()) {
+          lastAudioAttachDiagnostic = '';
+          return true;
+        }
+        if (videoLoaded()) break;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      if (audioPresent()) {
+        lastAudioAttachDiagnostic = '';
+        return true;
+      }
+    }
     final loadDeadline = DateTime.now().add(const Duration(seconds: 8));
     var loaded = false;
     while (DateTime.now().isBefore(loadDeadline)) {
@@ -437,12 +491,10 @@ String formatAudioAttachDiagnostic({
       ? S.tr('画面轨一直没有加载出来，声音轨无从挂载')
       : attachRejected
           ? S.tr('播放器拒绝挂载声音轨（重试 {n} 次）', {'n': '$attempts'})
-          : S.tr('声音轨挂载后始终没有出现（重试 {n} 次，地址可能被拒绝或格式不支持）',
-              {'n': '$attempts'});
+          : S.tr('声音轨挂载后始终没有出现（重试 {n} 次，地址可能被拒绝或格式不支持）', {'n': '$attempts'});
   return mpvLog.isEmpty
       ? S.tr('外挂声音轨失败：{stage}', {'stage': stage})
-      : S.tr('外挂声音轨失败：{stage}。播放器日志：{log}',
-          {'stage': stage, 'log': mpvLog});
+      : S.tr('外挂声音轨失败：{stage}。播放器日志：{log}', {'stage': stage, 'log': mpvLog});
 }
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
@@ -490,7 +542,8 @@ Map<String, String> mergePlaybackHeaders(
 
 /// 播放头拆分结果：UA/Referer 走 mpv 属性，其余走 header-fields。
 class PlaybackHeaderSplit {
-  const PlaybackHeaderSplit({this.userAgent, this.referrer, required this.rest});
+  const PlaybackHeaderSplit(
+      {this.userAgent, this.referrer, required this.rest});
   final String? userAgent;
   final String? referrer;
   final Map<String, String> rest;
@@ -543,16 +596,42 @@ PlaybackHeaderSplit splitPlaybackHeaders(Map<String, String> headers) {
 /// 国内 CDN 主机后缀：这些主机直连已验证可播（抖音/B站/
 /// 腾讯/快手/微博/小红书等），系统代理只会帮倒忙。
 const List<String> domesticCdnHostSuffixes = [
-  'douyin.com', 'iesdouyin.com', 'bytedance.com', 'bytecdn.cn',
-  'douyinvod.com', 'douyinpic.com', 'snssdk.com', 'toutiao.com',
-  'bilibili.com', 'bilivideo.com', 'biliimg.com', 'hdslb.com',
-  'qq.com', 'qpic.cn', 'gtimg.cn', 'weixin.qq.com',
-  'kuaishou.com', 'gifshow.com', 'kwimgs.com', 'yximgs.com',
-  'weibo.com', 'weibo.cn', 'sinaimg.cn',
-  'xiaohongshu.com', 'xhscdn.com',
-  'ixigua.com', 'xigua.com', 'acfun.cn', 'mgtv.com',
-  'youku.com', 'iqiyi.com', 'qiyi.com', 'v.qq.com',
-  'xuexi.cn', 'cctv.com', 'cntv.cn',
+  'douyin.com',
+  'iesdouyin.com',
+  'bytedance.com',
+  'bytecdn.cn',
+  'douyinvod.com',
+  'douyinpic.com',
+  'snssdk.com',
+  'toutiao.com',
+  'bilibili.com',
+  'bilivideo.com',
+  'biliimg.com',
+  'hdslb.com',
+  'qq.com',
+  'qpic.cn',
+  'gtimg.cn',
+  'weixin.qq.com',
+  'kuaishou.com',
+  'gifshow.com',
+  'kwimgs.com',
+  'yximgs.com',
+  'weibo.com',
+  'weibo.cn',
+  'sinaimg.cn',
+  'xiaohongshu.com',
+  'xhscdn.com',
+  'ixigua.com',
+  'xigua.com',
+  'acfun.cn',
+  'mgtv.com',
+  'youku.com',
+  'iqiyi.com',
+  'qiyi.com',
+  'v.qq.com',
+  'xuexi.cn',
+  'cctv.com',
+  'cntv.cn',
 ];
 
 /// 主机是否国内 CDN（纯函数，后缀匹配）。
@@ -635,8 +714,7 @@ bool needsForcedHlsDemuxer(String url) {
     return true;
   }
   final path = uri.path.toLowerCase();
-  return path.contains('/api/manifest/hls') ||
-      path.contains('/manifest/hls');
+  return path.contains('/api/manifest/hls') || path.contains('/manifest/hls');
 }
 
 /// 地址路径是否 .m3u8 清单（纯函数）。
@@ -683,8 +761,7 @@ Map<String, String> playbackPlaylistProperties(String url,
   }
 
   return {
-    'load-unsafe-playlists':
-        (isHttp(url) || isHttp(audioUrl)) ? 'yes' : 'no',
+    'load-unsafe-playlists': (isHttp(url) || isHttp(audioUrl)) ? 'yes' : 'no',
   };
 }
 
@@ -697,6 +774,24 @@ Map<String, String> playbackCacheProperties(String? cacheDir) {
     return {'cache': 'yes', 'cache-on-disk': 'no'};
   }
   return {'cache': 'yes', 'cache-on-disk': 'yes', 'cache-dir': cacheDir};
+}
+
+/// 硬件解码属性集（纯函数）：软解修复时 hwdec=no，
+/// 否则 auto-safe（mpv 默认安全档）。每次 open 都写。
+Map<String, String> playbackHwdecProperties(
+        PlaybackOptionOverrides overrides) =>
+    {'hwdec': overrides.hwdecOff == true ? 'no' : 'auto-safe'};
+
+/// audio-files 属性值（纯函数）：mpv 列表选项的字符串形态，
+/// 元素内逗号/分号/反斜杠需转义；空地址返回空串（清除
+/// 上一频道的外挂音轨，列表选项空=无外挂，语义安全）。
+String audioFilesPropertyValue(String audioUrl) {
+  final u = audioUrl.trim();
+  if (u.isEmpty) return '';
+  return u
+      .replaceAll(r'\', r'\\')
+      .replaceAll(',', r'\,')
+      .replaceAll(';', r'\;');
 }
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。
@@ -719,9 +814,7 @@ bool isTlsCertError(String error) {
   if (e.contains('certificate')) return true;
   final tls = e.contains('tls') || e.contains('ssl');
   return tls &&
-      (e.contains('verif') ||
-          e.contains('handshake') ||
-          e.contains('failed'));
+      (e.contains('verif') || e.contains('handshake') || e.contains('failed'));
 }
 
 /// 播放失败诊断（纯函数）：把 mpv 错误原文归类成用户能截图反馈的
@@ -760,9 +853,8 @@ String formatPlaybackError(
     kind = S.tr('播放器报错');
   }
   final host = Uri.tryParse(url)?.host ?? '';
-  final type = separateAudio
-      ? S.tr('合流频道')
-      : (group.isNotEmpty ? group : S.tr('普通频道'));
+  final type =
+      separateAudio ? S.tr('合流频道') : (group.isNotEmpty ? group : S.tr('普通频道'));
   final raw = error.trim();
   final clipped = raw.length > 120 ? '${raw.substring(0, 120)}…' : raw;
   return S.tr('播放失败：{kind}{stage}（{type}，{host}）。诊断：{raw}', {
@@ -909,11 +1001,11 @@ Future<ProxyInfo?> detectSystemProxy() async {
     if (!Platform.isWindows) return null;
     const key =
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
-    final enable = await Process.run(
-        'reg', ['query', key, '/v', 'ProxyEnable']);
+    final enable =
+        await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
     if (!'${enable.stdout}'.contains('0x1')) return null;
-    final server = await Process.run(
-        'reg', ['query', key, '/v', 'ProxyServer']);
+    final server =
+        await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
     for (final line in '${server.stdout}'.split('\n')) {
       final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
       if (m != null) {
@@ -939,13 +1031,16 @@ String redactUrlsInLog(String line) =>
 String formatMpvLogDiagnostic(List<String> lines, {int maxLines = 3}) {
   final picked = lines
       .where((l) =>
-          l.startsWith('error ') || l.startsWith('warn ') || l.startsWith('fatal '))
+          l.startsWith('error ') ||
+          l.startsWith('warn ') ||
+          l.startsWith('fatal '))
       .map((l) => redactUrlsInLog(l.trim()))
       .where((l) => l.isNotEmpty)
       .toList();
   if (picked.isEmpty) return '';
-  final tail =
-      picked.length > maxLines ? picked.sublist(picked.length - maxLines) : picked;
+  final tail = picked.length > maxLines
+      ? picked.sublist(picked.length - maxLines)
+      : picked;
   return tail
       .map((l) => l.length > 160 ? '${l.substring(0, 160)}…' : l)
       .join(' | ');
@@ -961,8 +1056,7 @@ double? bufferingFraction({
   required double percentage,
 }) {
   if (duration > Duration.zero && buffered > Duration.zero) {
-    return (buffered.inMilliseconds / duration.inMilliseconds)
-        .clamp(0.0, 1.0);
+    return (buffered.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
   }
   if (percentage > 0) return (percentage / 100).clamp(0.0, 1.0);
   return null;
@@ -971,7 +1065,15 @@ double? bufferingFraction({
 /// 播放引导阶段（状态区阶梯式引导，纯逻辑可单测）：
 /// 解析链接 → 连接播放服务器 → 缓冲 → 正在播放。
 /// failed 为任一阶段的诚实失败终态；idle 为未开始。
-enum PlaybackStage { idle, parsing, parsed, connecting, buffering, playing, failed }
+enum PlaybackStage {
+  idle,
+  parsing,
+  parsed,
+  connecting,
+  buffering,
+  playing,
+  failed
+}
 
 /// 阶段在总进度条中的位置（纯函数）：四段各占 1/4，
 /// buffering 段内按缓冲比例推进；返回 null 表示该阶段

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/playback_probe.dart';
 import 'package:screenbridge_mobile/core/stream_player.dart';
 
 void main() {
@@ -31,13 +32,12 @@ void main() {
     test('分:秒', () {
       expect(formatPlaybackTime(Duration.zero), '0:00');
       expect(formatPlaybackTime(const Duration(seconds: 65)), '1:05');
-      expect(formatPlaybackTime(const Duration(minutes: 12, seconds: 3)),
-          '12:03');
+      expect(
+          formatPlaybackTime(const Duration(minutes: 12, seconds: 3)), '12:03');
     });
     test('超过一小时带小时位', () {
       expect(
-          formatPlaybackTime(
-              const Duration(hours: 1, minutes: 2, seconds: 3)),
+          formatPlaybackTime(const Duration(hours: 1, minutes: 2, seconds: 3)),
           '1:02:03');
     });
     test('负数钳到 0', () {
@@ -78,8 +78,8 @@ void main() {
       expect(split.rest, {'X-Custom': '1'});
     });
     test('大小写不敏感，referrer 拼法也认', () {
-      final split = splitPlaybackHeaders(
-          {'user-agent': 'ua', 'referrer': 'https://x/'});
+      final split =
+          splitPlaybackHeaders({'user-agent': 'ua', 'referrer': 'https://x/'});
       expect(split.userAgent, 'ua');
       expect(split.referrer, 'https://x/');
       expect(split.rest, isEmpty);
@@ -117,7 +117,8 @@ void main() {
           'TLS certificate verification failed. Failed to open https://rr5---sn-a5msen7.googlevideo.com/videoplayback?expire=1';
       expect(isTlsCertError(err), isTrue);
       final msg = formatPlaybackError(err,
-          url: 'https://rr5---sn-a5msen7.googlevideo.com/videoplayback?expire=1',
+          url:
+              'https://rr5---sn-a5msen7.googlevideo.com/videoplayback?expire=1',
           separateAudio: true,
           stageNote: '（含跳过证书校验重试仍失败）');
       expect(msg, contains('证书校验失败'));
@@ -142,19 +143,19 @@ void main() {
           isTrue);
       expect(
           playbackDemuxerProperties(
-                  'https://manifest.googlevideo.com/api/manifest/hls/x')
-              ['demuxer-lavf-format'],
+                  'https://manifest.googlevideo.com/api/manifest/hls/x')[
+              'demuxer-lavf-format'],
           'hls');
       // 普通合成流/合流地址（可播视频走的路）不强制，防回归
       expect(
           needsForcedHlsDemuxer(
               'https://rr3.googlevideo.com/videoplayback?expire=1'),
           isFalse);
-      expect(needsForcedHlsDemuxer('https://video.twimg.com/x/pl.m3u8'),
-          isFalse);
+      expect(
+          needsForcedHlsDemuxer('https://video.twimg.com/x/pl.m3u8'), isFalse);
       // 未强制过不写属性（不干预已验证可播路径）；强制过才复位
-      expect(playbackDemuxerProperties('https://cdn.example.com/a.mp4'),
-          isEmpty);
+      expect(
+          playbackDemuxerProperties('https://cdn.example.com/a.mp4'), isEmpty);
       // 强制过也不写空串复位（Unknown lavf format 教训），
       // 靠 reset-on-next-file 自动恢复
       expect(
@@ -163,28 +164,40 @@ void main() {
           isEmpty);
       expect(
           playbackDemuxerProperties(
-                  'https://manifest.googlevideo.com/api/manifest/hls/x')
-              ['reset-on-next-file'],
+                  'https://manifest.googlevideo.com/api/manifest/hls/x')[
+              'reset-on-next-file'],
           'demuxer-lavf-format');
     });
     test('load-unsafe-playlists 只放行 http(s) 解析流', () {
       // X twimg master 清单跨主机绝对地址被 mpv 默认拒绝
       expect(
           playbackPlaylistProperties(
-                  'https://video.twimg.com/ext_tw_video/pl.m3u8')
-              ['load-unsafe-playlists'],
+                  'https://video.twimg.com/ext_tw_video/pl.m3u8')[
+              'load-unsafe-playlists'],
           'yes');
       // 外挂音轨是网络流同样放行
       expect(
           playbackPlaylistProperties('/tmp/merged.flv',
-                  audioUrl: 'https://cdn.example.com/a.m3u8')
-              ['load-unsafe-playlists'],
+              audioUrl:
+                  'https://cdn.example.com/a.m3u8')['load-unsafe-playlists'],
           'yes');
       // 合并产物本地单文件复位，不放宽本地播放列表
       expect(
-          playbackPlaylistProperties('/tmp/merged.flv')
-              ['load-unsafe-playlists'],
+          playbackPlaylistProperties(
+              '/tmp/merged.flv')['load-unsafe-playlists'],
           'no');
+    });
+    test('hwdec 软解修复与 audio-files 预置值', () {
+      expect(
+          playbackHwdecProperties(
+              const PlaybackOptionOverrides(hwdecOff: true))['hwdec'],
+          'no');
+      expect(playbackHwdecProperties(const PlaybackOptionOverrides())['hwdec'],
+          'auto-safe');
+      expect(audioFilesPropertyValue(''), '');
+      expect(audioFilesPropertyValue('https://e/a.m4a?x=1'),
+          'https://e/a.m4a?x=1');
+      expect(audioFilesPropertyValue('https://e/a,b;c'), r'https://e/a\,b\;c');
     });
     test('playbackCacheProperties 有目录才开磁盘缓存', () {
       final withDir = playbackCacheProperties(r'C:\Users\x\mpv-cache');
@@ -201,14 +214,13 @@ void main() {
       expect(
           playbackDemuxerProperties('https://cdn.example.com/v.m3u8',
                   audioUrl:
-                      'https://manifest.googlevideo.com/api/manifest/hls/a')
-              ['demuxer-lavf-format'],
+                      'https://manifest.googlevideo.com/api/manifest/hls/a')[
+              'demuxer-lavf-format'],
           'hls');
       // 画面 mp4 + 音轨清单不强制，免探坏画面
       expect(
           playbackDemuxerProperties('https://cdn.example.com/v.mp4',
-                  audioUrl:
-                      'https://manifest.googlevideo.com/api/manifest/hls/a'),
+              audioUrl: 'https://manifest.googlevideo.com/api/manifest/hls/a'),
           isEmpty);
     });
     test('hasRealTrackId 占位轨不算挂载成功', () {
@@ -224,8 +236,8 @@ void main() {
       expect(isTlsCertError('SSL handshake failed'), isTrue);
     });
     test('未知错误保留原文截断', () {
-      final msg = formatPlaybackError('x' * 200,
-          url: 'https://cdn.example.com/a.mp4');
+      final msg =
+          formatPlaybackError('x' * 200, url: 'https://cdn.example.com/a.mp4');
       expect(msg, contains('播放器报错'));
       expect(msg.length, lessThan(220));
     });
@@ -258,8 +270,7 @@ void main() {
           PlaybackFallbackStage.lowerQuality);
       expect(next(PlaybackFallbackStage.lowerQuality),
           PlaybackFallbackStage.backend);
-      expect(next(PlaybackFallbackStage.backend),
-          PlaybackFallbackStage.giveUp);
+      expect(next(PlaybackFallbackStage.backend), PlaybackFallbackStage.giveUp);
       expect(next(PlaybackFallbackStage.giveUp), isNull);
     });
     test('不支持限高时跳过该级', () {
@@ -278,13 +289,16 @@ void main() {
   group('playbackNetworkProperties 最小网络属性集', () {
     test('只含已知良好集，不含 lavf 选项', () {
       final props = playbackNetworkProperties();
-      expect(props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
+      expect(
+          props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
       expect(props.containsKey('stream-lavf-o'), isFalse);
       // http-proxy 每次都写空串复位，防上一形态残留
       expect(props['http-proxy'], '');
     });
     test('有代理才加 http-proxy', () {
-      expect(playbackNetworkProperties(proxy: 'http://127.0.0.1:7890')['http-proxy'],
+      expect(
+          playbackNetworkProperties(
+              proxy: 'http://127.0.0.1:7890')['http-proxy'],
           'http://127.0.0.1:7890');
       expect(playbackNetworkProperties(proxy: '')['http-proxy'], '');
     });
@@ -300,7 +314,8 @@ void main() {
       expect(parseProxyFromEnv({}), isNull);
     });
     test('Windows ProxyServer 单值与分协议形态', () {
-      expect(parseWindowsProxyServer('127.0.0.1:7890'), 'http://127.0.0.1:7890');
+      expect(
+          parseWindowsProxyServer('127.0.0.1:7890'), 'http://127.0.0.1:7890');
       expect(
           parseWindowsProxyServer('http=127.0.0.1:8080;https=127.0.0.1:7890'),
           'http://127.0.0.1:7890');
@@ -338,17 +353,13 @@ void main() {
     test('时长未知退回填充百分比', () {
       expect(
           bufferingFraction(
-              buffered: Duration.zero,
-              duration: Duration.zero,
-              percentage: 40),
+              buffered: Duration.zero, duration: Duration.zero, percentage: 40),
           0.4);
     });
     test('无数据不可测返回 null，不编造', () {
       expect(
           bufferingFraction(
-              buffered: Duration.zero,
-              duration: Duration.zero,
-              percentage: 0),
+              buffered: Duration.zero, duration: Duration.zero, percentage: 0),
           isNull);
     });
     test('超界钳制', () {
@@ -408,11 +419,9 @@ void main() {
       expect(normalizeMpvProxy(null), isNull);
     });
     test('next403Variant 顺序：去代理 -> 极简头 -> 无', () {
-      expect(next403Variant(proxyUsed: true, tried: {}),
-          PlaybackVariant.noProxy);
       expect(
-          next403Variant(
-              proxyUsed: true, tried: {PlaybackVariant.noProxy}),
+          next403Variant(proxyUsed: true, tried: {}), PlaybackVariant.noProxy);
+      expect(next403Variant(proxyUsed: true, tried: {PlaybackVariant.noProxy}),
           PlaybackVariant.minimalHeaders);
       expect(next403Variant(proxyUsed: false, tried: {}),
           PlaybackVariant.minimalHeaders);

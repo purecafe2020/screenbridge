@@ -50,7 +50,8 @@ ProbeContentKind classifyProbeContent({
     // 4xx/5xx 多半是 HTML/JSON 错误页
     return ProbeContentKind.htmlError;
   }
-  final text = utf8.decode(head.take(512).toList(), allowMalformed: true)
+  final text = utf8
+      .decode(head.take(512).toList(), allowMalformed: true)
       .trimLeft()
       .toLowerCase();
   if (text.startsWith('#extm3u')) return ProbeContentKind.hlsPlaylist;
@@ -58,8 +59,7 @@ ProbeContentKind classifyProbeContent({
     return ProbeContentKind.htmlError;
   }
   // MP4 ftyp box 在偏移 4
-  if (head.length >= 8 &&
-      String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
+  if (head.length >= 8 && String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
     return ProbeContentKind.mp4;
   }
   // MPEG-TS 同步字节 0x47
@@ -105,8 +105,7 @@ Future<PlaybackProbeResult> probePlaybackUrl(String url,
           loc != null &&
           loc.isNotEmpty &&
           hop < 5) {
-        await res.stream.drain<void>().timeout(timeout,
-            onTimeout: () {});
+        await res.stream.drain<void>().timeout(timeout, onTimeout: () {});
         current = current.resolve(loc);
         continue;
       }
@@ -125,9 +124,7 @@ Future<PlaybackProbeResult> probePlaybackUrl(String url,
       );
     }
     return PlaybackProbeResult(
-        kind: ProbeContentKind.unknown,
-        statusCode: 0,
-        finalHost: current.host);
+        kind: ProbeContentKind.unknown, statusCode: 0, finalHost: current.host);
   } catch (_) {
     return PlaybackProbeResult(
         kind: ProbeContentKind.unreachable,
@@ -147,13 +144,22 @@ enum MpvFailureKind {
   tlsCert,
   http403,
   formatUnrecognized,
+
+  /// Windows 硬件解码 EGL 互操作失败（dxva2-egl 建不出
+  /// EGL surface，X 真机 2026-12-14）：画面黑屏但流本身
+  /// 没问题，关硬件解码软解重试。
+  eglSurface,
   other,
 }
 
 MpvFailureKind classifyMpvFailure(String text) {
   final e = text.toLowerCase();
-  if (e.contains('potentially unsafe') ||
-      e.contains('load-unsafe-playlists')) {
+  if (e.contains('failed to create egl') ||
+      e.contains('dxva2-egl') ||
+      e.contains('egl surface')) {
+    return MpvFailureKind.eglSurface;
+  }
+  if (e.contains('potentially unsafe') || e.contains('load-unsafe-playlists')) {
     return MpvFailureKind.unsafePlaylist;
   }
   if (e.contains('unknown lavf format')) {
@@ -197,6 +203,9 @@ enum RepairAction {
 
   /// 换请求形态（去代理/极简头）重试。
   variantRetry,
+
+  /// 关闭硬件解码（软解）重试：EGL/dxva2 互操作失败专用。
+  hwdecOff,
 
   /// 重新解析/转交后端。
   reResolve,
@@ -243,6 +252,10 @@ RepairAction? nextRepairAction(
         RepairAction.clearDemuxer,
         RepairAction.reResolve,
       ],
+    MpvFailureKind.eglSurface => const [
+        RepairAction.hwdecOff,
+        RepairAction.reResolve,
+      ],
     MpvFailureKind.other => const [RepairAction.reResolve],
   };
   for (final action in ladder) {
@@ -257,16 +270,20 @@ class PlaybackOptionOverrides {
     this.forceHlsDemuxer,
     this.cacheOnDisk,
     this.loadUnsafePlaylists,
+    this.hwdecOff,
   });
   final bool? forceHlsDemuxer;
   final bool? cacheOnDisk;
   final bool? loadUnsafePlaylists;
 
+  /// true 时本次播放关硬件解码（EGL 失败修复阶梯）。
+  final bool? hwdecOff;
+
   PlaybackOptionOverrides merge(PlaybackOptionOverrides other) =>
       PlaybackOptionOverrides(
         forceHlsDemuxer: other.forceHlsDemuxer ?? forceHlsDemuxer,
         cacheOnDisk: other.cacheOnDisk ?? cacheOnDisk,
-        loadUnsafePlaylists:
-            other.loadUnsafePlaylists ?? loadUnsafePlaylists,
+        loadUnsafePlaylists: other.loadUnsafePlaylists ?? loadUnsafePlaylists,
+        hwdecOff: other.hwdecOff ?? hwdecOff,
       );
 }

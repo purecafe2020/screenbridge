@@ -73,8 +73,8 @@ class YoutubeResolver implements StreamResolver {
       Set<String> excludeClients = const {}}) async {
     final id = extractYoutubeVideoId(url);
     if (id == null) {
-      throw StreamSourceException(S.tr(
-          '没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
+      throw StreamSourceException(
+          S.tr('没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
     final api = _YoutubeApi();
     // 全部客户端的候选都留着：首选声音轨下载/挂载失败时，
@@ -104,10 +104,17 @@ class YoutubeResolver implements StreamResolver {
         final bestMuxed = candidates
             .where((s) => !s.isPair && !s.isHlsManifest)
             .fold<YoutubeStream?>(
-                null,
-                (a, s) =>
-                    a == null || s.height > a.height ? s : a);
+                null, (a, s) => a == null || s.height > a.height ? s : a);
         if (bestMuxed != null && bestMuxed.height >= 360) break;
+        // 可下载客户端（VISIONOS/IOS/WEB_EMBEDDED）拿到
+        // ≥720p 合流配对就够了：继续收集只会让 ANDROID 的
+        // 1080p 配对按清晰度胜出，而 ANDROID 签发地址整下
+        // 常 403、合流根本执行不了（2026-12-14 真机）。
+        final downloadablePair = candidates.where((s) =>
+            s.isPair &&
+            s.height >= 720 &&
+            youtubeClientDownloadRank(s.clientName) <= 2);
+        if (downloadablePair.isNotEmpty) break;
         continue;
       }
       clientFailures
@@ -149,8 +156,7 @@ class YoutubeResolver implements StreamResolver {
             // googlevideo 403；那一级由播放层调
             // resolveAlternateClient 重新解析拿正确 UA 的流。
             fallbackUrl: fallback?.url ?? stream.fallbackUrl,
-            fallbackAudioUrl:
-                fallback?.audioUrl ?? stream.fallbackAudioUrl,
+            fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
           )
         ],
         sourceUrl: url,
@@ -160,8 +166,8 @@ class YoutubeResolver implements StreamResolver {
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
     // 由播放看门狗决定何时转交解析服务。报错带逐客户端
     // 诊断（哪个客户端、什么原因），不只报最后一个。
-    final failure = StreamSourceException(
-        formatYoutubeClientFailures(clientFailures));
+    final failure =
+        StreamSourceException(formatYoutubeClientFailures(clientFailures));
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
   }
@@ -263,6 +269,36 @@ class YoutubeStream {
   }
 }
 
+/// 客户端「地址可下载性」排名（纯函数，越小越优先）：
+/// VISIONOS/IOS/WEB_EMBEDDED 签发地址认分块下载；
+/// ANDROID 地址整下常 403（无 PO Token 时尤甚），
+/// ANDROID_VR 只认有界 Range。候选选择先比这个排名、
+/// 再比清晰度——能下下来合流的 720p 胜过下不下来的
+/// 1080p（2026-12-14 真机：ANDROID 1080p60 配对画面轨
+/// 下载 HTTP 403，合流从未执行）。
+int youtubeClientDownloadRank(String clientName) => switch (clientName) {
+      'VISIONOS' => 0,
+      'IOS' => 1,
+      'WEB_EMBEDDED_PLAYER' => 2,
+      'ANDROID' => 3,
+      'ANDROID_VR' => 4,
+      _ => 5,
+    };
+
+/// 候选优劣比较（纯函数）：≥360p 档位内先比客户端
+/// 可下载排名，再比清晰度；低清档只比清晰度（先有得播）。
+bool youtubeCandidateBetter(YoutubeStream a, YoutubeStream b) {
+  final aTier = a.height >= 360 ? 1 : 0;
+  final bTier = b.height >= 360 ? 1 : 0;
+  if (aTier != bTier) return aTier > bTier;
+  if (aTier == 1) {
+    final ra = youtubeClientDownloadRank(a.clientName);
+    final rb = youtubeClientDownloadRank(b.clientName);
+    if (ra != rb) return ra < rb;
+  }
+  return a.height > b.height;
+}
+
 /// 首选 + 备选的播放候选（纯决策结果）。
 class YoutubeCandidateSelection {
   const YoutubeCandidateSelection(this.primary, this.fallback);
@@ -286,8 +322,10 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
   YoutubeStream? bestPair;
   for (final s in candidates) {
     if (s.isPair) {
-      if (bestPair == null || s.height > bestPair.height) bestPair = s;
-    } else if (bestMuxed == null || s.height > bestMuxed.height) {
+      if (bestPair == null || youtubeCandidateBetter(s, bestPair)) {
+        bestPair = s;
+      }
+    } else if (bestMuxed == null || youtubeCandidateBetter(s, bestMuxed)) {
       bestMuxed = s;
     }
   }
@@ -358,8 +396,7 @@ String formatYoutubeClientFailures(
   final parts = [
     for (final e in byMessage.entries) '${e.value.join('/')}: ${e.key}',
   ];
-  return S.tr('YouTube 全部客户端解析失败。{detail}',
-      {'detail': parts.join('；')});
+  return S.tr('YouTube 全部客户端解析失败。{detail}', {'detail': parts.join('；')});
 }
 
 enum YoutubeFailureKind {
@@ -377,7 +414,8 @@ enum YoutubeFailureKind {
 }
 
 class YoutubeParseOutcome {
-  const YoutubeParseOutcome._(this.stream, this.failureKind, this.failureMessage);
+  const YoutubeParseOutcome._(
+      this.stream, this.failureKind, this.failureMessage);
   factory YoutubeParseOutcome.ok(YoutubeStream stream) =>
       YoutubeParseOutcome._(stream, null, '');
   factory YoutubeParseOutcome.fail(YoutubeFailureKind kind, String message) =>
@@ -531,7 +569,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     if (pair != null) return YoutubeParseOutcome.ok(pair);
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
-      S.tr('YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。'),
+      S.tr(
+          'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。'),
     );
   }
   final url = best['url'] as String;
@@ -570,11 +609,16 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
   final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
   final cap = maxHeight == null || maxHeight > 1080 ? 1080 : maxHeight;
   // 画面候选先全收集，再按 codec 规则收窄池子（见函数头注释）
-  final videoCandidates = <({Map<String, dynamic> format, int height, int codec})>[];
+  final videoCandidates =
+      <({Map<String, dynamic> format, int height, int codec})>[];
   // 声音候选全收集排序：首选之外还要备选格式（m4a 失败换
   // opus 等），只留一条是声音死路的来源。
-  final audioCandidates =
-      <({Map<String, dynamic> format, int score, bool isOriginal, String codec})>[];
+  final audioCandidates = <({
+    Map<String, dynamic> format,
+    int score,
+    bool isOriginal,
+    String codec
+  })>[];
   for (final f in adaptive) {
     if (f is! Map) continue;
     final m = f.cast<String, dynamic>();
@@ -605,8 +649,8 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
       // 原声轨压倒一切，其次 codec，最后码率（码率封顶防溢出权重）
       final score =
           (isOriginal ? 1 << 30 : 0) + codecScore * 1000000 + bitrate ~/ 1000;
-      audioCandidates.add(
-          (format: m, score: score, isOriginal: isOriginal, codec: codec));
+      audioCandidates
+          .add((format: m, score: score, isOriginal: isOriginal, codec: codec));
     }
   }
   // codec 收窄：有 ≥360p avc1 只选 avc1；否则 vp9/av01 封顶 720p
@@ -633,8 +677,12 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
   final bestAudio = audioCandidates.first;
   // 备选声音：与首选同为原声轨（绝不静默换成 AI 配音轨）、
   // 地址不同，优先不同 codec（m4a↔opus），其次次高分。
-  ({Map<String, dynamic> format, int score, bool isOriginal, String codec})?
-      alternateAudio;
+  ({
+    Map<String, dynamic> format,
+    int score,
+    bool isOriginal,
+    String codec
+  })? alternateAudio;
   for (final c in audioCandidates.skip(1)) {
     if (c.isOriginal != bestAudio.isOriginal) continue;
     if (c.format['url'] == bestAudio.format['url']) continue;
@@ -658,10 +706,8 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
     height: height,
     userAgent: userAgent,
     // 备选 = 同画面 + 另一声音格式，合并/挂载失败时直接换。
-    fallbackUrl:
-        alternateAudio == null ? '' : bestVideo['url'] as String,
-    fallbackAudioUrl:
-        alternateAudio?.format['url'] as String? ?? '',
+    fallbackUrl: alternateAudio == null ? '' : bestVideo['url'] as String,
+    fallbackAudioUrl: alternateAudio?.format['url'] as String? ?? '',
     clientName: clientName,
     audioFormat: audioLabel,
     fallbackAudioFormat: alternateAudio == null
@@ -680,7 +726,9 @@ String youtubeAudioFormatLabel(Map<String, dynamic> format) {
   if (m != null) {
     for (final part in m.group(1)!.split(',')) {
       final c = part.trim();
-      if (c.startsWith('mp4a') || c == 'opus' || c.startsWith('ac-3') ||
+      if (c.startsWith('mp4a') ||
+          c == 'opus' ||
+          c.startsWith('ac-3') ||
           c.startsWith('ec-3')) {
         codec = c;
         break;
@@ -731,8 +779,7 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     clientName: 'VISIONOS',
     clientId: '101',
     clientVersion: '1.02',
-    userAgent:
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
         'AppleWebKit/605.1.15 (KHTML, like Gecko) '
         'Version/26.0 Safari/605.1.15',
     clientFields: {
@@ -754,8 +801,7 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     clientName: 'IOS',
     clientId: '5',
     clientVersion: '20.10.4',
-    userAgent:
-        'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 '
+    userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 '
         'like Mac OS X;)',
     clientFields: {
       'deviceMake': 'Apple',
@@ -768,8 +814,7 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     clientName: 'WEB_EMBEDDED_PLAYER',
     clientId: '56',
     clientVersion: '1.20250219.01.00',
-    userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
         '(KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36',
     embedUrl: 'https://www.youtube.com/',
   ),
@@ -777,8 +822,7 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     clientName: 'ANDROID_VR',
     clientId: '28',
     clientVersion: '1.65.10',
-    userAgent:
-        'com.google.android.apps.youtube.vr.oculus/1.65.10 '
+    userAgent: 'com.google.android.apps.youtube.vr.oculus/1.65.10 '
         '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
     clientFields: {
       'deviceMake': 'Oculus',

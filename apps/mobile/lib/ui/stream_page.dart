@@ -124,8 +124,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 自动修复阶梯：失败分类 -> 修正选项重试，最多 3 次
   final Set<RepairAction> _repairTried = {};
   int _repairAttempts = 0;
-  PlaybackOptionOverrides _repairOverrides =
-      const PlaybackOptionOverrides();
+  PlaybackOptionOverrides _repairOverrides = const PlaybackOptionOverrides();
   bool _recovering = false;
   bool _buffering = false;
   Duration _buffered = Duration.zero; // 已缓冲位置（缓冲进度条）
@@ -716,8 +715,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 status: S.tr('{d}，正在改播备选地址…', {'d': audioDiagnostic}));
             return;
           }
-          _audioWarning = S.tr(
-              '{d}。若现在没有声音，请重新解析这条链接，或配置自建解析服务后自动转交处理。',
+          _audioWarning = S.tr('{d}。若现在没有声音，请重新解析这条链接，或配置自建解析服务后自动转交处理。',
               {'d': audioDiagnostic});
         }
       }
@@ -735,8 +733,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 诊断留着，挂载也失败时一并如实呈现，绝不静默无声。
       var mergeDiagnostic = '';
       if (playAudioUrl.isNotEmpty) {
-        final merged = await _prepareMergedPlayback(
-            c, playUrl, playAudioUrl,
+        final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl,
             alternateAudioUrl: alternateAudioUrl);
         if (!mounted) return;
         if (merged.path != null) {
@@ -756,16 +753,15 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             headers: c.headers.isEmpty ? null : c.headers);
         if (!mounted) return;
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
-          overrides = overrides.merge(
-              const PlaybackOptionOverrides(forceHlsDemuxer: true));
+          overrides = overrides
+              .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
         } else if (probe.kind == ProbeContentKind.mp4 ||
             probe.kind == ProbeContentKind.ts) {
-          overrides = overrides.merge(
-              const PlaybackOptionOverrides(forceHlsDemuxer: false));
+          overrides = overrides
+              .merge(const PlaybackOptionOverrides(forceHlsDemuxer: false));
         } else if (probe.kind == ProbeContentKind.htmlError) {
           _audioWarning = S.tr(
-              '探针发现播放地址返回的是错误页（{s}），地址可能已过期，失败将自动重新解析。',
-              {'s': probe.summary});
+              '探针发现播放地址返回的是错误页（{s}），地址可能已过期，失败将自动重新解析。', {'s': probe.summary});
         }
       }
       final audioOk = await player.open(
@@ -804,25 +800,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         }
         if (!_fallbackTried &&
             c.fallbackUrl.isNotEmpty &&
-            !(c.fallbackUrl == playUrl &&
-                c.fallbackAudioUrl == playAudioUrl)) {
+            !(c.fallbackUrl == playUrl && c.fallbackAudioUrl == playAudioUrl)) {
           await _tryFallbackChannel(c,
-              status: S.tr('声音轨加载失败（{d}），正在改播备选地址…',
-                  {'d': failureDetail}));
+              status: S.tr('声音轨加载失败（{d}），正在改播备选地址…', {'d': failureDetail}));
           return;
         }
         final source = extractFirstUrl(_urlCtrl.text);
-        final clientName = c.group.contains('·')
-            ? c.group.split('·').last.trim()
-            : '';
+        final clientName =
+            c.group.contains('·') ? c.group.split('·').last.trim() : '';
         if (!_audioAltClientTried &&
             clientName.isNotEmpty &&
             const YoutubeResolver().canHandle(source)) {
           _audioAltClientTried = true;
           setState(() {
             _stage = PlaybackStage.connecting;
-            _status = S.tr('声音轨加载失败（{d}），正在换 YouTube 客户端重新解析…',
-                {'d': failureDetail});
+            _status =
+                S.tr('声音轨加载失败（{d}），正在换 YouTube 客户端重新解析…', {'d': failureDetail});
           });
           _recovering = true;
           try {
@@ -834,8 +827,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               // 新候选自带备选声音格式，允许再试一级备选地址
               // （本级已由 _audioAltClientTried 限一次，不循环）。
               _fallbackTried = false;
-              await _selectChannel(resolved.channels.first,
-                  keepRecovery: true);
+              await _selectChannel(resolved.channels.first, keepRecovery: true);
               return;
             }
           } catch (_) {
@@ -851,19 +843,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _audioBackendTried = true;
           setState(() {
             _stage = PlaybackStage.connecting;
-            _status = S.tr('声音轨加载失败（{d}），正在转交解析服务重试…',
-                {'d': failureDetail});
+            _status = S.tr('声音轨加载失败（{d}），正在转交解析服务重试…', {'d': failureDetail});
           });
           _recovering = true;
           try {
-            final resolved =
-                await const RemoteParserResolver().resolve(source);
+            final resolved = await const RemoteParserResolver().resolve(source);
             if (!mounted) return;
             if (resolved.channels.isNotEmpty) {
               setState(() => _channels = resolved.channels);
               _fallbackTried = false;
-              await _selectChannel(resolved.channels.first,
-                  keepRecovery: true);
+              await _selectChannel(resolved.channels.first, keepRecovery: true);
               return;
             }
           } catch (_) {
@@ -881,14 +870,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端{backend}；'
             '请重新解析这条链接，或配置自建解析服务后自动转交处理。',
             {
-              'd': failureDetail.isEmpty
-                  ? S.tr('声音轨加载失败')
-                  : failureDetail,
+              'd': failureDetail.isEmpty ? S.tr('声音轨加载失败') : failureDetail,
               'backend': ParseBackend.configured ? S.tr('/解析服务') : '',
             });
       } else if (mergeDiagnostic.isNotEmpty) {
-        _audioWarning =
-            S.tr('（{d}，已改用外挂声音轨播放）', {'d': mergeDiagnostic});
+        _audioWarning = S.tr('（{d}，已改用外挂声音轨播放）', {'d': mergeDiagnostic});
       }
       setState(() {
         _playing = true;
@@ -996,15 +982,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     } on MergedPlaybackException catch (e) {
       return (path: null, diagnostic: e.diagnostic);
     } on StreamSourceException catch (e) {
-      return (
-        path: null,
-        diagnostic: S.tr('合并播放失败：{m}', {'m': e.message})
-      );
+      return (path: null, diagnostic: S.tr('合并播放失败：{m}', {'m': e.message}));
     } catch (e) {
-      return (
-        path: null,
-        diagnostic: S.tr('合并播放失败：{e}', {'e': '$e'})
-      );
+      return (path: null, diagnostic: S.tr('合并播放失败：{e}', {'e': '$e'}));
     }
   }
 
@@ -1227,6 +1207,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           const PlaybackOptionOverrides(forceHlsDemuxer: false),
         RepairAction.cacheOff =>
           const PlaybackOptionOverrides(cacheOnDisk: false),
+        RepairAction.hwdecOff => const PlaybackOptionOverrides(hwdecOff: true),
         _ => const PlaybackOptionOverrides(),
       });
       _recovering = true;
@@ -1239,6 +1220,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             RepairAction.forceHlsDemuxer => S.tr('按 HLS 清单打开'),
             RepairAction.clearDemuxer => S.tr('清除清单格式强制'),
             RepairAction.cacheOff => S.tr('关闭磁盘缓存'),
+            RepairAction.hwdecOff => S.tr('关闭硬件解码改软解'),
             _ => S.tr('修正播放选项'),
           },
         });
@@ -2419,8 +2401,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   style: TextStyle(
                     fontSize: 11,
                     color: (!failed && step >= i) ? primary : muted,
-                    fontWeight:
-                        step == i ? FontWeight.bold : FontWeight.normal,
+                    fontWeight: step == i ? FontWeight.bold : FontWeight.normal,
                   ),
                 ),
               ],
