@@ -322,8 +322,13 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
   if (candidates.isEmpty) return null;
   YoutubeStream? bestMuxed;
   YoutubeStream? bestPair;
+  YoutubeStream? bestHls;
   for (final s in candidates) {
-    if (s.isPair) {
+    // HLS 清单独立成池：与合成流混池时名义高度会遮住真合成流，
+    // 首选变回 mpv 打不开的清单（审计 H2）。
+    if (s.isHlsManifest && !s.isPair) {
+      if (bestHls == null || youtubeCandidateBetter(s, bestHls)) bestHls = s;
+    } else if (s.isPair) {
       if (bestPair == null || youtubeCandidateBetter(s, bestPair)) {
         bestPair = s;
       }
@@ -336,13 +341,11 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
   // 简单、不走整文件下载合并），高清配对作备选。v0.23 的
   // 配对优先把播放绑在 googlevideo 整文件下载上，403 即
   // 黑屏，是不稳定主因。下载/录像仍可用高清配对。
-  final nonHlsMuxed =
-      (bestMuxed != null && !bestMuxed.isHlsManifest) ? bestMuxed : null;
-  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
-      ? nonHlsMuxed
+  final primary = (bestMuxed != null && bestMuxed.height >= 360)
+      ? bestMuxed
       : (bestPair != null && bestPair.height >= 360)
           ? bestPair
-          : (bestMuxed ?? bestPair)!;
+          : (bestMuxed ?? bestPair ?? bestHls)!;
   YoutubeStream? fallback;
   if (primary.fallbackUrl.isNotEmpty &&
       (primary.fallbackUrl != primary.url ||

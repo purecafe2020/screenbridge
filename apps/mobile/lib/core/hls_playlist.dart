@@ -68,6 +68,7 @@ Map<String, String> parseTagAttributes(String text) {
       v = v.substring(1, v.length - 1);
     }
     out[m.group(1)!] = v;
+    out[m.group(1)!.toUpperCase()] = v;
   }
   return out;
 }
@@ -312,7 +313,7 @@ MasterPlaylistInfo parseMasterPlaylist(String body, String baseUrl) {
     }
     if (line.startsWith('#') || line.isEmpty) continue;
     if (pendingVariant != null) {
-      final res = (pendingVariant['RESOLUTION'] ?? '').split('x');
+      final res = (pendingVariant['RESOLUTION'] ?? '').toLowerCase().split('x');
       variants.add(VariantInfo(
         url: resolveUrl(baseUrl, line),
         bandwidth: int.tryParse(pendingVariant['BANDWIDTH'] ?? '') ?? 0,
@@ -375,15 +376,30 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
       : master.audio
           .where((a) => a.groupId == v.audioGroup && a.url.isNotEmpty)
           .toList();
+  // RFC8216: AUDIO rendition 无 URI = 音频就在变体里（音画合一），
+  // 不是缺失（2026-12-14 审计 #8）。
+  bool muxedAudio(VariantInfo v) =>
+      v.audioGroup.isNotEmpty &&
+      master.audio.any((a) => a.groupId == v.audioGroup && a.url.isEmpty);
+
+  // AC-3/EC-3 环绕与 AV1 在部分设备不可解/软解卡顿：同档优先
+  // AAC/AVC，惩罚分只影响排序不排除（唯一变体仍可选）。
+  int score(VariantInfo v) {
+    final c = v.codecs.toLowerCase();
+    var penalty = 0;
+    if (c.contains('ac-3') || c.contains('ec-3')) penalty += 1 << 30;
+    if (c.contains('av01')) penalty += 1 << 29;
+    return v.bandwidth - penalty;
+  }
 
   var best = master.variants.first;
   for (final v in master.variants) {
-    if (v.bandwidth > best.bandwidth) best = v;
+    if (score(v) > score(best)) best = v;
   }
   // 最高码率变体声明了独立音轨却拿不到声音播单、而低一档
   // 变体的音轨可用时，宁可降一档也要有声（无声高清不如
   // 有声次高清）；全都拿不到才如实标记 missing 交调用方。
-  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty) {
+  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty && !muxedAudio(best)) {
     VariantInfo? withAudio;
     for (final v in master.variants) {
       if (usableAudio(v).isEmpty) continue;
@@ -415,8 +431,9 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
     audioUrl: audioUrl,
     alternateAudioUrl: alternateAudioUrl,
     audioGroup: best.audioGroup,
-    declaredAudioGroupMissing:
-        best.audioGroup.isNotEmpty && audioUrl.isEmpty,
+    declaredAudioGroupMissing: best.audioGroup.isNotEmpty &&
+        audioUrl.isEmpty &&
+        !muxedAudio(best),
   );
 }
 
@@ -546,7 +563,7 @@ Future<SeparateAudioProbeResult> probeSeparateAudioSelection(
       return const SeparateAudioProbeResult(
           stage: SeparateAudioProbeStage.invalidPlaylist);
     }
-    final selection = selectHlsSource(body, playlistUrl);
+    final selection = selectHlsSource(body, res.request?.url.toString() ?? playlistUrl);
     if (selection == null) {
       // 媒体播单（无变体）：分段本身音画合一或源本无声。
       return const SeparateAudioProbeResult(

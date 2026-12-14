@@ -12,7 +12,7 @@ import 'package:http/http.dart' as http;
 /// 修复阶梯：播放失败时分类 mpv 错误，自动换修正选项重试，
 /// 最多 3 次，每次状态栏如实说明在试什么。
 
-enum ProbeContentKind { hlsPlaylist, mp4, ts, htmlError, unknown, unreachable }
+enum ProbeContentKind { hlsPlaylist, mp4, ts, flv, htmlError, forbidden, notFound, rateLimited, serverError, unknown, unreachable }
 
 class PlaybackProbeResult {
   const PlaybackProbeResult({
@@ -34,7 +34,12 @@ class PlaybackProbeResult {
         ProbeContentKind.hlsPlaylist => 'HLS清单 HTTP $statusCode',
         ProbeContentKind.mp4 => 'MP4 HTTP $statusCode',
         ProbeContentKind.ts => 'TS HTTP $statusCode',
+        ProbeContentKind.flv => 'FLV HTTP $statusCode',
         ProbeContentKind.htmlError => 'HTML错误页 HTTP $statusCode',
+        ProbeContentKind.forbidden => '被拒绝 HTTP $statusCode',
+        ProbeContentKind.notFound => '地址失效 HTTP $statusCode',
+        ProbeContentKind.rateLimited => '限流 HTTP $statusCode',
+        ProbeContentKind.serverError => '服务器错误 HTTP $statusCode',
         ProbeContentKind.unknown => '未知形态 HTTP $statusCode',
         ProbeContentKind.unreachable => '探针不可达',
       };
@@ -46,8 +51,15 @@ ProbeContentKind classifyProbeContent({
   required String contentType,
   required List<int> head,
 }) {
+  if (statusCode == 401 || statusCode == 403) {
+    return ProbeContentKind.forbidden;
+  }
+  if (statusCode == 404 || statusCode == 410) {
+    return ProbeContentKind.notFound;
+  }
+  if (statusCode == 429) return ProbeContentKind.rateLimited;
+  if (statusCode >= 500) return ProbeContentKind.serverError;
   if (statusCode < 200 || statusCode >= 400) {
-    // 4xx/5xx 多半是 HTML/JSON 错误页
     return ProbeContentKind.htmlError;
   }
   final text = utf8
@@ -55,15 +67,21 @@ ProbeContentKind classifyProbeContent({
       .trimLeft()
       .toLowerCase();
   if (text.startsWith('#extm3u')) return ProbeContentKind.hlsPlaylist;
-  if (text.startsWith('<!doctype html') || text.startsWith('<html')) {
+  if (text.startsWith('<!doctype html') || text.startsWith('<html') ||
+      text.startsWith('{') || text.startsWith('<?xml')) {
     return ProbeContentKind.htmlError;
+  }
+  if (head.length >= 3 && head[0] == 0x46 && head[1] == 0x4C && head[2] == 0x56) {
+    return ProbeContentKind.flv;
   }
   // MP4 ftyp box 在偏移 4
   if (head.length >= 8 && String.fromCharCodes(head.sublist(4, 8)) == 'ftyp') {
     return ProbeContentKind.mp4;
   }
-  // MPEG-TS 同步字节 0x47
-  if (head.isNotEmpty && head.first == 0x47) return ProbeContentKind.ts;
+  // MPEG-TS 同步字节 0x47 须在 188 周期复现，单个 'G' 不算。
+  if (head.length > 188 && head.first == 0x47 && head[188] == 0x47) {
+    return ProbeContentKind.ts;
+  }
   final ct = contentType.toLowerCase();
   if (ct.contains('mpegurl') || ct.contains('x-mpegurl')) {
     return ProbeContentKind.hlsPlaylist;
@@ -111,7 +129,7 @@ Future<PlaybackProbeResult> probePlaybackUrl(String url,
       }
       final head = <int>[];
       await for (final chunk in res.stream.timeout(timeout)) {
-        head.addAll(chunk);
+        head.addAll(chunk.take(8192 - head.length));
         if (head.length >= 4096) break;
       }
       final ct = res.headers['content-type'] ?? '';
@@ -168,15 +186,19 @@ MpvFailureKind classifyMpvFailure(String text) {
   if (e.contains('failed to create file cache')) {
     return MpvFailureKind.fileCache;
   }
-  if (e.contains('avformat_open_input')) return MpvFailureKind.avformatOpen;
+  // 具体原因先于通用 avformat_open_input 包装（审计：403/TLS
+  // 曾被 avformatOpen 遮蔽，修复阶梯走错路）。
   if (e.contains('certificate') ||
       ((e.contains('tls') || e.contains('ssl')) &&
           (e.contains('verif') || e.contains('handshake')))) {
     return MpvFailureKind.tlsCert;
   }
-  if (e.contains('403') || e.contains('forbidden')) {
+  if (e.contains('http error 403') ||
+      e.contains('403 forbidden') ||
+      e.contains('error 403')) {
     return MpvFailureKind.http403;
   }
+  if (e.contains('avformat_open_input')) return MpvFailureKind.avformatOpen;
   if (e.contains('failed to recognize file format') ||
       e.contains('error reading header')) {
     return MpvFailureKind.formatUnrecognized;

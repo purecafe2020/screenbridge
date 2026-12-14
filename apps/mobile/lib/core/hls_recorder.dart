@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -86,6 +87,14 @@ class M3uParseResult {
 /// 1. #EXTINF 频道列表（IPTV 服务商给的播放列表）
 /// 2. #EXT-X-STREAM-INF master playlist（单个视频的多码率清单）
 M3uParseResult parseM3uFull(String body, String baseUrl) {
+  if (body.startsWith('\uFEFF')) body = body.substring(1);
+  // 单个 media playlist 不是频道列表：分段不能变成一排频道
+  // （2026-12-14 审计 #12）。
+  if (body.contains('#EXT-X-TARGETDURATION') ||
+      body.contains('#EXT-X-MEDIA-SEQUENCE')) {
+    return M3uParseResult(
+        [StreamChannel(name: S.tr('主视频'), url: baseUrl)]);
+  }
   final lines = body
       .split(RegExp(r'\r?\n'))
       .map((e) => e.trim())
@@ -99,6 +108,7 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
   var pendingLogo = '';
   var pendingTvgId = '';
   var pendingExtGrp = '';
+  var pendingHeaders = <String, String>{};
 
   for (final line in lines) {
     if (line.startsWith('#EXTM3U')) {
@@ -120,12 +130,37 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
       pendingExtGrp = line.substring('#EXTGRP:'.length).trim();
       continue;
     }
+    if (line.startsWith('#EXTVLCOPT:')) {
+      // IPTV 防盗链头（审计 #2）：http-user-agent / http-referrer
+      final kv = line.substring('#EXTVLCOPT:'.length);
+      final eq = kv.indexOf('=');
+      if (eq > 0) {
+        final k = kv.substring(0, eq).trim().toLowerCase();
+        final v = kv.substring(eq + 1).trim();
+        if (k == 'http-user-agent') pendingHeaders['User-Agent'] = v;
+        if (k == 'http-referrer' || k == 'http-referer') {
+          pendingHeaders['Referer'] = v;
+        }
+      }
+      continue;
+    }
+    if (line.startsWith('#EXTHTTP:')) {
+      try {
+        final decoded = jsonDecode(line.substring('#EXTHTTP:'.length));
+        if (decoded is Map) {
+          decoded.forEach((k, v) => pendingHeaders['$k'] = '$v');
+        }
+      } catch (_) {}
+      continue;
+    }
     if (line.startsWith('#')) continue;
     if (pendingName == null) continue;
 
+    final (cleanUrl, pipeHeaders) = splitPipeHeaders(line);
     channels.add(StreamChannel(
       name: pendingName,
-      url: resolveUrl(baseUrl, line),
+      url: resolveUrl(baseUrl, cleanUrl),
+      headers: {...pendingHeaders, ...pipeHeaders},
       group: pendingGroup.isNotEmpty ? pendingGroup : pendingExtGrp,
       logo: pendingLogo.isEmpty ? '' : resolveUrl(baseUrl, pendingLogo),
       tvgId: pendingTvgId,
@@ -135,6 +170,7 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
     pendingLogo = '';
     pendingTvgId = '';
     pendingExtGrp = '';
+    pendingHeaders = <String, String>{};
   }
 
   if (channels.isEmpty && lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
@@ -169,13 +205,31 @@ List<StreamChannel> parseTxtPlaylist(String body, String baseUrl) {
     final name = line.substring(0, comma).trim();
     final url = line.substring(comma + 1).trim();
     if (name.isEmpty || !_looksLikeStreamUrl(url)) continue;
+    final (cleanUrl, pipeHeaders) = splitPipeHeaders(url);
     channels.add(StreamChannel(
       name: name,
-      url: resolveUrl(baseUrl, url),
+      url: resolveUrl(baseUrl, cleanUrl),
       group: group,
+      headers: pipeHeaders,
     ));
   }
   return channels;
+}
+
+/// IPTV pipe 头：`http://…/live.m3u8|User-Agent=X&Referer=Y`
+/// 拆出干净 URL 与头（审计 #2）。无 pipe 原样返回。
+(String, Map<String, String>) splitPipeHeaders(String raw) {
+  final i = raw.indexOf('|');
+  if (i < 0) return (raw, const {});
+  final headers = <String, String>{};
+  for (final pair in raw.substring(i + 1).split('&')) {
+    final eq = pair.indexOf('=');
+    if (eq > 0) {
+      headers[Uri.decodeComponent(pair.substring(0, eq).trim())] =
+          Uri.decodeComponent(pair.substring(eq + 1).trim());
+    }
+  }
+  return (raw.substring(0, i), headers);
 }
 
 bool _looksLikeStreamUrl(String url) {
@@ -191,7 +245,7 @@ bool _looksLikeStreamUrl(String url) {
 /// 按内容嗅探播单格式：以 #EXTM3U/#EXTINF 开头走 M3U，否则试 TXT。
 /// 返回空列表表示两种格式都不像。
 List<StreamChannel> parseAnyPlaylist(String body, String baseUrl) {
-  final head = body.trimLeft();
+  final head = body.trimLeft().replaceFirst('\uFEFF', '');
   if (head.startsWith('#EXTM3U') || head.startsWith('#EXTINF')) {
     return parseM3u(body, baseUrl);
   }
@@ -217,7 +271,7 @@ Future<Map<String, int?>> probeChannels(
   Future<void> worker() async {
     while (index < queue.length) {
       final ch = queue[index++];
-      result[ch.url] = await _probeOne(own, ch.url, timeout);
+      result[ch.url] = await _probeOne(own, ch.url, timeout, ch.headers);
     }
   }
 
@@ -229,16 +283,17 @@ Future<Map<String, int?>> probeChannels(
   return result;
 }
 
-Future<int?> _probeOne(http.Client client, String url, Duration timeout) async {
+Future<int?> _probeOne(http.Client client, String url, Duration timeout,
+    [Map<String, String> headers = const {}]) async {
   final uri = Uri.tryParse(url);
   if (uri == null) return null;
   final sw = Stopwatch()..start();
   try {
-    final head = await client.head(uri).timeout(timeout);
+    final head = await client.head(uri, headers: headers).timeout(timeout);
     if (head.statusCode < 400) return sw.elapsedMilliseconds;
-    if (head.statusCode == 405 || head.statusCode == 501) {
+    if (head.statusCode == 405 || head.statusCode == 501 || head.statusCode == 403) {
       final get = await client
-          .get(uri, headers: {'Range': 'bytes=0-0'}).timeout(timeout);
+          .get(uri, headers: {...headers, 'Range': 'bytes=0-0'}).timeout(timeout);
       return get.statusCode < 400 ? sw.elapsedMilliseconds : null;
     }
     return null;
@@ -249,31 +304,23 @@ Future<int?> _probeOne(http.Client client, String url, Duration timeout) async {
 
 /// 从 master playlist 中选出带宽最高的变体。
 String pickBestVariant(String body, String baseUrl) {
-  final lines = body.split(RegExp(r'\r?\n'));
-  String? best;
-  var bestBw = -1;
-
-  for (var i = 0; i < lines.length; i++) {
-    final line = lines[i].trim();
-    if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
-    final m = RegExp(r'BANDWIDTH=(\d+)').firstMatch(line);
-    final bw = int.tryParse(m?.group(1) ?? '') ?? 0;
-    if (i + 1 < lines.length) {
-      final next = lines[i + 1].trim();
-      if (next.isNotEmpty && !next.startsWith('#') && bw > bestBw) {
-        bestBw = bw;
-        best = next;
-      }
-    }
+  // 复用 master 解析（旧正则会把 AVERAGE-BANDWIDTH 当 BANDWIDTH，
+  // 审计 #7）；选源含音轨可用性与 codec 惩罚。
+  final selection = selectHlsSource(body, baseUrl);
+  if (selection == null) {
+    throw StreamSourceException(S.tr('这个播放列表里没有可用的视频流'));
   }
-
-  if (best == null) throw StreamSourceException(S.tr('这个播放列表里没有可用的视频流'));
-  return resolveUrl(baseUrl, best);
+  return selection.videoUrl;
 }
 
 String resolveUrl(String base, String ref) {
-  if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;
-  return Uri.parse(base).resolve(ref).toString();
+  final lower = ref.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) return ref;
+  try {
+    return Uri.parse(base).resolve(ref).toString();
+  } catch (_) {
+    return ref; // 坏行不拖垮整份列表（审计 #18）
+  }
 }
 
 class StreamSourceException implements Exception {
@@ -375,8 +422,8 @@ class HlsRecorder {
     try {
       while (_running) {
         if (!_resolved) {
-          final text = await _fetchText(playlistUrl);
-          final selection = selectHlsSource(text, playlistUrl);
+          final (text, finalUrl) = await _fetchText(playlistUrl);
+          final selection = selectHlsSource(text, finalUrl);
           if (selection != null) {
             _videoUrl = selection.videoUrl;
             _audioUrl = selection.audioUrl;
@@ -384,12 +431,12 @@ class HlsRecorder {
           _resolved = true;
         }
 
-        final videoText = await _fetchText(_videoUrl);
-        final video = parseMediaPlaylist(videoText, _videoUrl);
+        final (videoText, videoFinal) = await _fetchText(_videoUrl);
+        final video = parseMediaPlaylist(videoText, videoFinal);
         MediaPlaylist? audio;
         if (_audioUrl.isNotEmpty) {
-          final audioText = await _fetchText(_audioUrl);
-          audio = parseMediaPlaylist(audioText, _audioUrl);
+          final (audioText, audioFinal) = await _fetchText(_audioUrl);
+          audio = parseMediaPlaylist(audioText, audioFinal);
         }
         _isLive = !video.endList;
         if (_audioUrl.isNotEmpty && (video.isFmp4 || (audio?.isFmp4 ?? false))) {
@@ -530,7 +577,30 @@ class HlsRecorder {
         throw StreamSourceException(
             S.tr('下载分段失败：HTTP {c}', {'c': '${res.statusCode}'}));
       }
-      await res.stream.listen(sink.add).asFuture();
+      // 服务器忽略 Range 回 200 全文件时按 offset 切片，避免
+      // BYTERANGE 分段重复拼接损坏（审计 #13）。
+      var skip = (seg.byteRangeLength != null && res.statusCode == 200)
+          ? (seg.byteRangeOffset ?? 0)
+          : 0;
+      var remaining = seg.byteRangeLength;
+      await for (final chunk
+          in res.stream.timeout(const Duration(seconds: 30))) {
+        var data = chunk;
+        if (skip > 0) {
+          if (data.length <= skip) {
+            skip -= data.length;
+            continue;
+          }
+          data = data.sublist(skip);
+          skip = 0;
+        }
+        if (remaining != null) {
+          if (data.length > remaining) data = data.sublist(0, remaining);
+          remaining -= data.length;
+        }
+        sink.add(data);
+        if (remaining != null && remaining <= 0) break;
+      }
     } finally {
       await sink.close();
     }
@@ -574,13 +644,15 @@ class HlsRecorder {
     return res.bodyBytes;
   }
 
-  Future<String> _fetchText(String url) async {
+  /// 返回 (清单文本, 重定向后最终 URL)：相对分段必须以最终
+  /// URL 为基准，IPTV/CDN 302 到签名路径时旧基准全错（审计 #1）。
+  Future<(String, String)> _fetchText(String url) async {
     final res = await _client
         .get(Uri.parse(url), headers: _headers)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
       throw StreamSourceException(S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
     }
-    return res.body;
+    return (res.body, res.request?.url.toString() ?? url);
   }
 }

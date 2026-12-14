@@ -144,10 +144,10 @@ class StreamDownloader {
   StreamDownloader._();
 
   /// URL 指向的是播放列表（.m3u8）而不是媒体文件本身。
-  static bool isPlaylistUrl(String url) {
-    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-    return path.endsWith('.m3u8');
-  }
+  static bool isPlaylistUrl(String url) =>
+      // 与播放侧同口径：googlevideo manifest 无 .m3u8 后缀，
+      // 旧判定会把清单文本存成 .mp4 冒充成功（审计 H3）。
+      isHlsPlaylistUrl(url);
 
   /// 去掉文件名里的非法/麻烦字符，压掉连续空白，限长。
   static String sanitizeFileName(String name) {

@@ -65,17 +65,23 @@ class M3uStreamResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
-    final body = await _httpGet(url);
-    final channels = parseM3u(body, url);
+    // 粘贴的原始清单文本直接解析，不拿去 http.get（审计 #22）。
+    if (url.trimLeft().startsWith('#EXTM3U') ||
+        url.trimLeft().startsWith('#EXTINF')) {
+      return ResolvedStream(channels: parseM3u(url, ''), sourceUrl: '');
+    }
+    final (body, finalUrl) = await _httpGet(url);
+    // 相对频道地址以重定向后最终 URL 为基准（审计 #1）。
+    final channels = parseM3u(body, finalUrl);
     return ResolvedStream(channels: channels, sourceUrl: url);
   }
 
-  static Future<String> _httpGet(String url) async {
+  static Future<(String, String)> _httpGet(String url) async {
     final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
       throw StreamSourceException('HTTP ${res.statusCode}');
     }
-    return res.body;
+    return (res.body, res.request?.url.toString() ?? url);
   }
 }
 
@@ -175,7 +181,8 @@ const List<String> socialShareHostHints = <String>[
   'ixigua.com', 'toutiao.com', 'pipix.com',
   'youtube.com', 'youtu.be', 'tiktok.com',
   'x.com', 'twitter.com', 'instagram.com', 'facebook.com', 'fb.watch',
-  'reddit.com', 'redd.it', 'threads.net', 'twitch.tv',
+  'reddit.com', 'redd.it', 'threads.net', 'threads.com', 'twitch.tv',
+  'fb.com', 'gifshow.com', 'iesdouyin.com',
   'xuexi.cn', 'yangshipin.cn', 'v.qq.com', 'iqiyi.com', 'youku.com',
   'mgtv.com',
   // 日韩/国际流媒体（yt-dlp 有提取器者经自建网关解析；
@@ -255,6 +262,17 @@ class RemoteParserResolver implements StreamResolver {
       break;
     }
 
+    // 错误响应不许冒充成功：非 2xx 或 JSON code 非成功直接报错，
+    // 错误信息里的文档链接绝不能当直链（审计 H4）。
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw StreamSourceException(S.tr(
+        '解析服务返回错误（HTTP {c}），没有可用直链。',
+        {'c': '${res.statusCode}'},
+      ));
+    }
+    if (parserBodyIndicatesError(res.body)) {
+      throw StreamSourceException(S.tr('解析服务报告解析失败，没有可用直链。'));
+    }
     // JSON / 文本响应兼容：{code:200,data:{url:...}} / {url:...} / 纯文本直链
     final candidate = _extractUrl(res.body);
     if (candidate != null) {
@@ -317,11 +335,11 @@ class RemoteParserResolver implements StreamResolver {
 
       walk(obj);
       if (found.isEmpty) return null;
-      // 优先直链；都没有就取第一个 http 值（交给播放器，播不了会如实报错）
+      // 只认直链形态；任意 http 字符串（文档/预览页）不当成功。
       for (final s in found) {
         if (isDirectMediaUrl(s)) return s;
       }
-      return found.first;
+      return null;
     } catch (_) {
       return null;
     }
@@ -437,4 +455,22 @@ class StreamResolvers {
     }
     return null;
   }
+}
+
+
+/// 解析服务 JSON 是否自报失败（code 非 0/200、success=false）。
+bool parserBodyIndicatesError(String body) {
+  try {
+    final obj = jsonDecode(body.trim());
+    if (obj is Map) {
+      if (obj['success'] == false) return true;
+      final code = obj['code'];
+      if (code is num && code != 0 && code != 200) return true;
+      if (code is String) {
+        final n = int.tryParse(code);
+        if (n != null && n != 0 && n != 200) return true;
+      }
+    }
+  } catch (_) {}
+  return false;
 }

@@ -30,12 +30,12 @@ void main() {
       expect(
           classifyProbeContent(
               statusCode: 403, contentType: '', head: utf8.encode('no')),
-          ProbeContentKind.htmlError);
+          ProbeContentKind.forbidden);
     });
     test('TS 同步字节', () {
       expect(
           classifyProbeContent(
-              statusCode: 200, contentType: '', head: [0x47, 0x40, 0]),
+              statusCode: 200, contentType: '', head: List.filled(189, 0)..[0]=0x47..[188]=0x47),
           ProbeContentKind.ts);
     });
     test('只探 http(s) 非本机地址', () {
