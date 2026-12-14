@@ -55,8 +55,9 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 if(DEFINED ENV{SB_LIBTORRENT_PREFIX} AND NOT "$ENV{SB_LIBTORRENT_PREFIX}" STREQUAL "")
   set(SB_LIBTORRENT_PREFIX "$ENV{SB_LIBTORRENT_PREFIX}")
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native/sb_torrent" sb_torrent_build)
-  install(TARGETS sb_torrent RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
-          LIBRARY DESTINATION "${CMAKE_INSTALL_PREFIX}")
+  # install 规则在下方 INSTALL_BUNDLE_LIB_DIR 定义后再写：此处
+  # CMAKE_INSTALL_PREFIX 还是 CMake 默认值（Program Files），提前
+  # 展开会把 dll 装到默认路径而不是 exe 同目录（v0.23.4 缺 dll 根因）。
 endif()
 
 # Application build; see runner/CMakeLists.txt.
@@ -84,6 +85,14 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
+
+# 磁力引擎 dll 必须落在 exe 同目录（Dart FFI 按名加载）。
+if(TARGET sb_torrent)
+  install(TARGETS sb_torrent
+    RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)

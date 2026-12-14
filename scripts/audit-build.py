@@ -163,6 +163,32 @@ def audit_workflow(gradle_ndk):
         f"mentions={audit_steps}",
     )
 
+    # Magnet engine must be in the shipped artifact, not just built:
+    # v0.23.4 Windows zip shipped without sb_torrent.dll (install rule
+    # captured the default CMAKE_INSTALL_PREFIX) and CI only warned.
+    check(
+        "release.yml: Windows bundle fails build if sb_torrent.dll missing",
+        "::error::sb_torrent.dll missing" in text,
+    )
+    check(
+        "release.yml: APK fails build if libsb_torrent.so missing",
+        "::error::libsb_torrent.so missing" in text,
+    )
+    check(
+        "release.yml: no misleading 'Windows稍后附上' release text",
+        "随后附上" not in text and "稍后附上" not in text,
+    )
+    win_cmake = read(ROOT / "apps/mobile/windows/CMakeLists.txt")
+    check(
+        "windows/CMakeLists: sb_torrent installs to INSTALL_BUNDLE_LIB_DIR (exe dir)",
+        bool(re.search(
+            r"install\(TARGETS sb_torrent.*?INSTALL_BUNDLE_LIB_DIR",
+            win_cmake, flags=re.S,
+        ))
+        and 'install(TARGETS sb_torrent RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"'
+        not in win_cmake,
+    )
+
 
 # ---------------------------------------------------------------- native
 DEPRECATED_FIELDS = [

@@ -105,10 +105,20 @@ jobs:
           }
           Copy-Item "desktop/bridge/out/*" "$release/bridge/" -Recurse -Force
           Copy-Item "desktop/WINDOWS_README.txt" "$release/" -Force
+          if (-not (Test-Path "$release/sb_torrent.dll")) {
+            # 兜底：从构建树里找 dll 拷到 exe 同目录。
+            $found = Get-ChildItem "apps/mobile/build/windows" -Recurse -Filter "sb_torrent.dll" |
+              Select-Object -First 1
+            if ($found) {
+              Copy-Item $found.FullName "$release/sb_torrent.dll" -Force
+              Write-Host "sb_torrent.dll copied from $($found.FullName)"
+            }
+          }
           if (Test-Path "$release/sb_torrent.dll") {
             Write-Host ("sb_torrent.dll MB=" + [math]::Round((Get-Item "$release/sb_torrent.dll").Length/1MB, 2))
           } else {
-            Write-Host "WARNING: sb_torrent.dll missing; magnet engine not bundled"
+            Write-Host "::error::sb_torrent.dll missing from Windows bundle; magnet engine would be broken"
+            exit 1
           }
           Get-ChildItem "$release/bridge" | Select-Object Name, Length
 
@@ -307,9 +317,13 @@ jobs:
             exit 1
           fi
 
-      - name: Report magnet engine size in APK
+      - name: Verify magnet engine in APK
         run: |
           unzip -l apps/mobile/build/app/outputs/flutter-apk/app-release.apk | grep -E "sb_torrent|\.so" || true
+          if ! unzip -l apps/mobile/build/app/outputs/flutter-apk/app-release.apk | grep -q "libsb_torrent\.so"; then
+            echo "::error::libsb_torrent.so missing from APK; magnet engine would be broken"
+            exit 1
+          fi
           ls -la apps/mobile/build/app/outputs/flutter-apk/app-release.apk
 
       - name: Stage APK + checksum
@@ -331,5 +345,5 @@ jobs:
             gh release upload "$tag" staging/* --clobber
           else
             gh release create "$tag" staging/* --title "$tag" \
-              --notes "ScreenBridge $tag — Android + Windows（Windows 包由另一构建任务随后附上）"
+              --notes "ScreenBridge $tag — Android + Windows"
           fi

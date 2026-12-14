@@ -5,6 +5,11 @@
 
 ## 未发布
 
+- **Windows 磁力引擎缺 dll 修复**：v0.23.4 Windows 包漏了
+  sb_torrent.dll（install 规则捕获了默认安装路径），磁力页
+  报未内置引擎。已改装到 exe 同目录，CI 打包时缺 dll/.so
+  直接构建失败，不再只警告。
+
 - **YouTube 合流下载修复 + 播放自愈扩围**：googlevideo
   地址改有界 Range 分块下载（整文件下载被 403 时合流
   根本执行不了），Range 头被拒自动换参数形态；候选选择
