@@ -337,11 +337,80 @@ class StreamSegmentStats {
     required this.segments,
     required this.bytes,
     required this.isLive,
+    this.failedSegments = 0,
+    this.discontinuities = 0,
+    this.partial = false,
   });
 
   final int segments;
   final int bytes;
   final bool isLive;
+
+  /// 下载/解密失败被跳过的分段数（缺陷 2：单段失败不再
+  /// 作废整段录像，跳过并如实计数）。
+  final int failedSegments;
+
+  /// 直播 media-sequence 回退（源重启/换流）次数：按
+  /// 不连续处理继续录，不再卡死等永远不会来的序号。
+  final int discontinuities;
+
+  /// 产物是否不完整（有分段被跳过，或出错后提前收尾
+  /// 交付的部分文件）。调用方必须如实提示，不能把
+  /// partial 当完整录像/下载交付。
+  final bool partial;
+}
+
+/// 下一轮分段抓取计划（纯函数结果）。
+class SequencePlan {
+  const SequencePlan({required this.cursor, required this.discontinuity});
+
+  /// 本轮从该序号（含）开始抓新分段。
+  final int cursor;
+
+  /// 是否检测到序号回退/同序号换 URL（源重启不连续）。
+  final bool discontinuity;
+}
+
+/// 决定本轮抓取游标（纯函数，缺陷 2）。
+///
+/// 正常直播：游标 = 上次最后序号+1，只抓更新的分段；
+/// 窗口滑过游标（序号前跳）时整窗都是新段，照抓。
+/// 异常：源重启后 media-sequence 回退（如游标 500、
+/// 新清单只有 0..5），旧实现永远等不到 >=500 的分段，
+/// 录像假死。本函数识别两种回退并把游标重置到新清单
+/// 起点继续录（不连续，产物里会有一处跳变，如实计数）：
+/// 1. 整窗序号都落在游标之后一位之前（lastSeq < cursor-1；
+///    等于 cursor-1 只是暂无新段，正常等待）；
+/// 2. 与上一轮重叠的序号 URL 变了（同序号换了内容，
+///    [knownSegmentUrls] 为上一轮清单的序号→URL）。
+SequencePlan planNextSequence({
+  required int nextSeq,
+  required MediaPlaylist playlist,
+  Map<int, String> knownSegmentUrls = const {},
+}) {
+  if (playlist.segments.isEmpty) {
+    return SequencePlan(
+        cursor: nextSeq < 0 ? playlist.mediaSequence : nextSeq,
+        discontinuity: false);
+  }
+  if (nextSeq < 0) {
+    return SequencePlan(
+        cursor: playlist.mediaSequence, discontinuity: false);
+  }
+  final lastSeq = playlist.segments.last.sequence;
+  if (lastSeq < nextSeq - 1) {
+    return SequencePlan(
+        cursor: playlist.mediaSequence, discontinuity: true);
+  }
+  for (final seg in playlist.segments) {
+    if (seg.sequence >= nextSeq) break;
+    final known = knownSegmentUrls[seg.sequence];
+    if (known != null && known != seg.url) {
+      return SequencePlan(
+          cursor: playlist.mediaSequence, discontinuity: true);
+    }
+  }
+  return SequencePlan(cursor: nextSeq, discontinuity: false);
 }
 
 
@@ -362,11 +431,23 @@ class HlsRecorder {
   HlsRecorder({
     this.pollInterval = const Duration(seconds: 3),
     this.concurrency = 4,
+    this.maxSegmentAttempts = 2,
+    this.segmentRetryDelay = const Duration(milliseconds: 300),
+    this.maxPlaylistFailures = 5,
     http.Client? client,
   }) : _client = client ?? http.Client();
 
   final Duration pollInterval;
   final int concurrency;
+
+  /// 单个分段最多尝试次数（含首次）：试满仍失败则跳过
+  /// 该段继续录其余部分，不作废整段录像（缺陷 2）。
+  final int maxSegmentAttempts;
+  final Duration segmentRetryDelay;
+
+  /// 已录到内容后清单抓取连续失败的容忍轮数：容忍内
+  /// 继续轮询，超限则提前收尾交付部分文件而非抛错丢弃。
+  final int maxPlaylistFailures;
 
   bool _running = false;
   IOSink? _sink;
@@ -388,13 +469,37 @@ class HlsRecorder {
   bool _audioChecked = false;
   bool _videoMuxedAudio = false;
   final TsMuxState _muxState = TsMuxState();
+  int _failedSegments = 0;
+  int _discontinuities = 0;
+  bool _endedWithError = false;
+  String _lastFailureDiagnostic = '';
+  Completer<void>? _stopSignal;
+
+  /// 上一轮清单的序号→URL（画面/声音各一份），供
+  /// planNextSequence 识别同序号换内容的不连续。
+  final Map<int, String> _knownVideoUrls = {};
+  final Map<int, String> _knownAudioUrls = {};
 
   bool get isRunning => _running;
+
+  /// 是否有分段被跳过/提前收尾：产物不完整，必须提示。
+  bool get hasPartialFailure => _failedSegments > 0 || _endedWithError;
+
+  /// 最近一次失败诊断（分段序号/清单错误摘要），空 = 无。
+  String get lastFailureDiagnostic => _lastFailureDiagnostic;
+
   StreamSegmentStats get stats => StreamSegmentStats(
         segments: _segments,
         bytes: _bytes,
         isLive: _isLive,
+        failedSegments: _failedSegments,
+        discontinuities: _discontinuities,
+        partial: hasPartialFailure,
       );
+
+  void _recordFailure(String diagnostic) {
+    _lastFailureDiagnostic = diagnostic;
+  }
 
   Future<File> start(
     String playlistUrl, {
@@ -417,39 +522,66 @@ class HlsRecorder {
     _nextAudioSeq = -1;
     _audioChecked = false;
     _videoMuxedAudio = false;
+    _failedSegments = 0;
+    _discontinuities = 0;
+    _endedWithError = false;
+    _lastFailureDiagnostic = '';
+    _knownVideoUrls.clear();
+    _knownAudioUrls.clear();
+    _stopSignal = Completer<void>();
     _running = true;
 
+    var consecutivePlaylistFailures = 0;
     try {
       while (_running) {
-        if (!_resolved) {
-          final (text, finalUrl) = await _fetchText(playlistUrl);
-          final selection = selectHlsSource(text, finalUrl);
-          if (selection != null) {
-            _videoUrl = selection.videoUrl;
-            _audioUrl = selection.audioUrl;
+        try {
+          if (!_resolved) {
+            final (text, finalUrl) = await _fetchText(playlistUrl);
+            final selection = selectHlsSource(text, finalUrl);
+            if (selection != null) {
+              _videoUrl = selection.videoUrl;
+              _audioUrl = selection.audioUrl;
+            }
+            _resolved = true;
           }
-          _resolved = true;
-        }
 
-        final (videoText, videoFinal) = await _fetchText(_videoUrl);
-        final video = parseMediaPlaylist(videoText, videoFinal);
-        MediaPlaylist? audio;
-        if (_audioUrl.isNotEmpty) {
-          final (audioText, audioFinal) = await _fetchText(_audioUrl);
-          audio = parseMediaPlaylist(audioText, audioFinal);
-        }
-        _isLive = !video.endList;
-        if (_audioUrl.isNotEmpty && (video.isFmp4 || (audio?.isFmp4 ?? false))) {
-          throw StreamSourceException(S.tr(
-              '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。'));
-        }
-        await _openOutput(video.isFmp4);
-        await _consume(video, audio);
-        onProgress?.call(stats);
+          final (videoText, videoFinal) = await _fetchText(_videoUrl);
+          final video = parseMediaPlaylist(videoText, videoFinal);
+          MediaPlaylist? audio;
+          if (_audioUrl.isNotEmpty) {
+            final (audioText, audioFinal) = await _fetchText(_audioUrl);
+            audio = parseMediaPlaylist(audioText, audioFinal);
+          }
+          _isLive = !video.endList;
+          if (_audioUrl.isNotEmpty &&
+              (video.isFmp4 || (audio?.isFmp4 ?? false))) {
+            throw StreamSourceException(S.tr(
+                '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。'));
+          }
+          await _openOutput(video.isFmp4);
+          await _consume(video, audio);
+          consecutivePlaylistFailures = 0;
+          onProgress?.call(stats);
 
-        final done = video.endList && (audio == null || audio.endList);
-        if (done) break;
-        await Future<void>.delayed(pollInterval);
+          final done = video.endList && (audio == null || audio.endList);
+          if (done) break;
+        } catch (e) {
+          // 缺陷 2：已经录到内容后清单/网络出错，不作废
+          // 整段录像——先容忍几轮轮询（直播源短暂抖动），
+          // 超限提前收尾交付部分文件（stats.partial=true，
+          // 诊断在 lastFailureDiagnostic）。一个字节都没
+          // 录到时无可交付，如实抛错。格式类拦截（独立
+          // 音轨 fMP4）在录到内容前触发，同样走抛错。
+          if (_bytes == 0) rethrow;
+          consecutivePlaylistFailures++;
+          _recordFailure('$e');
+          onProgress?.call(stats);
+          if (consecutivePlaylistFailures > maxPlaylistFailures) {
+            _endedWithError = true;
+            break;
+          }
+        }
+        await _sleepInterruptible(pollInterval);
       }
     } finally {
       await _sink?.close();
@@ -458,11 +590,31 @@ class HlsRecorder {
       _client.close();
     }
 
-    return _output!;
+    final output = _output;
+    if (output == null || !output.existsSync() || output.lengthSync() == 0) {
+      throw StreamSourceException(_lastFailureDiagnostic.isNotEmpty
+          ? S.tr('录制没有拿到任何分段：{e}', {'e': _lastFailureDiagnostic})
+          : S.tr('录制没有拿到任何分段'));
+    }
+    return output;
   }
 
   Future<void> stop() async {
     _running = false;
+    final signal = _stopSignal;
+    if (signal != null && !signal.isCompleted) signal.complete();
+  }
+
+  /// 轮询等待可被 stop() 立即打断（旧实现停录后还要
+  /// 干等一个 pollInterval 才收尾交付）。
+  Future<void> _sleepInterruptible(Duration d) async {
+    if (d <= Duration.zero) return;
+    final signal = _stopSignal;
+    if (signal == null) {
+      await Future<void>.delayed(d);
+      return;
+    }
+    await Future.any([Future<void>.delayed(d), signal.future]);
   }
 
   Future<File?> result() async {
@@ -479,25 +631,33 @@ class HlsRecorder {
   }
 
   Future<void> _consume(MediaPlaylist video, MediaPlaylist? audio) async {
-    // fMP4 单路：初始化段只写一次，且必须在所有媒体分段之前
+    // fMP4 单路：初始化段只写一次，且必须在所有媒体分段之前。
+    // init 段失败则媒体段无从解码，带重试仍失败如实抛错
+    // （此时尚无可交付内容，不算单段跳过场景）。
     if (video.initSegment != null && !_initWritten) {
-      final initBytes = await _fetchSegmentBytes(video.initSegment!);
+      final initBytes = await _fetchSegmentWithRetry(video.initSegment!);
+      if (initBytes == null) {
+        throw StreamSourceException(
+            S.tr('获取 fMP4 初始化段失败：{e}', {'e': _lastFailureDiagnostic}));
+      }
       _sink!.add(initBytes);
       _bytes += initBytes.length;
       _initWritten = true;
     }
 
-    final (videoBytes, videoCount, nextVideo) =
-        await _downloadNew(video, _nextVideoSeq);
-    _nextVideoSeq = nextVideo;
+    final videoResult =
+        await _downloadNew(video, _nextVideoSeq, _knownVideoUrls);
+    _nextVideoSeq = videoResult.nextSeq;
+    final videoBytes = videoResult.bytes;
+    final videoCount = videoResult.count;
 
     List<int> audioBytes = const [];
     final prevNextAudioSeq = _nextAudioSeq;
     if (audio != null) {
-      final (bytes, _, nextAudio) =
-          await _downloadNew(audio, _nextAudioSeq);
-      audioBytes = bytes;
-      _nextAudioSeq = nextAudio;
+      final audioResult =
+          await _downloadNew(audio, _nextAudioSeq, _knownAudioUrls);
+      audioBytes = audioResult.bytes;
+      _nextAudioSeq = audioResult.nextSeq;
     }
 
     if (videoBytes.isEmpty && audioBytes.isEmpty) return;
@@ -529,35 +689,80 @@ class HlsRecorder {
     await _sink!.flush();
   }
 
-  /// 下载序号 >= [nextSeq] 的新分段并按序拼接字节。
-  /// 返回 (字节, 段数, 新的 nextSeq)。nextSeq<0 时从列表头开始。
-  Future<(List<int>, int, int)> _downloadNew(
-      MediaPlaylist playlist, int nextSeq) async {
-    var next = nextSeq < 0 ? playlist.mediaSequence : nextSeq;
+  /// 下载新分段并按序拼接字节。游标经 [planNextSequence]
+  /// 决定：序号回退按不连续重置游标继续录（缺陷 2），
+  /// 不再假死。单个分段下载/解密失败重试后仍失败则
+  /// 跳过该段（计数 + 诊断，stats.partial），其余分段
+  /// 照常交付；游标越过失败段，避免每轮重复撞同一段。
+  Future<({List<int> bytes, int count, int nextSeq})> _downloadNew(
+      MediaPlaylist playlist,
+      int nextSeq,
+      Map<int, String> knownUrls) async {
+    final plan = planNextSequence(
+        nextSeq: nextSeq, playlist: playlist, knownSegmentUrls: knownUrls);
+    if (plan.discontinuity) {
+      _discontinuities++;
+      _recordFailure(S.tr('直播序号回退（源可能已重启），已按不连续继续录制'));
+    }
+    // knownUrls 只保留本轮清单，供下一轮重叠比对。
+    knownUrls
+      ..clear()
+      ..addEntries(
+          playlist.segments.map((s) => MapEntry(s.sequence, s.url)));
+    var next = plan.cursor;
     final fresh =
         playlist.segments.where((s) => s.sequence >= next).toList();
-    if (fresh.isEmpty) return (<int>[], 0, next);
+    if (fresh.isEmpty) return (bytes: <int>[], count: 0, nextSeq: next);
 
     final builder = BytesBuilder();
     var index = 0;
     var count = 0;
-    while (index < fresh.length && _running) {
+    while (index < fresh.length) {
       final batch = fresh.skip(index).take(concurrency).toList();
-      final files = await Future.wait(batch.map(_prefetch));
+      final results = await Future.wait(batch.map((seg) async {
+        final bytes = await _fetchSegmentWithRetry(seg);
+        if (bytes == null) {
+          _failedSegments++;
+        }
+        return bytes;
+      }));
       for (var i = 0; i < batch.length; i++) {
-        final seg = batch[i];
-        List<int> bytes = await files[i].readAsBytes();
+        final bytes = results[i];
+        if (bytes != null) {
+          builder.add(bytes);
+          count++;
+        }
+        next = batch[i].sequence + 1;
+      }
+      index += batch.length;
+      if (!_running) break;
+    }
+    return (bytes: builder.toBytes(), count: count, nextSeq: next);
+  }
+
+  /// 下载并（按需）解密一个分段，失败重试至
+  /// [maxSegmentAttempts] 次；最终失败返回 null 并记录
+  /// 诊断，由调用方跳过该段。绝不把单段失败抛成整段
+  /// 录像失败（缺陷 2）。
+  Future<List<int>?> _fetchSegmentWithRetry(HlsSegment seg) async {
+    Object? lastError;
+    for (var attempt = 1; attempt <= maxSegmentAttempts; attempt++) {
+      try {
+        var bytes = await _fetchSegmentBytes(seg);
         if (seg.key != null) {
           bytes = await _decrypt(seg, bytes);
         }
-        builder.add(bytes);
-        count++;
-        next = seg.sequence + 1;
-        await files[i].delete().catchError((_) => files[i]);
+        return bytes;
+      } catch (e) {
+        lastError = e;
+        if (attempt < maxSegmentAttempts && segmentRetryDelay > Duration.zero) {
+          await Future<void>.delayed(segmentRetryDelay);
+        }
       }
-      index += batch.length;
     }
-    return (builder.toBytes(), count, next);
+    _recordFailure(
+        S.tr('分段 {seq} 获取失败已跳过：{e}', {'seq': '${seg.sequence}', 'e': '$lastError'}));
+    return null;
   }
 
   Future<File> _prefetch(HlsSegment seg) async {
@@ -601,9 +806,12 @@ class HlsRecorder {
         sink.add(data);
         if (remaining != null && remaining <= 0) break;
       }
-    } finally {
+    } catch (_) {
       await sink.close();
+      await tmp.delete().catchError((_) => tmp);
+      rethrow;
     }
+    await sink.close();
     return tmp;
   }
 

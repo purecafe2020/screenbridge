@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
 import 'bilibili_resolver.dart';
 import 'douyin_resolver.dart';
+import 'hls_playlist.dart' show decodePlaylistBytes;
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
 import 'parse_backend.dart';
@@ -64,24 +66,66 @@ class M3uStreamResolver implements StreamResolver {
   }
 
   @override
-  Future<ResolvedStream> resolve(String url) async {
+  Future<ResolvedStream> resolve(
+    String url, {
+    ParseDeadline? deadline,
+    http.Client? client,
+    int maxBytes = kMaxPlaylistBytes,
+  }) async {
     // 粘贴的原始清单文本直接解析，不拿去 http.get（审计 #22）。
     if (url.trimLeft().startsWith('#EXTM3U') ||
         url.trimLeft().startsWith('#EXTINF')) {
       return ResolvedStream(channels: parseM3u(url, ''), sourceUrl: '');
     }
-    final (body, finalUrl) = await _httpGet(url);
+    final (body, finalUrl) = await _httpGet(url,
+        deadline: deadline, client: client, maxBytes: maxBytes);
     // 相对频道地址以重定向后最终 URL 为基准（审计 #1）。
     final channels = parseM3u(body, finalUrl);
     return ResolvedStream(channels: channels, sourceUrl: url);
   }
 
-  static Future<(String, String)> _httpGet(String url) async {
-    final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) {
-      throw StreamSourceException('HTTP ${res.statusCode}');
+  /// 流式抓播单：总时限（默认 15s，含读体）+ 响应体封顶，
+  /// 按字节解码（UTF-8 严格优先、GBK 回退，修国内 IPTV 台名
+  /// 乱码），不再用 http 包按 charset/latin1 猜的 res.body。
+  static Future<(String, String)> _httpGet(
+    String url, {
+    ParseDeadline? deadline,
+    http.Client? client,
+    int maxBytes = kMaxPlaylistBytes,
+  }) async {
+    final budget = deadline ?? ParseDeadline(const Duration(seconds: 15));
+    final own = client == null;
+    final c = client ?? http.Client();
+    try {
+      final res = await budget.run(c.send(http.Request('GET', Uri.parse(url))));
+      if (res.statusCode != 200) {
+        await readCappedBytes(res.stream,
+                maxBytes: 64 * 1024, trim: true, deadline: budget)
+            .catchError((_) => <int>[]);
+        throw StreamSourceException('HTTP ${res.statusCode}');
+      }
+      final List<int> bytes;
+      try {
+        bytes = await readCappedBytes(res.stream,
+            maxBytes: maxBytes, deadline: budget);
+      } on BodyTooLargeException {
+        throw StreamSourceException(S.tr(
+          '播放列表过大（超过 {n} MB），已中止下载。',
+          {'n': (maxBytes / 1024 / 1024).toStringAsFixed(0)},
+        ));
+      }
+      final ct = res.headers['content-type'] ?? '';
+      final charset = RegExp(r'charset\s*=\s*"?([^";\s]+)"?',
+              caseSensitive: false)
+          .firstMatch(ct)
+          ?.group(1);
+      return (
+        decodePlaylistBytes(bytes, charset: charset),
+        res.request?.url.toString() ?? url,
+      );
+    } finally {
+      if (own) c.close();
     }
-    return (res.body, res.request?.url.toString() ?? url);
   }
 }
 
@@ -231,15 +275,24 @@ class RemoteParserResolver implements StreamResolver {
   }
 
   @override
-  Future<ResolvedStream> resolve(String url) async {
+  Future<ResolvedStream> resolve(
+    String url, {
+    ParseDeadline? deadline,
+    http.Client? client,
+    int maxBytes = kMaxParserResponseBytes,
+  }) async {
     final base = ParseBackend.url;
     final joiner = base.endsWith('/') ? '' : '/';
     final endpoint = Uri.parse('$base${joiner}parser?url=${Uri.encodeComponent(url)}');
+    // 总时限：所有重定向跳共享一份（默认 30s），不再每跳 25s
+    // 叠加到两分钟；单跳上限仍 25s。响应体封顶见 _fetchNoFollow。
+    final budget = deadline ?? ParseDeadline(const Duration(seconds: 30));
 
     // 手动跟随跳转：NFD 风格的服务对 /parser 返回 302 → 直链。
     // 不自动跟随到直链本身（那会整包下载），跳转目标已是直链时就地采用。
     Uri current = endpoint;
-    http.Response res = await _fetchNoFollow(current);
+    var res = await _fetchNoFollow(current, budget,
+        client: client, maxBytes: maxBytes);
     var hops = 0;
     while (true) {
       final loc = res.headers['location'];
@@ -251,7 +304,8 @@ class RemoteParserResolver implements StreamResolver {
         if (isDirectMediaUrl(next.toString())) return _single(next.toString());
         if (++hops >= 4) break;
         current = next;
-        res = await _fetchNoFollow(current);
+        res = await _fetchNoFollow(current, budget,
+            client: client, maxBytes: maxBytes);
         continue;
       }
       // 已是最终响应：若直接回的是媒体内容，地址本身就是直链
@@ -286,18 +340,46 @@ class RemoteParserResolver implements StreamResolver {
     ));
   }
 
-  /// GET 但不跟随重定向；网络错误统一转成带指引的 StreamSourceException。
-  Future<http.Response> _fetchNoFollow(Uri target) async {
+  /// GET 但不跟随重定向；受总时限 [budget] 约束（单跳上限 25s），
+  /// 响应体流式封顶 [maxBytes]，超限如实报错不整包吞入。
+  /// 网络错误统一转成带指引的 StreamSourceException。
+  Future<({int statusCode, Map<String, String> headers, String body})>
+      _fetchNoFollow(
+    Uri target,
+    ParseDeadline budget, {
+    http.Client? client,
+    int maxBytes = kMaxParserResponseBytes,
+  }) async {
+    final own = client == null;
+    final c = client ?? http.Client();
     try {
+      if (budget.expired) {
+        throw TimeoutException('parse deadline exceeded', Duration.zero);
+      }
       final req = http.Request('GET', target)..followRedirects = false;
-      return await http.Response.fromStream(
-        await req.send().timeout(const Duration(seconds: 25)),
+      // 单跳等待不超过总剩余（budget.run）且不超过 25s 上限。
+      final hop = ParseDeadline(budget.timeoutFor(const Duration(seconds: 25)));
+      final res = await hop.run(c.send(req));
+      final bytes =
+          await readCappedBytes(res.stream, maxBytes: maxBytes, deadline: hop);
+      return (
+        statusCode: res.statusCode,
+        headers: res.headers,
+        body: utf8.decode(bytes, allowMalformed: true),
       );
+    } on BodyTooLargeException {
+      throw StreamSourceException(S.tr(
+        '解析服务返回内容过大（超过 {n} MB），已中止读取。',
+        {'n': (maxBytes / 1024 / 1024).toStringAsFixed(0)},
+      ));
     } catch (e) {
+      if (e is StreamSourceException) rethrow;
       throw StreamSourceException(S.tr(
         '连不上解析服务：{e}。请检查服务地址或网络，也可在设置里更换解析服务。',
         {'e': '$e'},
       ));
+    } finally {
+      if (own) c.close();
     }
   }
 
@@ -352,16 +434,24 @@ class RemoteParserResolver implements StreamResolver {
 /// 只转交已知平台域名——无扩展名播放列表（常内嵌凭据）永不外发。
 /// 解析服务也失败时，抛回 App 内原始错误并附带说明，不掩盖原因。
 Future<ResolvedStream> resolveViaBackendOrThrow(
-    String url, Object primaryError) async {
-  if (ParseBackend.configured && looksLikeSocialShare(url)) {
+  String url,
+  Object primaryError, {
+  ParseDeadline? deadline,
+}) async {
+  // 串行回退共享调用方的总时限：主解析已耗尽时不再新开一份
+  // 超时去打后端，直接抛原始错误。未传时后端自带 30s 总限。
+  final budget = deadline ?? ParseDeadline(const Duration(seconds: 30));
+  var attempted = false;
+  if (ParseBackend.configured && looksLikeSocialShare(url) && !budget.expired) {
+    attempted = true;
     try {
-      return await const RemoteParserResolver().resolve(url);
+      return await const RemoteParserResolver().resolve(url, deadline: budget);
     } catch (_) {
       // 落到下面抛原始错误
     }
   }
   if (primaryError is StreamSourceException) {
-    if (ParseBackend.configured && looksLikeSocialShare(url)) {
+    if (attempted) {
       throw StreamSourceException(S.tr(
         '{m}（已自动转交你的解析服务，同样没有解析成功。）',
         {'m': primaryError.message},

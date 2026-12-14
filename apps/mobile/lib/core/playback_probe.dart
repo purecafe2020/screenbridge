@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 /// 播放探针 + 自动修复阶梯（2026-12-13 用户批准）。
 ///
@@ -20,11 +22,22 @@ class PlaybackProbeResult {
     required this.statusCode,
     required this.finalHost,
     this.contentType = '',
+    this.proxyUsed = false,
+    this.proxyDescription = 'none',
   });
   final ProbeContentKind kind;
   final int statusCode;
   final String finalHost;
   final String contentType;
+
+  /// 本次探针是否与 mpv 同路走了系统代理（出口一致性，
+  /// 见 [playbackProxyUrl]）。诊断必须如实呈现：探针直连
+  /// 能通、mpv 经代理被拒时，旧实现会误判成播放器问题。
+  final bool proxyUsed;
+
+  /// 代理来源:主机（不含完整地址/凭据），与播放器
+  /// lastProxyDescription 同格式。
+  final String proxyDescription;
 
   /// 探针结论是否要求强制 HLS demuxer（内容是清单但地址
   /// 无 .m3u8 扩展名时 ffmpeg 会误探）。
@@ -42,7 +55,8 @@ class PlaybackProbeResult {
         ProbeContentKind.serverError => '服务器错误 HTTP $statusCode',
         ProbeContentKind.unknown => '未知形态 HTTP $statusCode',
         ProbeContentKind.unreachable => '探针不可达',
-      };
+      } +
+      (proxyUsed ? '（经系统代理 $proxyDescription）' : '（直连）');
 }
 
 /// 内容分类（纯函数）：状态码 + Content-Type + 首字节。
@@ -102,14 +116,30 @@ bool shouldProbePlaybackUrl(String url) {
 
 /// 执行探针：Range 首 4KB，手动跟随跳转（记录最终主机），
 /// 超时/失败返回 unreachable，绝不拖垮播放。
+///
+/// 出口一致性（缺陷 8）：探针与 mpv 共用 [playbackProxyUrl]
+/// 决策——mpv 会喂 http-proxy 时探针也经同一代理发请求，
+/// mpv 直连（国内 CDN / noProxy / minimalHeaders 形态）时
+/// 探针也直连。决策按初始地址定一次、跳转全程同路，与
+/// mpv 播放器级 http-proxy 语义一致。[variant] 必须与随后
+/// 播放用的形态一致，调用方换形态重试时探针也要换。
+/// [proxyDetector]/[clientFactory] 仅供测试注入。
 Future<PlaybackProbeResult> probePlaybackUrl(String url,
     {Map<String, String>? headers,
-    Duration timeout = const Duration(seconds: 4)}) async {
+    Duration timeout = const Duration(seconds: 4),
+    PlaybackVariant variant = PlaybackVariant.normal,
+    Future<ProxyInfo?> Function()? proxyDetector,
+    http.Client Function(String? proxyUrl)? clientFactory}) async {
   if (!shouldProbePlaybackUrl(url)) {
     return const PlaybackProbeResult(
         kind: ProbeContentKind.unknown, statusCode: 0, finalHost: '');
   }
-  final client = http.Client();
+  final proxyInfo = await (proxyDetector ?? detectSystemProxyCached)();
+  final proxyUrl =
+      playbackProxyUrl(url: url, variant: variant, proxy: proxyInfo);
+  final proxyDescription =
+      describePlaybackProxy(proxyInfo, used: proxyUrl != null);
+  final client = (clientFactory ?? probeHttpClient)(proxyUrl);
   try {
     var current = Uri.parse(url.trim());
     for (var hop = 0; hop <= 5; hop++) {
@@ -139,15 +169,23 @@ Future<PlaybackProbeResult> probePlaybackUrl(String url,
         statusCode: res.statusCode,
         finalHost: current.host,
         contentType: ct,
+        proxyUsed: proxyUrl != null,
+        proxyDescription: proxyDescription,
       );
     }
     return PlaybackProbeResult(
-        kind: ProbeContentKind.unknown, statusCode: 0, finalHost: current.host);
+        kind: ProbeContentKind.unknown,
+        statusCode: 0,
+        finalHost: current.host,
+        proxyUsed: proxyUrl != null,
+        proxyDescription: proxyDescription);
   } catch (_) {
     return PlaybackProbeResult(
         kind: ProbeContentKind.unreachable,
         statusCode: 0,
-        finalHost: Uri.tryParse(url)?.host ?? '');
+        finalHost: Uri.tryParse(url)?.host ?? '',
+        proxyUsed: proxyUrl != null,
+        proxyDescription: proxyDescription);
   } finally {
     client.close();
   }
@@ -309,3 +347,257 @@ class PlaybackOptionOverrides {
         hwdecOff: other.hwdecOff ?? hwdecOff,
       );
 }
+
+// ————————————————————————————————————————————————
+// 播放出口（代理）决策：mpv http-proxy 与探针共用同一份。
+//
+// 原先这套逻辑只在 stream_player.dart 里，探针走 Dart
+// 默认直连：海外 CDN 在需代理的网络下探针不可达、mpv
+// 却能播（或反过来探针能通、mpv 经代理出口被 CDN 拒），
+// 诊断结论与真实播放出口对不上（缺陷 8）。决策函数下沉
+// 到本文件（stream_player 反向 import 并 re-export 保持
+// 旧 API），两条路从此同源：同一地址、同一形态、同一
+// 检测到的系统代理，得出同一出口。
+// ————————————————————————————————————————————————
+
+/// 播放请求形态：403 恢复时依次换形态重试。
+enum PlaybackVariant {
+  /// 正常：系统代理（如有）+ 频道全部播放头。
+  normal,
+
+  /// 不走系统代理，与 Dart 直连探测同路。
+  noProxy,
+
+  /// 不走代理 + 只留 UA 的极简头。
+  minimalHeaders,
+}
+
+/// 国内 CDN 主机后缀：这些主机直连已验证可播（抖音/B站/
+/// 腾讯/快手/微博/小红书等），系统代理只会帮倒忙。
+const List<String> domesticCdnHostSuffixes = [
+  'douyin.com',
+  'iesdouyin.com',
+  'bytedance.com',
+  'bytecdn.cn',
+  'douyinvod.com',
+  'douyinpic.com',
+  'snssdk.com',
+  'toutiao.com',
+  'bilibili.com',
+  'bilivideo.com',
+  'biliimg.com',
+  'hdslb.com',
+  'qq.com',
+  'qpic.cn',
+  'gtimg.cn',
+  'weixin.qq.com',
+  'kuaishou.com',
+  'gifshow.com',
+  'kwimgs.com',
+  'yximgs.com',
+  'weibo.com',
+  'weibo.cn',
+  'sinaimg.cn',
+  'xiaohongshu.com',
+  'xhscdn.com',
+  'ixigua.com',
+  'xigua.com',
+  'acfun.cn',
+  'mgtv.com',
+  'youku.com',
+  'iqiyi.com',
+  'qiyi.com',
+  'v.qq.com',
+  'xuexi.cn',
+  'cctv.com',
+  'cntv.cn',
+];
+
+/// 主机是否国内 CDN（纯函数，后缀匹配）。
+bool isDomesticCdnHost(String host) {
+  final h = host.toLowerCase();
+  return domesticCdnHostSuffixes
+      .any((suffix) => h == suffix || h.endsWith('.$suffix'));
+}
+
+/// 是否给这次播放喂系统代理（纯函数）：仅正常形态 + 有代理
+/// + 海外主机。国内主机与本机代理地址永远直连。
+bool shouldUseSystemProxy({
+  required String url,
+  required PlaybackVariant variant,
+  required bool hasProxy,
+}) {
+  if (!hasProxy || variant != PlaybackVariant.normal) return false;
+  final host = Uri.tryParse(url)?.host ?? '';
+  if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
+    return false;
+  }
+  return !isDomesticCdnHost(host);
+}
+
+/// 代理信息：规范化后的 URL + 来源（env/registry，诊断用）。
+class ProxyInfo {
+  const ProxyInfo(this.url, this.source);
+  final String url;
+  final String source;
+}
+
+/// 唯一的出口决策（纯函数）：返回这次请求应走的代理 URL，
+/// null = 直连。mpv 的 http-proxy 与探针的 HTTP client
+/// 都必须经这里，不许各自再判一遍。
+String? playbackProxyUrl({
+  required String url,
+  required PlaybackVariant variant,
+  required ProxyInfo? proxy,
+}) {
+  if (!shouldUseSystemProxy(
+      url: url, variant: variant, hasProxy: proxy != null)) {
+    return null;
+  }
+  return proxy!.url;
+}
+
+/// 解析版出口决策：检测系统代理（全进程缓存，探针与播放器
+/// 共用同一检测结果）后套 [playbackProxyUrl]。
+Future<String?> resolvePlaybackProxy(String url,
+    {PlaybackVariant variant = PlaybackVariant.normal,
+    Future<ProxyInfo?> Function()? proxyDetector}) async {
+  final info = await (proxyDetector ?? detectSystemProxyCached)();
+  return playbackProxyUrl(url: url, variant: variant, proxy: info);
+}
+
+/// 代理诊断描述（纯函数）：来源:主机，未用时标 bypassed；
+/// 不含完整地址与凭据。播放器与探针同格式。
+String describePlaybackProxy(ProxyInfo? info, {required bool used}) {
+  if (info == null) return 'none';
+  return '${info.source}:${Uri.tryParse(info.url)?.host ?? '?'}'
+      '${used ? '' : '(bypassed)'}';
+}
+
+/// dart:io findProxy 指令（纯函数）：无代理/坏地址 = DIRECT，
+/// 否则 PROXY host:port（端口缺省按 scheme 补 80/443）。
+String dartProxyDirective(String? proxyUrl) {
+  if (proxyUrl == null || proxyUrl.trim().isEmpty) return 'DIRECT';
+  final uri = Uri.tryParse(proxyUrl.trim());
+  if (uri == null || uri.host.isEmpty) return 'DIRECT';
+  final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+  return 'PROXY ${uri.host}:$port';
+}
+
+/// 按出口决策建探针 HTTP client：[proxyUrl] 非空时经该
+/// 代理（与 mpv http-proxy 同一地址），为空直连。
+/// 注：dart:io 的 PROXY 指令是明文连代理再 CONNECT，
+/// https scheme 的代理地址同样按 host:port 连接（与多数
+/// 本地代理工具的实际监听形态一致）；代理凭据经
+/// addProxyCredentials 传递，不进 URL 拼接。
+http.Client probeHttpClient(String? proxyUrl) {
+  final inner = HttpClient()
+    ..findProxy = (_) => dartProxyDirective(proxyUrl);
+  final uri = proxyUrl == null ? null : Uri.tryParse(proxyUrl);
+  if (uri != null && uri.userInfo.isNotEmpty) {
+    final parts = uri.userInfo.split(':');
+    inner.addProxyCredentials(
+      uri.host,
+      uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80),
+      '',
+      HttpClientBasicCredentials(
+        Uri.decodeComponent(parts.first),
+        parts.length > 1 ? Uri.decodeComponent(parts.sublist(1).join(':')) : '',
+      ),
+    );
+  }
+  return IOClient(inner);
+}
+
+/// 规范化 mpv http-proxy（纯函数）：mpv/ffmpeg 只认
+/// http/https 代理；socks 等 scheme 喂进去会让请求畸形
+/// （表现为 403/打不开），直接不用。校验 host 存在。
+String? normalizeMpvProxy(String? raw) {
+  if (raw == null) return null;
+  final v = raw.trim();
+  if (v.isEmpty) return null;
+  final withScheme = v.contains('://') ? v : 'http://$v';
+  final uri = Uri.tryParse(withScheme);
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  return withScheme;
+}
+
+/// 从环境变量解析代理（纯函数）：HTTPS_PROXY 优先，
+/// 其次 https_proxy / ALL_PROXY / all_proxy / HTTP_PROXY。
+/// 无 scheme 时补 http://（mpv http-proxy 要求完整 URL）。
+String? parseProxyFromEnv(Map<String, String> env) {
+  for (final key in [
+    'HTTPS_PROXY',
+    'https_proxy',
+    'ALL_PROXY',
+    'all_proxy',
+    'HTTP_PROXY',
+    'http_proxy',
+  ]) {
+    final v = env[key]?.trim() ?? '';
+    if (v.isEmpty) continue;
+    final normalized = normalizeMpvProxy(v);
+    if (normalized != null) return normalized;
+  }
+  return null;
+}
+
+/// 解析 Windows 系统代理 ProxyServer 注册表值（纯函数）：
+/// 形态一 `127.0.0.1:7890`；形态二
+/// `http=127.0.0.1:7890;https=127.0.0.1:7890`（取 https 段）。
+String? parseWindowsProxyServer(String raw) {
+  final v = raw.trim();
+  if (v.isEmpty) return null;
+  if (!v.contains('=')) {
+    return normalizeMpvProxy(v);
+  }
+  String? fallback;
+  for (final part in v.split(';')) {
+    final kv = part.split('=');
+    if (kv.length != 2) continue;
+    final host = kv[1].trim();
+    if (host.isEmpty) continue;
+    final url = normalizeMpvProxy(host);
+    if (url == null) continue;
+    if (kv[0].trim().toLowerCase() == 'https') return url;
+    fallback ??= url;
+  }
+  return fallback;
+}
+
+/// 检测系统代理：环境变量优先；Windows 再读注册表
+/// Internet Settings（ProxyEnable=1 时的 ProxyServer）。
+/// 任何失败返回 null，绝不拖垮播放。
+Future<ProxyInfo?> detectSystemProxy() async {
+  try {
+    final fromEnv = parseProxyFromEnv(Platform.environment);
+    if (fromEnv != null) return ProxyInfo(fromEnv, 'env');
+    if (!Platform.isWindows) return null;
+    const key =
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+    final enable =
+        await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
+    if (!'${enable.stdout}'.contains('0x1')) return null;
+    final server =
+        await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
+    for (final line in '${server.stdout}'.split('\n')) {
+      final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
+      if (m != null) {
+        final parsed = parseWindowsProxyServer(m.group(1)!);
+        if (parsed != null) return ProxyInfo(parsed, 'registry');
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+Future<ProxyInfo?>? _proxyCache;
+
+/// 系统代理检测（全进程只检一次）：探针与播放器共用同一
+/// 结果，避免两边检测时机不同得出不同出口。
+Future<ProxyInfo?> detectSystemProxyCached() =>
+    _proxyCache ??= detectSystemProxy();
+
+/// 清除代理检测缓存（仅测试/系统代理变更后手动刷新用）。
+void resetSystemProxyCache() => _proxyCache = null;

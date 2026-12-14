@@ -9,6 +9,26 @@ import 'l10n.dart';
 import 'playback_probe.dart';
 import 'tls_ca.dart';
 
+/// 出口（系统代理）决策与探针共用同一份实现，定义在
+/// playback_probe.dart；此处 re-export 保持既有 import
+/// stream_player.dart 的调用方不变（缺陷 8）。
+export 'playback_probe.dart'
+    show
+        PlaybackVariant,
+        ProxyInfo,
+        dartProxyDirective,
+        describePlaybackProxy,
+        detectSystemProxy,
+        detectSystemProxyCached,
+        domesticCdnHostSuffixes,
+        isDomesticCdnHost,
+        normalizeMpvProxy,
+        parseProxyFromEnv,
+        parseWindowsProxyServer,
+        playbackProxyUrl,
+        resolvePlaybackProxy,
+        shouldUseSystemProxy;
+
 /// 封装 media_kit 播放器：真正播放 HLS/IPTV 流，并从当前播放画面截图。
 ///
 /// 为什么不用原来的 TS 分段取帧：那是 hack，直播流分段滑动、常取不到。
@@ -38,10 +58,55 @@ class StreamPlayer {
         _recentLogs.removeRange(0, _recentLogs.length - 60);
       }
     });
+    _clock.start();
+    // 直播卡顿看门狗的事件入口：mpv 报错/直播流结束（EOF）
+    // 不等下一秒采样，立即喂判定（缺陷 1）。
+    _errorSub = player.stream.error.listen((e) {
+      if (e.trim().isNotEmpty) _onStallSample(error: e);
+    });
+    _completedSub = player.stream.completed.listen((done) {
+      if (done) _onStallSample(ended: true);
+    });
   }
 
   final List<String> _recentLogs = [];
   StreamSubscription<PlayerLog>? _logSub;
+  StreamSubscription<String>? _errorSub;
+  StreamSubscription<bool>? _completedSub;
+
+  /// 单调时钟（看门狗采样用，不受系统时间调整影响）。
+  final Stopwatch _clock = Stopwatch();
+
+  // —— 直播卡顿看门狗（缺陷 1）：已出画的直播流卡住/报错/
+  // 断流时，同频道同地址自动重开，退避封顶、次数封顶，
+  // 状态如实暴露给 UI（stallStatus/stallStatusStream）。
+  // 首次出画前的失败仍归 UI 的回退阶梯，看门狗不抢。
+  final StallWatchdog _stallWatchdog = StallWatchdog();
+  Timer? _stallTimer;
+  _OpenRequest? _lastOpenRequest;
+  bool _stallWatchdogEnabled = true;
+  bool _stallRecoveryInFlight = false;
+  bool _userPaused = false;
+  bool _disposed = false;
+
+  /// 看门狗当前状态文案（空 = 无异常）：重连中第几次/已
+  /// 放弃/已恢复，UI 应原样呈现，不能静默转圈。
+  String stallStatus = '';
+
+  /// 已自动重连次数（当前频道、健康恢复后清零）。
+  int get stallReopenAttempts => _stallWatchdog.attempts;
+
+  final StreamController<String> _stallStatusCtrl =
+      StreamController<String>.broadcast();
+
+  /// [stallStatus] 变化流（UI 订阅后刷新状态区）。
+  Stream<String> get stallStatusStream => _stallStatusCtrl.stream;
+
+  void _setStallStatus(String status) {
+    if (stallStatus == status) return;
+    stallStatus = status;
+    if (!_stallStatusCtrl.isClosed) _stallStatusCtrl.add(status);
+  }
 
   /// 最近的 mpv 日志行（诊断用，调用方负责脱敏截断）。
   List<String> get recentLogLines => List.unmodifiable(_recentLogs);
@@ -81,7 +146,36 @@ class StreamPlayer {
     bool tlsVerify = true,
     PlaybackVariant variant = PlaybackVariant.normal,
     PlaybackOptionOverrides overrides = const PlaybackOptionOverrides(),
+    bool liveStallWatchdog = true,
   }) async {
+    final request = _OpenRequest(
+      url: url,
+      headers: headers,
+      audioUrl: audioUrl,
+      audioHeaders: audioHeaders,
+      tlsVerify: tlsVerify,
+      variant: variant,
+      overrides: overrides,
+    );
+    _lastOpenRequest = request;
+    _stallWatchdogEnabled = liveStallWatchdog;
+    _userPaused = false;
+    _stallWatchdog.reset();
+    _setStallStatus('');
+    _armStallTimer();
+    return _openInternal(request);
+  }
+
+  /// 真正执行一次打开。看门狗重连也走这里（同请求原样
+  /// 重开），但不重置看门狗计数——否则重连次数永远封不了顶。
+  Future<bool> _openInternal(_OpenRequest request) async {
+    final url = request.url;
+    final headers = request.headers;
+    final audioUrl = request.audioUrl;
+    final audioHeaders = request.audioHeaders;
+    final tlsVerify = request.tlsVerify;
+    final variant = request.variant;
+    final overrides = request.overrides;
     final gen = ++_openGen;
     lastVariant = variant;
     await _applyNetworkProperties(url, variant);
@@ -150,33 +244,29 @@ class StreamPlayer {
   /// 不通正是此形态），检测到代理时喂 http-proxy。
   Future<void> _applyNetworkProperties(
       String url, PlaybackVariant variant) async {
-    _proxyFuture ??= detectSystemProxy();
-    final info = await _proxyFuture;
+    final info = await detectSystemProxyCached();
     // noProxy/minimalHeaders 形态与 Dart 直连探测同路：探针能通
     // 而 mpv 403 时，先排除代理出口不同（注册表代理与 TUN/直连
     // 出口 IP 不一致，CDN 按出口判定 403）这一最常见差异。
     // 代理只喂海外 CDN：国内 CDN（抖音/B站/腾讯等）走系统代理
     // 出口会被拒/绕远——抖音 v0.20.2 直连可播、加系统代理后
     // 回归的头号嫌疑。国内主机永远直连，恢复已验证路径。
-    final useProxy = shouldUseSystemProxy(
-        url: url, variant: variant, hasProxy: info != null);
+    // 与探针共用同一出口决策（playbackProxyUrl）：探针结论
+    // 才与 mpv 实际出口对得上（缺陷 8）。
+    final proxyUrl =
+        playbackProxyUrl(url: url, variant: variant, proxy: info);
+    final useProxy = proxyUrl != null;
     lastProxyUsed = useProxy;
-    lastProxyDescription = info == null
-        ? 'none'
-        : '${info.source}:${Uri.tryParse(info.url)?.host ?? '?'}'
-            '${useProxy ? '' : '(bypassed)'}';
+    lastProxyDescription = describePlaybackProxy(info, used: useProxy);
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     for (final e
-        in playbackNetworkProperties(proxy: useProxy ? info?.url : null)
-            .entries) {
+        in playbackNetworkProperties(proxy: proxyUrl).entries) {
       try {
         await platform.setProperty(e.key, e.value);
       } catch (_) {}
     }
   }
-
-  static Future<ProxyInfo?>? _proxyFuture;
 
   /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
   /// （tls-ca-file）——捆绑 libmpv 在 Windows 上不读系统证书库，
@@ -420,8 +510,106 @@ class StreamPlayer {
     return ok;
   }
 
-  Future<void> play() => player.play();
-  Future<void> pause() => player.pause();
+  Future<void> play() {
+    _userPaused = false;
+    return player.play();
+  }
+
+  Future<void> pause() {
+    // 用户主动暂停不是卡顿：看门狗在此期间不重连。
+    _userPaused = true;
+    return player.pause();
+  }
+
+  void _armStallTimer() {
+    _stallTimer?.cancel();
+    if (!_stallWatchdogEnabled) return;
+    _stallTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _onStallSample();
+    });
+  }
+
+  bool get _lastOpenIsNetworkStream {
+    final scheme =
+        Uri.tryParse(_lastOpenRequest?.url ?? '')?.scheme.toLowerCase() ?? '';
+    return scheme == 'http' ||
+        scheme == 'https' ||
+        scheme == 'rtmp' ||
+        scheme == 'rtsp';
+  }
+
+  /// 采样一次播放状态喂看门狗，并执行其决策（重连/放弃）。
+  void _onStallSample({String? error, bool ended = false}) {
+    if (_disposed || !_stallWatchdogEnabled || _stallRecoveryInFlight) {
+      return;
+    }
+    if (_lastOpenRequest == null) return;
+    final state = player.state;
+    final decision = _stallWatchdog.onSample(StallSample(
+      now: _clock.elapsed,
+      position: state.position,
+      playing: state.playing && !_userPaused,
+      buffering: state.buffering,
+      // 只守直播：点播卡顿重开会丢进度，归 UI 回退阶梯；
+      // 本地文件不重连。时长未知（0）即直播（isLiveDuration）。
+      isLive: isLiveDuration(state.duration) && _lastOpenIsNetworkStream,
+      error: error,
+      ended: ended,
+    ));
+    switch (decision.kind) {
+      case StallActionKind.none:
+        // 重连后位置重新推进 = 已恢复，如实报一次；
+        // 健康持续够久计数清零后状态自动消失。
+        if (stallStatus.isNotEmpty &&
+            !_stallWatchdog.awaitingRecovery &&
+            !_stallWatchdog.gaveUp) {
+          _setStallStatus(_stallWatchdog.attempts == 0
+              ? ''
+              : S.tr('直播流已恢复播放（自动重连 {n} 次）',
+                  {'n': '${_stallWatchdog.attempts}'}));
+        }
+      case StallActionKind.reopen:
+        _setStallStatus(formatStallStatus(decision,
+            maxAttempts: _stallWatchdog.maxAttempts));
+        unawaited(_runStallReopen(decision));
+      case StallActionKind.giveUp:
+        _setStallStatus(formatStallStatus(decision,
+            maxAttempts: _stallWatchdog.maxAttempts));
+    }
+  }
+
+  Future<void> _runStallReopen(StallDecision decision) async {
+    final request = _lastOpenRequest;
+    if (request == null || _stallRecoveryInFlight) return;
+    _stallRecoveryInFlight = true;
+    try {
+      // 退避等待期间用户切台/暂停/退出则作废本次重连。
+      await Future<void>.delayed(decision.delay);
+      if (_disposed ||
+          _userPaused ||
+          !identical(_lastOpenRequest, request)) {
+        return;
+      }
+      _setStallStatus(S.tr('直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…', {
+        'n': '${decision.attempt}',
+        'm': '${_stallWatchdog.maxAttempts}',
+      }));
+      await _openInternal(request);
+      await player.play();
+    } catch (e) {
+      // 重开本身抛错也如实呈现；下一轮采样/报错会按
+      // 退避与次数上限决定是否再试，不在这里死循环。
+      if (!_disposed && identical(_lastOpenRequest, request)) {
+        _setStallStatus(S.tr('直播流自动重连失败（第 {n}/{m} 次）：{e}', {
+          'n': '${decision.attempt}',
+          'm': '${_stallWatchdog.maxAttempts}',
+          'e': '$e',
+        }));
+      }
+    } finally {
+      _stallRecoveryInFlight = false;
+    }
+  }
 
   /// 跳到指定位置（点播）；直播流调用无效，UI 层应隐藏进度条。
   Future<void> seek(Duration position) => player.seek(position);
@@ -467,7 +655,12 @@ class StreamPlayer {
   Future<Uint8List?> screenshot() => player.screenshot();
 
   void dispose() {
+    _disposed = true;
+    _stallTimer?.cancel();
+    _errorSub?.cancel();
+    _completedSub?.cancel();
     _logSub?.cancel();
+    _stallStatusCtrl.close();
     player.dispose();
   }
 }
@@ -591,81 +784,6 @@ PlaybackHeaderSplit splitPlaybackHeaders(Map<String, String> headers) {
     }
   }
   return PlaybackHeaderSplit(userAgent: ua, referrer: referrer, rest: rest);
-}
-
-/// 国内 CDN 主机后缀：这些主机直连已验证可播（抖音/B站/
-/// 腾讯/快手/微博/小红书等），系统代理只会帮倒忙。
-const List<String> domesticCdnHostSuffixes = [
-  'douyin.com',
-  'iesdouyin.com',
-  'bytedance.com',
-  'bytecdn.cn',
-  'douyinvod.com',
-  'douyinpic.com',
-  'snssdk.com',
-  'toutiao.com',
-  'bilibili.com',
-  'bilivideo.com',
-  'biliimg.com',
-  'hdslb.com',
-  'qq.com',
-  'qpic.cn',
-  'gtimg.cn',
-  'weixin.qq.com',
-  'kuaishou.com',
-  'gifshow.com',
-  'kwimgs.com',
-  'yximgs.com',
-  'weibo.com',
-  'weibo.cn',
-  'sinaimg.cn',
-  'xiaohongshu.com',
-  'xhscdn.com',
-  'ixigua.com',
-  'xigua.com',
-  'acfun.cn',
-  'mgtv.com',
-  'youku.com',
-  'iqiyi.com',
-  'qiyi.com',
-  'v.qq.com',
-  'xuexi.cn',
-  'cctv.com',
-  'cntv.cn',
-];
-
-/// 主机是否国内 CDN（纯函数，后缀匹配）。
-bool isDomesticCdnHost(String host) {
-  final h = host.toLowerCase();
-  return domesticCdnHostSuffixes
-      .any((suffix) => h == suffix || h.endsWith('.$suffix'));
-}
-
-/// 是否给这次播放喂系统代理（纯函数）：仅正常形态 + 有代理
-/// + 海外主机。国内主机与本机代理地址永远直连。
-bool shouldUseSystemProxy({
-  required String url,
-  required PlaybackVariant variant,
-  required bool hasProxy,
-}) {
-  if (!hasProxy || variant != PlaybackVariant.normal) return false;
-  final host = Uri.tryParse(url)?.host ?? '';
-  if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
-    return false;
-  }
-  return !isDomesticCdnHost(host);
-}
-
-/// 播放请求形态：403 恢复时依次换形态重试。
-enum PlaybackVariant {
-  /// 正常：系统代理（如有）+ 频道全部播放头。
-  normal,
-
-  /// 不走系统代理，与 Dart 直连探测同路。
-  noProxy,
-
-  /// 不走代理 + 只留 UA 的极简头。
-  minimalHeaders,
 }
 
 /// 是否 HTTP 403 类播放错误（纯函数）。
@@ -927,96 +1045,6 @@ Map<String, String> playbackNetworkProperties({String? proxy}) => {
       'http-proxy': proxy ?? '',
     };
 
-/// 代理信息：规范化后的 URL + 来源（env/registry，诊断用）。
-class ProxyInfo {
-  const ProxyInfo(this.url, this.source);
-  final String url;
-  final String source;
-}
-
-/// 规范化 mpv http-proxy（纯函数）：mpv/ffmpeg 只认
-/// http/https 代理；socks 等 scheme 喂进去会让请求畸形
-/// （表现为 403/打不开），直接不用。校验 host 存在。
-String? normalizeMpvProxy(String? raw) {
-  if (raw == null) return null;
-  final v = raw.trim();
-  if (v.isEmpty) return null;
-  final withScheme = v.contains('://') ? v : 'http://$v';
-  final uri = Uri.tryParse(withScheme);
-  if (uri == null || uri.host.isEmpty) return null;
-  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
-  return withScheme;
-}
-
-/// 从环境变量解析代理（纯函数）：HTTPS_PROXY 优先，
-/// 其次 https_proxy / ALL_PROXY / all_proxy / HTTP_PROXY。
-/// 无 scheme 时补 http://（mpv http-proxy 要求完整 URL）。
-String? parseProxyFromEnv(Map<String, String> env) {
-  for (final key in [
-    'HTTPS_PROXY',
-    'https_proxy',
-    'ALL_PROXY',
-    'all_proxy',
-    'HTTP_PROXY',
-    'http_proxy',
-  ]) {
-    final v = env[key]?.trim() ?? '';
-    if (v.isEmpty) continue;
-    final normalized = normalizeMpvProxy(v);
-    if (normalized != null) return normalized;
-  }
-  return null;
-}
-
-/// 解析 Windows 系统代理 ProxyServer 注册表值（纯函数）：
-/// 形态一 `127.0.0.1:7890`；形态二
-/// `http=127.0.0.1:7890;https=127.0.0.1:7890`（取 https 段）。
-String? parseWindowsProxyServer(String raw) {
-  final v = raw.trim();
-  if (v.isEmpty) return null;
-  if (!v.contains('=')) {
-    return normalizeMpvProxy(v);
-  }
-  String? fallback;
-  for (final part in v.split(';')) {
-    final kv = part.split('=');
-    if (kv.length != 2) continue;
-    final host = kv[1].trim();
-    if (host.isEmpty) continue;
-    final url = normalizeMpvProxy(host);
-    if (url == null) continue;
-    if (kv[0].trim().toLowerCase() == 'https') return url;
-    fallback ??= url;
-  }
-  return fallback;
-}
-
-/// 检测系统代理：环境变量优先；Windows 再读注册表
-/// Internet Settings（ProxyEnable=1 时的 ProxyServer）。
-/// 任何失败返回 null，绝不拖垮播放。
-Future<ProxyInfo?> detectSystemProxy() async {
-  try {
-    final fromEnv = parseProxyFromEnv(Platform.environment);
-    if (fromEnv != null) return ProxyInfo(fromEnv, 'env');
-    if (!Platform.isWindows) return null;
-    const key =
-        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
-    final enable =
-        await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
-    if (!'${enable.stdout}'.contains('0x1')) return null;
-    final server =
-        await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
-    for (final line in '${server.stdout}'.split('\n')) {
-      final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
-      if (m != null) {
-        final parsed = parseWindowsProxyServer(m.group(1)!);
-        if (parsed != null) return ProxyInfo(parsed, 'registry');
-      }
-    }
-  } catch (_) {}
-  return null;
-}
-
 /// 把日志行里的完整 URL 脱敏成 scheme://host（纯函数）：
 /// 签名参数不进截图诊断。
 String redactUrlsInLog(String line) =>
@@ -1101,4 +1129,288 @@ int stageStepIndex(PlaybackStage stage) {
     PlaybackStage.playing => 3,
     PlaybackStage.idle || PlaybackStage.failed => -1,
   };
+}
+
+/// 一次打开请求的完整参数（看门狗同频道重开原样复用）。
+class _OpenRequest {
+  const _OpenRequest({
+    required this.url,
+    this.headers,
+    this.audioUrl = '',
+    this.audioHeaders,
+    this.tlsVerify = true,
+    this.variant = PlaybackVariant.normal,
+    this.overrides = const PlaybackOptionOverrides(),
+  });
+  final String url;
+  final Map<String, String>? headers;
+  final String audioUrl;
+  final Map<String, String>? audioHeaders;
+  final bool tlsVerify;
+  final PlaybackVariant variant;
+  final PlaybackOptionOverrides overrides;
+}
+
+// ————————————————————————————————————————————————
+// 直播卡顿看门狗（缺陷 1，纯逻辑可单测）。
+//
+// IPTV 直播常见死法：源站断流/换签名后 mpv 一直缓冲、
+// 位置不动，或直接报错/EOF，旧实现只能等用户手动切台
+// 再切回来。本判定器只守「已出画的直播」：位置长时间
+// 不推进、持续缓冲、mpv 报错、流结束，四种信号触发
+// 同地址重开；退避指数增长但封顶，次数封顶后诚实放弃。
+// 首次出画前不触发（归 UI 回退阶梯，避免两套恢复打架）；
+// 点播/用户暂停不触发（重开丢进度/违背用户意图）。
+// ————————————————————————————————————————————————
+
+/// 卡顿触发原因。
+enum StallReason {
+  /// 播放位置长时间不推进。
+  positionStalled,
+
+  /// 持续缓冲状态过久且位置不推进。
+  bufferingProlonged,
+
+  /// 直播中 mpv 报错。
+  playerError,
+
+  /// 直播流结束（EOF/断流）。
+  streamEnded,
+}
+
+enum StallActionKind { none, reopen, giveUp }
+
+/// 看门狗决策：reopen 时 [delay] 为重开前退避等待，
+/// [attempt] 为第几次重连（1 起）；giveUp 时 attempt
+/// 为已试次数。
+class StallDecision {
+  const StallDecision(this.kind,
+      {this.delay = Duration.zero, this.attempt = 0, this.reason});
+  final StallActionKind kind;
+  final Duration delay;
+  final int attempt;
+  final StallReason? reason;
+}
+
+/// 一次采样。[now] 为单调时钟（任意原点，只看差值）。
+class StallSample {
+  const StallSample({
+    required this.now,
+    required this.position,
+    required this.playing,
+    required this.buffering,
+    required this.isLive,
+    this.error,
+    this.ended = false,
+  });
+  final Duration now;
+  final Duration position;
+
+  /// 用户意图在播且播放器未暂停（用户暂停时传 false）。
+  final bool playing;
+  final bool buffering;
+  final bool isLive;
+
+  /// 本次采样携带的 mpv 错误（事件型，非每秒重复传）。
+  final String? error;
+
+  /// 直播流结束事件。
+  final bool ended;
+}
+
+/// 第 [attempt] 次重连的退避（纯函数）：指数增长封顶，
+/// attempt 从 1 起：base, 2*base, 4*base, … ≤ cap。
+Duration stallBackoffDelay(
+  int attempt, {
+  Duration base = const Duration(seconds: 1),
+  Duration cap = const Duration(seconds: 30),
+}) {
+  var delay = base;
+  for (var i = 1; i < attempt && delay < cap; i++) {
+    delay *= 2;
+  }
+  return delay > cap ? cap : delay;
+}
+
+/// 看门狗状态文案（纯函数）：如实报原因与第几次/上限，
+/// 放弃时明确说已试满、请手动处理，不假装还在恢复。
+String formatStallStatus(StallDecision decision,
+    {required int maxAttempts}) {
+  final reason = switch (decision.reason) {
+    StallReason.positionStalled => S.tr('画面长时间不动'),
+    StallReason.bufferingProlonged => S.tr('一直缓冲不出画'),
+    StallReason.playerError => S.tr('播放器报错'),
+    StallReason.streamEnded => S.tr('直播流已断开'),
+    null => S.tr('直播流中断'),
+  };
+  return switch (decision.kind) {
+    StallActionKind.reopen => S.tr(
+        '{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…', {
+        'r': reason,
+        's': '${decision.delay.inSeconds}',
+        'n': '${decision.attempt}',
+        'm': '$maxAttempts',
+      }),
+    StallActionKind.giveUp => S.tr(
+        '{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道', {
+        'r': reason,
+        'm': '$maxAttempts',
+      }),
+    StallActionKind.none => '',
+  };
+}
+
+/// 直播卡顿判定器（纯逻辑）：喂 [StallSample]，得
+/// [StallDecision]。执行重开（等待 delay 后同地址 open）
+/// 由 StreamPlayer 负责；判定器只管何时、等多久、试几次。
+class StallWatchdog {
+  StallWatchdog({
+    this.stallThreshold = const Duration(seconds: 8),
+    this.bufferingThreshold = const Duration(seconds: 12),
+    this.maxAttempts = 5,
+    this.baseBackoff = const Duration(seconds: 1),
+    this.maxBackoff = const Duration(seconds: 30),
+    this.healthyResetAfter = const Duration(seconds: 60),
+  });
+
+  /// 位置不推进多久判卡顿。
+  final Duration stallThreshold;
+
+  /// 持续缓冲多久判卡顿（与位置不推进同时成立）。
+  final Duration bufferingThreshold;
+
+  /// 自动重连次数上限，试满诚实放弃。
+  final int maxAttempts;
+  final Duration baseBackoff;
+
+  /// 退避封顶。
+  final Duration maxBackoff;
+
+  /// 恢复后持续健康播放多久才清零重连计数（防抖动源
+  /// 每次推进一点就重置计数、无限重连）。
+  final Duration healthyResetAfter;
+
+  bool _established = false;
+  bool _awaitingRecovery = false;
+  bool _baselineReset = true;
+  bool _gaveUp = false;
+  int _attempts = 0;
+  Duration _lastPosition = Duration.zero;
+  Duration _lastAdvanceAt = Duration.zero;
+  Duration? _bufferingSince;
+  Duration? _healthySince;
+  Duration _suppressUntil = Duration.zero;
+
+  int get attempts => _attempts;
+  bool get established => _established;
+  bool get awaitingRecovery => _awaitingRecovery;
+  bool get gaveUp => _gaveUp;
+
+  /// 换频道/新打开时复位（重连计数一并清零）。
+  void reset() {
+    _established = false;
+    _awaitingRecovery = false;
+    _baselineReset = true;
+    _gaveUp = false;
+    _attempts = 0;
+    _lastPosition = Duration.zero;
+    _lastAdvanceAt = Duration.zero;
+    _bufferingSince = null;
+    _healthySince = null;
+    _suppressUntil = Duration.zero;
+  }
+
+  StallDecision onSample(StallSample s) {
+    const none = StallDecision(StallActionKind.none);
+    // 点播/暂停/本地文件：不守，且刷新基线免得恢复播放
+    // 瞬间被旧时间戳误判卡顿。
+    if (!s.isLive || !s.playing) {
+      _lastPosition = s.position;
+      _lastAdvanceAt = s.now;
+      _bufferingSince = null;
+      _healthySince = null;
+      return none;
+    }
+    // 已出画后报错/断流是事件信号，即使正处重开后建基线
+    // 阶段也不能被基线采样吞掉（退避抑制期内除外）。
+    if (_established && s.now >= _suppressUntil) {
+      if (s.error != null && s.error!.trim().isNotEmpty) {
+        return _trigger(s.now, StallReason.playerError);
+      }
+      if (s.ended) return _trigger(s.now, StallReason.streamEnded);
+    }
+    // 重开后首个采样只建基线（位置从 0 重新计），不算推进
+    // 也不算卡顿；给新连接 stallThreshold 的出画宽限。
+    if (_baselineReset) {
+      _baselineReset = false;
+      _lastPosition = s.position;
+      _lastAdvanceAt = s.now;
+      return none;
+    }
+    // 位置大幅回退（mpv 自行回到直播边缘/重连后位置重置）：
+    // 重建基线，不是卡顿。
+    if (s.position < _lastPosition - const Duration(seconds: 2)) {
+      _lastPosition = s.position;
+      _lastAdvanceAt = s.now;
+      _bufferingSince = null;
+      return none;
+    }
+    final advanced =
+        s.position > _lastPosition + const Duration(milliseconds: 250);
+    if (advanced) {
+      _established = true;
+      _awaitingRecovery = false;
+      _lastPosition = s.position;
+      _lastAdvanceAt = s.now;
+      _bufferingSince = null;
+      _healthySince ??= s.now;
+      if ((_attempts > 0 || _gaveUp) &&
+          s.now - _healthySince! >= healthyResetAfter) {
+        _attempts = 0;
+        _gaveUp = false;
+      }
+      return none;
+    }
+    _healthySince = null;
+    // 首次出画前不触发：连接失败归 UI 回退阶梯处理，
+    // 看门狗只守已经播起来的直播中途卡死。
+    if (!_established) {
+      _lastAdvanceAt = s.now;
+      return none;
+    }
+    if (s.now < _suppressUntil) return none;
+    if (s.buffering) {
+      _bufferingSince ??= s.now;
+      if (s.now - _bufferingSince! >= bufferingThreshold) {
+        return _trigger(s.now, StallReason.bufferingProlonged);
+      }
+    } else {
+      _bufferingSince = null;
+    }
+    if (s.now - _lastAdvanceAt >= stallThreshold) {
+      return _trigger(s.now, StallReason.positionStalled);
+    }
+    return none;
+  }
+
+  StallDecision _trigger(Duration now, StallReason reason) {
+    if (_attempts >= maxAttempts) {
+      if (_gaveUp) return const StallDecision(StallActionKind.none);
+      _gaveUp = true;
+      return StallDecision(StallActionKind.giveUp,
+          attempt: _attempts, reason: reason);
+    }
+    _attempts++;
+    final delay =
+        stallBackoffDelay(_attempts, base: baseBackoff, cap: maxBackoff);
+    _awaitingRecovery = true;
+    _baselineReset = true;
+    _bufferingSince = null;
+    _lastAdvanceAt = now;
+    // 退避等待期内重复报错/采样不叠加触发；重开后另有
+    // 基线宽限（_baselineReset + stallThreshold）。
+    _suppressUntil = now + delay;
+    return StallDecision(StallActionKind.reopen,
+        delay: delay, attempt: _attempts, reason: reason);
+  }
 }

@@ -95,12 +95,12 @@ class WebShareResolver implements StreamResolver {
       lastPage = page;
       final video = extractWebShareVideo(page, platform);
       if (video != null) {
-        // 单文件 MP4 优先于 HLS 清单：MP4 音画合一且可整文件
-        // 下载；HLS 只能走录像管线（X 的 HLS 声音还是独立轨道，
-        // 旧版选了它导致下载被引导去录像、录出来又无声）。
-        // Reddit 的 DASH MP4 是无声画面流，下面有 HLS 派生逻辑，
-        // 不受此偏好影响。
-        final ordered = orderWebShareCandidates(video.candidates);
+        // candidates 已由 extractWebShareVideo 按统一评分
+        // （webShareCandidateScore）排好序，这里直接取序，
+        // 不再二次重排——旧逻辑提取按来源序、播放再按
+        // 文件/HLS 重排，两套规则互相打架（高清键候选会被
+        // 带高度数字的低清候选挤掉等）。
+        final ordered = video.candidates;
         var chosen = ordered.first;
         final fallback = ordered.firstWhere(
           (u) => u != chosen && isHlsUrl(u),
@@ -556,75 +556,96 @@ const webShareVideoKeys = <String>[
   'downloadAddr',
 ];
 
+/// 候选来源档位（越大越可信）：平台 JSON 高清键最高，
+/// 文本扫描最低。档位只作 webShareCandidateScore 的
+/// 输入，不再有第二套排序规则。
+abstract final class WebShareSourceRank {
+  /// 平台 JSON 键：键序越靠前（越高清）档位越高。
+  static int jsonKey(int keyIndex) => 100 - keyIndex;
+  static const int meta = 70;
+  static const int jsonLd = 60;
+  static const int videoTag = 50;
+  static const int resource = 40;
+  static const int scanned = 30;
+}
+
 /// 从分享页数据提取播放地址（纯函数，可单测）：
 /// 平台 JSON 键 → og:video/twitter meta → JSON-LD contentUrl →
 /// <video> src → 页面已加载媒体资源 → 文本媒体地址扫描。
+/// 全部来源的候选只用一个评分函数 webShareCandidateScore
+/// 排序（来源档位 + 单文件优先 + 画质），返回的
+/// candidates 即最终播放顺序，调用方不再二次重排。
 WebShareVideo? extractWebShareVideo(
     WebPageData page, WebSharePlatform platform) {
   final texts = [page.html, ...page.globals.values];
-  final candidates = <String>[];
-  void add(String? raw) {
+  // url -> (最高来源档位, 首次出现序号)
+  final found = <String, ({int rank, int index})>{};
+  var sequence = 0;
+  void add(String? raw, int rank) {
     if (raw == null) return;
     final url = unescapeWebUrl(raw);
     if (!isPlayableMediaUrl(url)) return;
-    if (!candidates.contains(url)) candidates.add(url);
+    final existing = found[url];
+    if (existing == null) {
+      found[url] = (rank: rank, index: sequence++);
+    } else if (rank > existing.rank) {
+      found[url] = (rank: rank, index: existing.index);
+    }
   }
 
-  // 1) 平台 JSON 键（按高清优先的键序收集）
-  for (final key in webShareVideoKeys) {
-    final re = RegExp('"$key"\\s*:\\s*"([^"]+)"');
+  // 1) 平台 JSON 键（键序即高清优先，档位随键序递减）
+  for (var i = 0; i < webShareVideoKeys.length; i++) {
+    final re = RegExp('"${webShareVideoKeys[i]}"\\s*:\\s*"([^"]+)"');
     for (final text in texts) {
       for (final m in re.allMatches(text)) {
-        add(m.group(1));
+        add(m.group(1), WebShareSourceRank.jsonKey(i));
       }
     }
   }
   // 2) og:video / twitter:player:stream meta
-  for (final metaKey in [
+  const metaKeys = [
     'og:video:secure_url',
     'og:video:url',
     'og:video',
     'twitter:player:stream',
-  ]) {
+  ];
+  for (var i = 0; i < metaKeys.length; i++) {
     for (final text in texts) {
-      add(_metaContent(text, metaKey));
+      add(_metaContent(text, metaKeys[i]), WebShareSourceRank.meta - i);
     }
   }
   // 3) JSON-LD VideoObject contentUrl
   for (final text in texts) {
-    for (final m
-        in RegExp(r'"contentUrl"\s*:\s*"([^"]+)"').allMatches(text)) {
-      add(m.group(1));
+    for (final m in RegExp(r'"contentUrl"\s*:\s*"([^"]+)"').allMatches(text)) {
+      add(m.group(1), WebShareSourceRank.jsonLd);
     }
   }
   // 4) <video> 元素
-  add(page.videoSrc);
+  add(page.videoSrc, WebShareSourceRank.videoTag);
   for (final text in texts) {
     final m = RegExp(r'<video[^>]+src="([^"]+)"').firstMatch(text);
-    add(m?.group(1));
+    add(m?.group(1), WebShareSourceRank.videoTag);
   }
   // 5) 页面已加载的媒体资源
   for (final r in page.resources) {
-    add(r);
+    add(r, WebShareSourceRank.resource);
   }
   // 6) 文本扫描媒体地址（X 的 video.twimg.com 变体等）
-  final scanned = <String>[];
   for (final text in texts) {
     for (final m in RegExp(r'https?:\\?/\\?/[^"\\\s<>]+').allMatches(text)) {
-      final url = unescapeWebUrl(m.group(0)!);
-      if (isPlayableMediaUrl(url) && !scanned.contains(url)) {
-        scanned.add(url);
-      }
+      add(m.group(0), WebShareSourceRank.scanned);
     }
   }
-  scanned.sort((a, b) => mediaUrlScore(b).compareTo(mediaUrlScore(a)));
-  for (final url in scanned) {
-    if (!candidates.contains(url)) candidates.add(url);
-  }
 
-  if (candidates.isEmpty) return null;
+  if (found.isEmpty) return null;
+  final entries = found.entries.toList()
+    ..sort((a, b) {
+      final byScore = webShareCandidateScore(b.key, sourceRank: b.value.rank)
+          .compareTo(webShareCandidateScore(a.key, sourceRank: a.value.rank));
+      return byScore != 0 ? byScore : a.value.index.compareTo(b.value.index);
+    });
   return WebShareVideo(
-    candidates: candidates,
+    candidates: [for (final e in entries) e.key],
     title: extractWebShareTitle(page),
   );
 }
@@ -674,21 +695,42 @@ bool isPlayableMediaUrl(String url) {
       u.contains('/aweme/v1/play');
 }
 
-/// 媒体地址排序分（纯函数）：URL 里带的码率/高度数字越大越优先
-/// （X 变体路径含码率，Reddit 含 DASH_720 等）。
+/// 媒体地址画质分（纯函数）：URL 里带的码率/高度数字
+/// 越大越优先（X 变体路径含码率，Reddit 含 DASH_720
+/// 等）。只是统一评分 webShareCandidateScore 的画质
+/// 分量，不再单独决定顺序；封顶保证它压不过来源档位。
 int mediaUrlScore(String url) {
   var score = 0;
   final bitrate =
       RegExp(r'/vid/(?:avc1|h264)/(\d+)/').firstMatch(url)?.group(1);
-  if (bitrate != null) score += int.parse(bitrate) ~/ 1000;
+  if (bitrate != null) {
+    final kbps = int.parse(bitrate) ~/ 1000;
+    score += kbps > 20000 ? 20000 : kbps;
+  }
   for (final h in [2160, 1440, 1080, 720, 540, 480, 360, 270, 240]) {
     if (url.contains('$h')) {
       score += h;
       break;
     }
   }
-  if (url.toLowerCase().contains('.m3u8')) score += 10;
   return score;
+}
+
+/// WebShare 候选的唯一评分函数（纯函数，可单测）：
+/// 提取、排序、播放选择全部只用这一把尺子。
+///
+/// 权重从高到低：
+/// 1. 单文件（MP4 等）优先于 HLS 清单——MP4 音画合一
+///    且可整文件下载，HLS 只能走录像管线（X 的 HLS
+///    声音还是独立轨道，选它会下载无声）；
+/// 2. 来源档位 [sourceRank]（见 WebShareSourceRank：
+///    平台高清键 > 普通键 > meta > … > 文本扫描），
+///    保证 playable_url_quality_hd 不被带高度数字的
+///    低清地址挤掉、playAddr 不被 downloadAddr 挤掉；
+/// 3. 画质分 mediaUrlScore（码率/高度）。
+int webShareCandidateScore(String url, {int sourceRank = 0}) {
+  final fileBonus = isHlsUrl(url) ? 0 : 1 << 24;
+  return fileBonus + sourceRank * 100000 + mediaUrlScore(url);
 }
 
 /// Reddit 无声 DASH 画面流 → 音画合一 HLS 清单（纯函数）。
@@ -713,10 +755,18 @@ String unescapeWebUrl(String u) => u
 bool isHlsUrl(String url) =>
     Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') ?? false;
 
-/// 候选地址排序（纯函数）：单文件（MP4 等）稳定优先于 HLS 清单，
-/// 同类保持提取时的偏好顺序（高清键/码率在前）。
+/// 候选地址排序（纯函数）：与提取共用同一评分函数
+/// webShareCandidateScore（无来源信息时档位为 0，
+/// 按单文件优先 + 画质排），同分保持原序。
+/// extractWebShareVideo 的结果已按此排好，调用方
+/// 不要对它再排一遍丢掉来源档位。
 List<String> orderWebShareCandidates(List<String> candidates) {
-  final files = candidates.where((u) => !isHlsUrl(u)).toList();
-  final hls = candidates.where(isHlsUrl).toList();
-  return [...files, ...hls];
+  final indexed = [
+    for (var i = 0; i < candidates.length; i++) (i, candidates[i])
+  ]..sort((a, b) {
+      final byScore =
+          webShareCandidateScore(b.$2).compareTo(webShareCandidateScore(a.$2));
+      return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+    });
+  return [for (final e in indexed) e.$2];
 }

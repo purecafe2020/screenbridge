@@ -62,10 +62,26 @@ class YoutubeResolver implements StreamResolver {
   /// 按既有顺序用其余客户端重新取流，拿到与新客户端 UA
   /// 绑定的地址。不转交解析服务——那是备选链的下一级，
   /// 由播放层决定。
+  ///
+  /// 上一轮收集时跨客户端备选已连同各自的请求头缓存在本机
+  /// 内存（见 YoutubeAlternateCache）：命中就直接用那条备选
+  /// 及其自己的 UA，不必再发一轮 Innertube 请求；缓存未命中
+  /// （过期/没收集过）才走原来的重新解析。
   Future<ResolvedStream> resolveAlternateClient(
-          String url, String excludeClientName) =>
-      _resolve(url,
-          backendFallback: false, excludeClients: {excludeClientName});
+      String url, String excludeClientName) async {
+    final id = extractYoutubeVideoId(url);
+    if (id != null) {
+      final cached = _youtubeAlternateCache.pick(id, excludeClientName);
+      if (cached != null) {
+        return ResolvedStream(
+          channels: [_channelForStream(cached.stream)],
+          sourceUrl: url,
+        );
+      }
+    }
+    return _resolve(url,
+        backendFallback: false, excludeClients: {excludeClientName});
+  }
 
   Future<ResolvedStream> _resolve(String url,
       {int? maxHeight,
@@ -98,24 +114,16 @@ class YoutubeResolver implements StreamResolver {
       final stream = outcome.stream;
       if (stream != null) {
         candidates.add(stream);
-        // 只有 ≥720p 合成流才够停：ANDROID 的 360p 合成流
-        // (itag18) 曾触发提前停止，IOS 的高清可下载配对根本
-        // 没机会收集，用户只剩 360p/外挂失败 (2026-12-14
-        // VM 实测复现收集逻辑)。360p 不是可接受终点。
-        final bestMuxed = candidates
-            .where((s) => !s.isPair && !s.isHlsManifest)
-            .fold<YoutubeStream?>(
-                null, (a, s) => a == null || s.height > a.height ? s : a);
-        if (bestMuxed != null && bestMuxed.height >= 720) break;
-        // 可下载客户端（VISIONOS/IOS/WEB_EMBEDDED）拿到
-        // ≥720p 合流配对就够了：继续收集只会让 ANDROID 的
-        // 1080p 配对按清晰度胜出，而 ANDROID 签发地址整下
-        // 常 403、合流根本执行不了（2026-12-14 真机）。
-        final downloadablePair = candidates.where((s) =>
-            s.isPair &&
-            s.height >= 720 &&
-            youtubeClientDownloadRank(s.clientName) <= 2);
-        if (downloadablePair.isNotEmpty) break;
+        // 收集完整性（纯函数 youtubeCollectionComplete）：
+        // 合成流与合流配对互为备选，缺任何一类都不停——
+        // 旧逻辑拿到 ≥720p 合成流就停、或拿到可下载客户端
+        // ≥720p 配对就停，另一类根本没机会收集，首选失败时
+        // 只剩同类死路。两类齐备（同响应内嵌备选也算）且
+        // 质量门槛满足才停，否则继续下一个客户端，直到
+        // 客户端耗尽为止。
+        if (youtubeCollectionComplete(candidates, maxHeight: maxHeight)) {
+          break;
+        }
         continue;
       }
       clientFailures
@@ -127,39 +135,17 @@ class YoutubeResolver implements StreamResolver {
     }
     final selection = selectYoutubePlaybackCandidates(candidates);
     if (selection != null) {
-      final stream = selection.primary;
-      final fallback = selection.fallback;
-      final name = stream.qualityLabel.isEmpty
-          ? stream.title
-          : '${stream.title} · ${stream.qualityLabel}';
+      // 跨客户端备选连同各自请求头进内存缓存：频道模型没有
+      // 备选头字段，跨 UA 地址塞进 fallbackUrl 必被
+      // googlevideo 403；备选链走到换客户端一级时由
+      // resolveAlternateClient 从缓存取带正确 UA 的备选。
+      // 限高/排除客户端的重解析不覆盖缓存（那是降级结果）。
+      if (maxHeight == null && excludeClients.isEmpty) {
+        _youtubeAlternateCache.put(id, selection.alternates);
+      }
       return ResolvedStream(
         channels: [
-          StreamChannel(
-            name: name,
-            url: stream.url,
-            // 客户端名进 group：声音失败诊断要能报出是哪家
-            // 客户端签发的地址（不同客户端地址规则不同）。
-            group: stream.clientName.isEmpty
-                ? 'YouTube'
-                : 'YouTube · ${stream.clientName}',
-            // googlevideo 地址与签发客户端绑定：播放请求必须带
-            // 同一客户端 UA，否则 403（合流/合成流都一样）。
-            headers: stream.userAgent.isEmpty
-                ? const {}
-                : {'User-Agent': stream.userAgent},
-            audioUrl: stream.audioUrl,
-            audioHeaders: stream.userAgent.isEmpty
-                ? const {}
-                : {'User-Agent': stream.userAgent},
-            // 备选链下一环（同客户端签发、UA 可复用）：HLS
-            // 清单打不开改播同响应配对；配对声音失败改播另一
-            // 声音格式/带声音的合成流。跨客户端备选不能塞进
-            // 这里——频道模型没有备选头字段，UA 不符会被
-            // googlevideo 403；那一级由播放层调
-            // resolveAlternateClient 重新解析拿正确 UA 的流。
-            fallbackUrl: fallback?.url ?? stream.fallbackUrl,
-            fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
-          )
+          _channelForStream(selection.primary, fallback: selection.fallback)
         ],
         sourceUrl: url,
       );
@@ -173,6 +159,37 @@ class YoutubeResolver implements StreamResolver {
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
   }
+}
+
+/// 跨客户端备选的进程内缓存（只留最近一个视频、只存内存）。
+final _youtubeAlternateCache = YoutubeAlternateCache();
+
+/// 把一条 YouTube 流建成播放频道（纯构造）：地址与签发
+/// 客户端绑定，请求头必须带该流自己的 UA；[fallback] 只
+/// 接受同 UA 的备选（频道模型无备选头字段，跨 UA 备选
+/// 走 YoutubeAlternate + 缓存，见 resolveAlternateClient）。
+StreamChannel _channelForStream(YoutubeStream stream,
+    {YoutubeStream? fallback}) {
+  final name = stream.qualityLabel.isEmpty
+      ? stream.title
+      : '${stream.title} · ${stream.qualityLabel}';
+  return StreamChannel(
+    name: name,
+    url: stream.url,
+    // 客户端名进 group：声音失败诊断要能报出是哪家
+    // 客户端签发的地址（不同客户端地址规则不同）。
+    group: stream.clientName.isEmpty
+        ? 'YouTube'
+        : 'YouTube · ${stream.clientName}',
+    headers: stream.headers,
+    audioUrl: stream.audioUrl,
+    audioHeaders: stream.audioHeaders,
+    // 备选链下一环（同客户端签发、UA 可复用）：HLS 清单
+    // 打不开改播同响应配对；配对声音失败改播另一声音
+    // 格式/带声音的合成流。
+    fallbackUrl: fallback?.url ?? stream.fallbackUrl,
+    fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
+  );
 }
 
 /// 从任意粘贴文本中提取 11 位 YouTube 视频 ID（链接、分享文案里都行）。
@@ -227,6 +244,7 @@ class YoutubeStream {
     this.clientName = '',
     this.audioFormat = '',
     this.fallbackAudioFormat = '',
+    this.fallbackHeight = 0,
   });
   final String title;
   final String url;
@@ -254,7 +272,24 @@ class YoutubeStream {
   /// 备选声音格式标签（同上）。
   final String fallbackAudioFormat;
 
+  /// 内嵌备选流的清晰度高度（收集完整性判定用）；0 表示
+  /// 未知，按本流 [height] 近似。
+  final int fallbackHeight;
+
+  /// 播放本流必须附带的请求头：googlevideo 地址与签发
+  /// 客户端绑定，UA 不符返回 403。跨客户端备选各自带
+  /// 自己的这份头，绝不能借用首选的。
+  Map<String, String> get headers =>
+      userAgent.isEmpty ? const {} : {'User-Agent': userAgent};
+
+  /// 声音轨请求头（与 [headers] 同源：同一客户端签发）。
+  Map<String, String> get audioHeaders => headers;
+
   bool get isPair => audioUrl.isNotEmpty;
+
+  /// 是否真合成流（音画合一的单文件；HLS 清单不算——
+  /// 清单在播放器里打不开是实测，合成流才是稳定备选）。
+  bool get isMuxed => !isPair && !isHlsManifest;
 
   /// HLS 清单流（manifest.googlevideo.com 或 .m3u8）：名义
   /// height 不是真实清晰度，不能压过可合流配对/合成流——
@@ -301,22 +336,149 @@ bool youtubeCandidateBetter(YoutubeStream a, YoutubeStream b) {
   return a.height > b.height;
 }
 
+/// 一条流的内嵌备选属于哪一类（纯函数）：备选带独立
+/// 声音轨 = 合流配对；备选是 HLS 清单 = 两类都不算；
+/// 其余单文件 = 合成流。无内嵌备选返回 null。
+({bool isMuxed, bool isPair, int height})? _embeddedFallbackKind(
+    YoutubeStream s) {
+  if (s.fallbackUrl.isEmpty) return null;
+  final height = s.fallbackHeight > 0 ? s.fallbackHeight : s.height;
+  if (s.fallbackAudioUrl.isNotEmpty) {
+    return (isMuxed: false, isPair: true, height: height);
+  }
+  final probe =
+      YoutubeStream(title: s.title, url: s.fallbackUrl, qualityLabel: '');
+  if (probe.isHlsManifest) return (isMuxed: false, isPair: false, height: 0);
+  // 备选与本流同址且无声音轨差异 = 没有真备选
+  if (s.fallbackUrl == s.url) return null;
+  return (isMuxed: true, isPair: false, height: height);
+}
+
+/// 候选池里是否已有合成流（含某条流的内嵌备选，纯函数）。
+bool youtubeHasMuxedCandidate(List<YoutubeStream> candidates) => candidates
+    .any((s) => s.isMuxed || (_embeddedFallbackKind(s)?.isMuxed ?? false));
+
+/// 候选池里是否已有合流配对（含内嵌备选，纯函数）。
+bool youtubeHasPairCandidate(List<YoutubeStream> candidates) => candidates
+    .any((s) => s.isPair || (_embeddedFallbackKind(s)?.isPair ?? false));
+
+/// 多客户端收集是否完整、可以停止（纯函数，可单测）。
+///
+/// 规则：合成流与合流配对互为备选，缺任何一类都不停，
+/// 继续试下一个客户端（客户端耗尽由调用方自然结束）。
+/// 两类齐备后还要过质量门槛才停，避免 360p 合成流 +
+/// 低清配对就提前收工、错过后面客户端的高清：
+/// - 最佳合成流达到门槛（默认 720p，限高重解析时为
+///   上限本身），或
+/// - 有可下载客户端（VISIONOS/IOS/WEB_EMBEDDED）签发的
+///   达到门槛的配对（含内嵌备选配对）。
+/// 直播只有 HLS 清单（height 0）、不存在配对，拿到即停，
+/// 不为凑配对把全部客户端试一遍。
+bool youtubeCollectionComplete(List<YoutubeStream> candidates,
+    {int? maxHeight}) {
+  if (candidates.isEmpty) return false;
+  if (candidates.any((s) => s.isHlsManifest && s.height == 0)) {
+    return true; // 直播清单
+  }
+  if (!youtubeHasMuxedCandidate(candidates) ||
+      !youtubeHasPairCandidate(candidates)) {
+    return false;
+  }
+  final gate = maxHeight == null || maxHeight > 720 ? 720 : maxHeight;
+  for (final s in candidates) {
+    if (s.isMuxed && s.height >= gate) return true;
+    final fb = _embeddedFallbackKind(s);
+    if (fb != null && fb.isMuxed && fb.height >= gate) return true;
+    final downloadable = youtubeClientDownloadRank(s.clientName) <= 2;
+    if (!downloadable) continue;
+    if (s.isPair && s.height >= gate) return true;
+    if (fb != null && fb.isPair && fb.height >= gate) return true;
+  }
+  return false;
+}
+
+/// 一条备选流 + 它自己的请求头（纯数据模型）。
+///
+/// 共享频道模型（StreamChannel）只有首选的 headers、
+/// 没有备选头字段，跨客户端备选若只带地址必然因 UA
+/// 不符被 googlevideo 403。因此备选在本文件内以此
+/// 模型传递：流、画面头、声音头三者绑定，取用时整份
+/// 建频道（见 _channelForStream）。
+class YoutubeAlternate {
+  const YoutubeAlternate(this.stream);
+
+  final YoutubeStream stream;
+
+  String get clientName => stream.clientName;
+
+  /// 本备选自己的请求头（签发客户端 UA 等）。
+  Map<String, String> get headers => stream.headers;
+
+  /// 本备选声音轨自己的请求头。
+  Map<String, String> get audioHeaders => stream.audioHeaders;
+}
+
+/// 跨客户端备选的内存缓存（纯逻辑，时钟可注入单测）。
+/// 只保留最近一个视频的备选、带 TTL：googlevideo 地址
+/// 会过期，过期备选宁可重新解析也不拿死地址去播。
+class YoutubeAlternateCache {
+  YoutubeAlternateCache({this.ttl = const Duration(minutes: 30)});
+
+  final Duration ttl;
+  String? _videoId;
+  List<YoutubeAlternate> _alternates = const [];
+  DateTime? _storedAt;
+
+  void put(String videoId, List<YoutubeAlternate> alternates, {DateTime? now}) {
+    _videoId = videoId;
+    _alternates = List.unmodifiable(alternates);
+    _storedAt = now ?? DateTime.now();
+  }
+
+  /// 取一条非 [excludeClientName] 签发的备选（按收集时
+  /// 的偏好顺序）；无缓存/视频不符/已过期返回 null。
+  YoutubeAlternate? pick(String videoId, String excludeClientName,
+      {DateTime? now}) {
+    if (_videoId != videoId || _storedAt == null) return null;
+    if ((now ?? DateTime.now()).difference(_storedAt!) > ttl) return null;
+    for (final alt in _alternates) {
+      if (alt.clientName.isNotEmpty && alt.clientName != excludeClientName) {
+        return alt;
+      }
+    }
+    return null;
+  }
+
+  void clear() {
+    _videoId = null;
+    _alternates = const [];
+    _storedAt = null;
+  }
+}
+
 /// 首选 + 备选的播放候选（纯决策结果）。
 class YoutubeCandidateSelection {
-  const YoutubeCandidateSelection(this.primary, this.fallback);
+  const YoutubeCandidateSelection(this.primary, this.fallback,
+      [this.alternates = const []]);
   final YoutubeStream primary;
 
-  /// 同客户端签发的备选（UA 可复用）；跨客户端备选不在此列，
-  /// 由播放层 resolveAlternateClient 重新解析。无备选为 null。
+  /// 同客户端签发的备选（UA 可复用，可进频道 fallbackUrl）；
+  /// 无同 UA 备选为 null。跨客户端备选见 [alternates]，
+  /// 各自带请求头，不进 fallbackUrl。
   final YoutubeStream? fallback;
+
+  /// 全部备选（同客户端内嵌备选 + 跨客户端候选），按
+  /// 偏好排序，每条带自己的请求头。
+  final List<YoutubeAlternate> alternates;
 }
 
 /// 从多客户端候选里选首选与备选（纯函数，可单测）。
-/// 首选规则与既有行为一致：≥360p 合成流/HLS 优先，其次
-/// 最高合流配对，再其次低清合成流。备选只取与首选同一
-/// UA 的流（频道模型无备选头字段，跨 UA 地址必 403）：
-/// 首选自带的同响应备选（配对/另一声音格式）优先，其次
-/// 同 UA 的另一条候选（合成流↔配对互备）。
+/// 首选规则与既有行为一致：≥360p 合成流优先，其次最高
+/// 合流配对，再其次低清合成流/HLS。进频道 fallbackUrl
+/// 的备选只取与首选同一 UA 的流（频道模型无备选头字段，
+/// 跨 UA 地址必 403）；全部备选（含跨客户端）另以
+/// YoutubeAlternate 列表返回，每条带自己的请求头，
+/// 供换客户端一级整份取用。
 YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
     List<YoutubeStream> candidates) {
   if (candidates.isEmpty) return null;
@@ -380,7 +542,59 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
       fallback = sameUa.first;
     }
   }
-  return YoutubeCandidateSelection(primary, fallback);
+  // 全部备选：首选的内嵌备选（同客户端）+ 其余候选
+  // （含跨客户端），按「与首选异类优先（合成流↔配对
+  // 互备）、再按候选优劣」排序；每条以 YoutubeAlternate
+  // 携带自己的请求头。按地址+声音地址去重。
+  final alternateStreams = <YoutubeStream>[];
+  final seen = <String>{'${primary.url}\n${primary.audioUrl}'};
+  void addAlternate(YoutubeStream s) {
+    if (seen.add('${s.url}\n${s.audioUrl}')) alternateStreams.add(s);
+  }
+
+  if (fallback != null) addAlternate(fallback);
+  final rest = candidates.where((s) => !identical(s, primary)).toList();
+  final restIndex = {for (var i = 0; i < rest.length; i++) rest[i]: i};
+  rest.sort((a, b) {
+    int rank(YoutubeStream s) => primary.isPair
+        ? (s.isMuxed
+            ? 0
+            : s.isPair
+                ? 1
+                : 2)
+        : (s.isPair
+            ? 0
+            : s.isMuxed
+                ? 1
+                : 2);
+    final r = rank(a).compareTo(rank(b));
+    if (r != 0) return r;
+    if (youtubeCandidateBetter(a, b)) return -1;
+    if (youtubeCandidateBetter(b, a)) return 1;
+    return restIndex[a]!.compareTo(restIndex[b]!);
+  });
+  for (final s in rest) {
+    addAlternate(s);
+    // 该候选的内嵌备选同属其客户端，一并保留（带其 UA）
+    if (s.fallbackUrl.isNotEmpty &&
+        (s.fallbackUrl != s.url || s.fallbackAudioUrl != s.audioUrl)) {
+      addAlternate(YoutubeStream(
+        title: s.title,
+        url: s.fallbackUrl,
+        audioUrl: s.fallbackAudioUrl,
+        qualityLabel: s.qualityLabel,
+        height: s.fallbackHeight > 0 ? s.fallbackHeight : s.height,
+        userAgent: s.userAgent,
+        clientName: s.clientName,
+        audioFormat: s.fallbackAudioFormat,
+      ));
+    }
+  }
+  return YoutubeCandidateSelection(
+    primary,
+    fallback,
+    [for (final s in alternateStreams) YoutubeAlternate(s)],
+  );
 }
 
 /// 逐客户端失败诊断（纯函数）：全部客户端都拿不到流时，
@@ -500,6 +714,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
         height: pair.height,
         userAgent: userAgent,
         fallbackUrl: hls,
+        fallbackHeight: 720,
         clientName: clientName,
         audioFormat: pair.audioFormat,
       ));
@@ -512,6 +727,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       userAgent: userAgent,
       fallbackUrl: pair?.url ?? '',
       fallbackAudioUrl: pair?.audioUrl ?? '',
+      fallbackHeight: pair?.height ?? 0,
       clientName: clientName,
       fallbackAudioFormat: pair?.audioFormat ?? '',
     ));
@@ -592,6 +808,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     userAgent: userAgent,
     fallbackUrl: pair?.url ?? '',
     fallbackAudioUrl: pair?.audioUrl ?? '',
+    fallbackHeight: pair?.height ?? 0,
     clientName: clientName,
     audioFormat: youtubeAudioFormatLabel(best),
     fallbackAudioFormat: pair?.audioFormat ?? '',
@@ -714,6 +931,7 @@ YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
     // 备选 = 同画面 + 另一声音格式，合并/挂载失败时直接换。
     fallbackUrl: alternateAudio == null ? '' : bestVideo['url'] as String,
     fallbackAudioUrl: alternateAudio?.format['url'] as String? ?? '',
+    fallbackHeight: alternateAudio == null ? 0 : height,
     clientName: clientName,
     audioFormat: audioLabel,
     fallbackAudioFormat: alternateAudio == null

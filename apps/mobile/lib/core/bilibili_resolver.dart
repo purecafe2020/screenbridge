@@ -58,18 +58,17 @@ class BilibiliResolver implements StreamResolver {
       throw StreamSourceException(S.tr('没有在这条链接里找到 BV 号，请贴完整的 B 站视频链接。'));
     }
     final api = _BiliApi();
-    final view = await api.view(bvid);
-    final channels = <StreamChannel>[];
-    for (final page in view.pages.take(20)) {
-      final playUrl = await api.playUrl(bvid, page.cid);
-      channels.add(StreamChannel(
-        name: view.pages.length > 1 ? '${view.title} · ${page.part}' : view.title,
-        url: playUrl,
-        group: '哔哩哔哩',
-        headers: biliPlaybackHeaders,
-      ));
-    }
-    return ResolvedStream(channels: channels, sourceUrl: url);
+    final targetBvid = bvid;
+    final view = await api.view(targetBvid);
+    // 多 P 部分成功：单集失败跳过并注明，不再一集失败
+    // 整单全灭；全部失败才抛错（转交解析服务）。
+    final result = await collectBiliPartChannels(
+      title: view.title,
+      pages: view.pages.take(20).toList(),
+      totalParts: view.pages.length,
+      fetch: (page) => api.playStream(targetBvid, page.cid),
+    );
+    return ResolvedStream(channels: result.channels, sourceUrl: url);
   }
 
   /// 手动跟随 b23.tv 跳转（最多 3 跳），返回最终地址；失败返回 null。
@@ -130,8 +129,7 @@ class WbiSigner {
   }
 
   /// 从 nav 接口返回的 img_url / sub_url 里取密钥文件名。
-  static String keyFromUrl(String url) =>
-      url.split('/').last.split('.').first;
+  static String keyFromUrl(String url) => url.split('/').last.split('.').first;
 
   /// 给参数加 wts 并计算 w_rid，返回签好的参数表。
   static Map<String, String> sign(
@@ -151,8 +149,7 @@ class WbiSigner {
   }
 
   /// WBI 规范要求从参数值里剔除 !'()* 五个字符。
-  static String _filter(String v) =>
-      v.replaceAll(RegExp(r"[!'()*]"), '');
+  static String _filter(String v) => v.replaceAll(RegExp(r"[!'()*]"), '');
 }
 
 /// view 接口解析出的视频信息（一页一条）。
@@ -200,9 +197,41 @@ BiliView parseBiliView(Map<String, dynamic> json) {
   return BiliView(title: title, pages: pages);
 }
 
-/// 解析 playurl 接口 JSON，取单文件流地址（纯函数，可单测）。
-/// 没有 durl（只有 DASH / 无权播放）时如实抛错，绝不硬拼、绝不绕过。
-String parseBiliPlayUrl(Map<String, dynamic> json) {
+/// durl 的一个分段：长视频的单文件流会被切成多段顺序
+/// 播放，只取第一段等于把视频截断（旧缺陷）。
+class BiliSegment {
+  const BiliSegment({
+    required this.order,
+    required this.url,
+    this.backupUrls = const [],
+    this.lengthMs = 0,
+    this.sizeBytes = 0,
+  });
+
+  /// 段序（接口 order 字段，缺失时按出现顺序）。
+  final int order;
+  final String url;
+
+  /// 本段的全部备选地址（接口 backup_url），按接口顺序。
+  final List<String> backupUrls;
+  final int lengthMs;
+  final int sizeBytes;
+}
+
+/// 一个分集的完整单文件流：全部 durl 分段（按段序）。
+class BiliPlayStream {
+  const BiliPlayStream(this.segments);
+  final List<BiliSegment> segments;
+
+  String get firstUrl => segments.first.url;
+}
+
+/// 解析 playurl 接口 JSON，取全部 durl 分段与每段的
+/// backup_url 备选（纯函数，可单测）。没有 durl（只有
+/// DASH / 无权播放）时如实抛错，绝不硬拼、绝不绕过；
+/// 任一段没有可用地址也抛错——缺段的视频播到一半断掉
+/// 比明确失败更糟（多 P 时该集会被跳过并注明）。
+BiliPlayStream parseBiliPlayStream(Map<String, dynamic> json) {
   final code = json['code'] as int? ?? -1;
   if (code != 0) {
     throw StreamSourceException(
@@ -216,12 +245,141 @@ String parseBiliPlayUrl(Map<String, dynamic> json) {
       '这个视频没有可直接播放的单文件流：可能需要登录、大会员或属于付费/地区限定内容。本工具不绕过权限，请用你有权限的官方方式观看。',
     ));
   }
-  final first = durl.first as Map<String, dynamic>;
-  final url = first['url'] as String?;
-  if (url == null || url.isEmpty) {
-    throw StreamSourceException(S.tr('B 站返回的播放地址为空，解析停止。'));
+  final segments = <BiliSegment>[];
+  for (var i = 0; i < durl.length; i++) {
+    final entry = durl[i];
+    if (entry is! Map) {
+      throw StreamSourceException(S.tr('B 站返回的播放地址为空，解析停止。'));
+    }
+    final m = entry.cast<String, dynamic>();
+    // backup_url 可能是列表，也可能是单个字符串
+    final backups = <String>[];
+    final rawBackup = m['backup_url'];
+    if (rawBackup is List) {
+      for (final b in rawBackup) {
+        if (b is String && b.isNotEmpty && !backups.contains(b)) {
+          backups.add(b);
+        }
+      }
+    } else if (rawBackup is String && rawBackup.isNotEmpty) {
+      backups.add(rawBackup);
+    }
+    var url = m['url'] as String?;
+    if (url == null || url.isEmpty) {
+      // 主地址缺失时用第一个备选顶上，其余备选保留
+      if (backups.isEmpty) {
+        throw StreamSourceException(S.tr('B 站返回的播放地址为空，解析停止。'));
+      }
+      url = backups.removeAt(0);
+    }
+    backups.remove(url);
+    segments.add(BiliSegment(
+      order: (m['order'] as num?)?.toInt() ?? i + 1,
+      url: url,
+      backupUrls: backups,
+      lengthMs: (m['length'] as num?)?.toInt() ?? 0,
+      sizeBytes: (m['size'] as num?)?.toInt() ?? 0,
+    ));
   }
-  return url;
+  segments.sort((a, b) => a.order.compareTo(b.order));
+  return BiliPlayStream(segments);
+}
+
+/// 解析 playurl 接口 JSON，取第一段地址（兼容旧调用；
+/// 完整分段见 parseBiliPlayStream）。
+String parseBiliPlayUrl(Map<String, dynamic> json) =>
+    parseBiliPlayStream(json).firstUrl;
+
+/// 多 P 收集结果：成功频道 + 被跳过的分集说明。
+class BiliMultiPartResult {
+  const BiliMultiPartResult({
+    required this.channels,
+    required this.skippedParts,
+    required this.note,
+  });
+
+  final List<StreamChannel> channels;
+
+  /// 失败被跳过的分集名（按原顺序）。
+  final List<String> skippedParts;
+
+  /// 给用户看的跳过说明；无跳过为空串。已附在首个
+  /// 频道的 group 上（频道模型没有备注字段）。
+  final String note;
+}
+
+/// 逐集收集播放频道（纯逻辑，fetch 可注入单测）：
+/// 每集的全部 durl 分段各成一个频道（多段时名字带
+/// 段序 i/n），每段第一个 backup_url 作频道备选地址
+/// （其余备选保留在 BiliSegment 模型里，频道模型只有
+/// 一个备选位）。单集失败跳过并记录，不拖垮整单；
+/// 全部失败才抛错（带逐集原因）。
+Future<BiliMultiPartResult> collectBiliPartChannels({
+  required String title,
+  required List<BiliPage> pages,
+  required Future<BiliPlayStream> Function(BiliPage page) fetch,
+  int? totalParts,
+}) async {
+  final multiPart = (totalParts ?? pages.length) > 1;
+  final channels = <StreamChannel>[];
+  final skipped = <String>[];
+  final failures = <String>[];
+  for (final page in pages) {
+    final BiliPlayStream stream;
+    try {
+      stream = await fetch(page);
+    } catch (e) {
+      final partName = page.part.isEmpty ? 'cid ${page.cid}' : page.part;
+      skipped.add(partName);
+      failures.add('$partName: ${e is StreamSourceException ? e.message : e}');
+      continue;
+    }
+    final baseName = multiPart ? '$title · ${page.part}' : title;
+    for (var i = 0; i < stream.segments.length; i++) {
+      final segment = stream.segments[i];
+      channels.add(StreamChannel(
+        name: stream.segments.length > 1
+            ? '$baseName · ${i + 1}/${stream.segments.length}'
+            : baseName,
+        url: segment.url,
+        group: '哔哩哔哩',
+        headers: biliPlaybackHeaders,
+        fallbackUrl: segment.backupUrls.isEmpty ? '' : segment.backupUrls.first,
+      ));
+    }
+  }
+  if (channels.isEmpty) {
+    throw StreamSourceException(
+        failures.isEmpty ? S.tr('没有读到这个视频的分集信息，解析停止。') : failures.join('；'));
+  }
+  final notes = <String>[];
+  if (skipped.isNotEmpty) {
+    notes.add(S.tr('已跳过 {n} 个分集：{parts}',
+        {'n': '${skipped.length}', 'parts': skipped.join('、')}));
+  }
+  final total = totalParts ?? pages.length;
+  if (total > pages.length) {
+    notes.add(S.tr(
+        '共 {total} 集，只解析前 {n} 集', {'total': '$total', 'n': '${pages.length}'}));
+  }
+  final note = notes.join('；');
+  if (note.isNotEmpty) {
+    final first = channels.first;
+    channels[0] = StreamChannel(
+      name: first.name,
+      url: first.url,
+      group: '哔哩哔哩 · $note',
+      headers: first.headers,
+      audioUrl: first.audioUrl,
+      audioHeaders: first.audioHeaders,
+      fallbackUrl: first.fallbackUrl,
+      fallbackAudioUrl: first.fallbackAudioUrl,
+      logo: first.logo,
+      tvgId: first.tvgId,
+    );
+  }
+  return BiliMultiPartResult(
+      channels: channels, skippedParts: skipped, note: note);
 }
 
 /// B 站公开接口的薄封装：游客指纹与 WBI 密钥只存内存、按需刷新。
@@ -237,7 +395,8 @@ class _BiliApi {
   Map<String, String> get _headers => {
         'User-Agent': ua,
         'Referer': 'https://www.bilibili.com',
-        if (_buvid3 != null) 'Cookie': 'buvid3=$_buvid3; buvid4=${_buvid4 ?? ''}',
+        if (_buvid3 != null)
+          'Cookie': 'buvid3=$_buvid3; buvid4=${_buvid4 ?? ''}',
       };
 
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
@@ -303,7 +462,7 @@ class _BiliApi {
     return parseBiliView(json);
   }
 
-  Future<String> playUrl(String bvid, int cid) async {
+  Future<BiliPlayStream> playStream(String bvid, int cid) async {
     final mixin = await _ensureMixinKey();
     final signed = WbiSigner.sign(
       {'bvid': bvid, 'cid': cid, 'qn': 80, 'fnval': 1, 'fnver': 0, 'fourk': 1},
@@ -315,6 +474,6 @@ class _BiliApi {
       '/x/player/wbi/playurl',
       signed,
     ));
-    return parseBiliPlayUrl(json);
+    return parseBiliPlayStream(json);
   }
 }

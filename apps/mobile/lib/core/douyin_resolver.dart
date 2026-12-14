@@ -105,8 +105,13 @@ class DouyinResolver implements StreamResolver {
         continue;
       }
       lastPage = page;
-      final video = extractDouyinVideoFromPage(page);
-      if (video != null) {
+      // 候选必须绑定目标 aweme_id：已知 id（原链接或跳转后
+      // 最终 URL）时，页面里推荐位/其他作品的候选一律过滤，
+      // 宁可继续下一策略也不播错视频。
+      final targetId =
+          douyinVideoIdFromUrl(target) ?? douyinVideoIdFromUrl(page.finalUrl);
+      final video = extractDouyinVideoFromPage(page, targetAwemeId: targetId);
+      if (video != null && douyinVideoMatchesTarget(video, targetId)) {
         final chosen = await selectDouyinCandidate(
           video,
           (u) => _isReachable(u),
@@ -276,6 +281,7 @@ class DouyinVideo {
     required this.candidates,
     required this.exposedUrls,
     this.title = '',
+    this.awemeId = '',
   });
 
   /// 按偏好排序的候选地址：页面暴露的无水印档位 → 验证后可用的
@@ -287,7 +293,21 @@ class DouyinVideo {
   final Set<String> exposedUrls;
   final String title;
 
+  /// 候选所属作品的 aweme_id（页面 JSON 节点自带时填）；
+  /// 空表示来源没给 id（meta/<video> 等页面级兜底），
+  /// 不冒充已验证绑定。
+  final String awemeId;
+
   String get url => candidates.first;
+}
+
+/// 候选是否与目标 aweme_id 绑定一致（纯函数）：目标未知
+/// 时不拦；候选 id 已知且与目标不同 = 别的作品，必须
+/// 过滤；候选 id 未知（页面级兜底）无法证伪，放行但
+/// 不算已验证——JSON 路径的严格过滤见 _pickBoundVideo。
+bool douyinVideoMatchesTarget(DouyinVideo video, String? targetAwemeId) {
+  if (targetAwemeId == null || targetAwemeId.isEmpty) return true;
+  return video.awemeId.isEmpty || video.awemeId == targetAwemeId;
 }
 
 /// 是否带水印变体地址（playwm）。
@@ -434,9 +454,8 @@ class DouyinDiagnostics {
 
   String format() {
     final uri = Uri.tryParse(finalUrl);
-    final where = uri == null || uri.host.isEmpty
-        ? finalUrl
-        : '${uri.host}${uri.path}';
+    final where =
+        uri == null || uri.host.isEmpty ? finalUrl : '${uri.host}${uri.path}';
     final marks =
         markers.entries.map((e) => '${e.key}${e.value ? '✓' : '✗'}').join(' ');
     final t = title.length > 24 ? '${title.substring(0, 24)}…' : title;
@@ -446,13 +465,16 @@ class DouyinDiagnostics {
 
 /// 从完整页面数据提取播放地址（纯函数）：全局变量 JSON →
 /// HTML 内嵌 JSON → <video> src → og:video meta → 页面已加载的
-/// CDN 资源 → 正则兜底。
-DouyinVideo? extractDouyinVideoFromPage(DouyinPageData page) {
+/// CDN 资源 → 正则兜底。[targetAwemeId] 已知时 JSON 候选
+/// 严格绑定该 id（见 _pickBoundVideo），页面级兜底
+/// （<video>/资源）是本页主视频，放行。
+DouyinVideo? extractDouyinVideoFromPage(DouyinPageData page,
+    {String? targetAwemeId}) {
   for (final text in page.globals.values) {
-    final found = _extractFromJsonText(text);
+    final found = _extractFromJsonText(text, targetAwemeId: targetAwemeId);
     if (found != null) return found;
   }
-  final fromHtml = extractDouyinVideo(page.html);
+  final fromHtml = extractDouyinVideo(page.html, targetAwemeId: targetAwemeId);
   if (fromHtml != null) return fromHtml;
   if (page.videoSrc.startsWith('http')) {
     return _singleCandidate(page.videoSrc);
@@ -498,25 +520,45 @@ String? pickDouyinResourceUrl(List<String> resources) {
 /// __UNIVERSAL_DATA_FOR_REHYDRATION__、og:video/twitter meta、
 /// <video src>、正则兜底（play_addr / play_addr_h264 /
 /// download_addr）。
-DouyinVideo? extractDouyinVideo(String html) {
+DouyinVideo? extractDouyinVideo(String html, {String? targetAwemeId}) {
   if (html.isEmpty) return null;
   for (final jsonText in _embeddedJsonCandidates(html)) {
-    final found = _extractFromJsonText(jsonText);
+    final found = _extractFromJsonText(jsonText, targetAwemeId: targetAwemeId);
     if (found != null) return found;
   }
   final meta = _extractMetaVideo(html);
   if (meta != null) return meta;
   final tag = _extractVideoTag(html);
   if (tag != null) return tag;
-  return _extractByRegex(html);
+  return _extractByRegex(html, targetAwemeId: targetAwemeId);
 }
 
-DouyinVideo? _extractFromJsonText(String text) {
+DouyinVideo? _extractFromJsonText(String text, {String? targetAwemeId}) {
   try {
-    return _findVideoInJson(jsonDecode(text));
+    final videos = <DouyinVideo>[];
+    _collectVideosInJson(jsonDecode(text), videos);
+    return _pickBoundVideo(videos, targetAwemeId);
   } catch (_) {
     return null;
   }
+}
+
+/// 在收集到的候选作品里按 aweme_id 绑定挑选（纯函数）：
+/// - 目标未知：取第一个（旧行为）；
+/// - 目标已知且有 id 精确匹配的：取匹配者，哪怕它不在
+///   第一位（推荐位作品常排在目标前面）；
+/// - 目标已知、候选 id 全部已知但无一匹配：返回 null，
+///   绝不拿别的作品冒充（调用方继续下一策略/转交后端）；
+/// - 目标已知、候选 id 全未知（旧页面形态不给 id）：
+///   取第一个，不因缺字段把能播的打死。
+DouyinVideo? _pickBoundVideo(List<DouyinVideo> videos, String? targetAwemeId) {
+  if (videos.isEmpty) return null;
+  if (targetAwemeId == null || targetAwemeId.isEmpty) return videos.first;
+  for (final v in videos) {
+    if (v.awemeId == targetAwemeId) return v;
+  }
+  if (videos.any((v) => v.awemeId.isNotEmpty)) return null;
+  return videos.first;
 }
 
 Iterable<String> _embeddedJsonCandidates(String html) sync* {
@@ -577,11 +619,25 @@ int _balancedJsonEnd(String s, int start) {
   return -1;
 }
 
-/// 在任意嵌套 JSON 里找视频对象：含 video.play_addr.url_list 的节点
-/// （含 aweme_detail 包装，靠递归覆盖）。候选收集顺序：
-/// bit_rate 高档在前，其次 play_addr / play_addr_h264；
-/// download_addr 单独垫底。标题取同级 desc。
-DouyinVideo? _findVideoInJson(dynamic node) {
+/// 节点自带的 aweme_id（纯函数）：字符串或数字形态都认，
+/// 只认 aweme_id/awemeId 键，不拿泛化的 id 猜。
+String _awemeIdOf(Map<dynamic, dynamic> node) {
+  final v = node['aweme_id'] ?? node['awemeId'];
+  if (v is String) return v.trim();
+  if (v is num) return '${v.toInt()}';
+  return '';
+}
+
+/// 在任意嵌套 JSON 里收集全部视频对象：含
+/// video.play_addr.url_list 的节点（含 aweme_detail 包装，
+/// 靠递归覆盖）。不再找到第一个就停——页面里推荐位作品
+/// 常排在目标前面，必须收集全了再按 aweme_id 绑定挑选
+/// （_pickBoundVideo）。单个作品的候选收集顺序：bit_rate
+/// 高档在前，其次 play_addr / play_addr_h264；
+/// download_addr 单独垫底。标题取同级 desc，aweme_id
+/// 取同级 aweme_id。同地址重复节点（包装层重复）去重。
+void _collectVideosInJson(dynamic node, List<DouyinVideo> out) {
+  if (out.length >= 50) return; // 防病态页面无限收集
   if (node is Map) {
     final video = node['video'];
     if (video is Map) {
@@ -605,24 +661,26 @@ DouyinVideo? _findVideoInJson(dynamic node) {
       _collectUrls(video['download_addr'], download);
       if (primary.isNotEmpty || download.isNotEmpty) {
         final desc = node['desc'];
-        return DouyinVideo(
+        final candidate = DouyinVideo(
           candidates: orderDouyinCandidates(primary, download),
           exposedUrls: {...primary, ...download},
           title: desc is String ? desc.trim() : '',
+          awemeId: _awemeIdOf(node),
         );
+        final duplicate = out.any((v) =>
+            v.candidates.first == candidate.candidates.first &&
+            v.awemeId == candidate.awemeId);
+        if (!duplicate) out.add(candidate);
       }
     }
     for (final v in node.values) {
-      final found = _findVideoInJson(v);
-      if (found != null) return found;
+      _collectVideosInJson(v, out);
     }
   } else if (node is List) {
     for (final v in node) {
-      final found = _findVideoInJson(v);
-      if (found != null) return found;
+      _collectVideosInJson(v, out);
     }
   }
-  return null;
 }
 
 void _collectUrls(dynamic addr, List<String> out) {
@@ -679,11 +737,26 @@ DouyinVideo? _extractVideoTag(String html) {
 
 /// 正则兜底：依次找 play_addr / play_addr_h264 / download_addr
 /// 后的第一个 http 地址（download 垫底，与 JSON 路径一致）。
-DouyinVideo? _extractByRegex(String html) {
+/// 目标 aweme_id 已知时只在该 id 出现位置之后的窗口内找
+/// （同一作品节点内 aweme_id 在 video 之前），页面里只有
+/// 别的作品的 id 时返回 null，不抓错视频。
+DouyinVideo? _extractByRegex(String html, {String? targetAwemeId}) {
+  var scope = html;
+  if (targetAwemeId != null && targetAwemeId.isNotEmpty) {
+    final idx = html.indexOf(targetAwemeId);
+    if (idx < 0) {
+      if (html.contains('"aweme_id"') || html.contains('"awemeId"')) {
+        return null;
+      }
+    } else {
+      final end = idx + 20000 < html.length ? idx + 20000 : html.length;
+      scope = html.substring(idx, end);
+    }
+  }
   for (final key in ['play_addr', 'play_addr_h264', 'download_addr']) {
     final m = RegExp(
       '"$key"\\s*:\\s*\\{[^}]*"url_list"\\s*:\\s*\\[\\s*"([^"]+)"',
-    ).firstMatch(html);
+    ).firstMatch(scope);
     if (m == null) continue;
     final url = _unescapeUrl(m.group(1)!);
     if (!url.startsWith('http')) continue;
