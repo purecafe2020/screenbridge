@@ -98,14 +98,15 @@ class YoutubeResolver implements StreamResolver {
       final stream = outcome.stream;
       if (stream != null) {
         candidates.add(stream);
-        // 拿到 360p 以上合成流就够播，不再逐个客户端耗时间；
-        // 只有低清合成流或合流配对时继续试，合成流优先于合流。
-        // 合成流自带声音，备选由同响应配对/已收集候选兜底。
+        // 只有 ≥720p 合成流才够停：ANDROID 的 360p 合成流
+        // (itag18) 曾触发提前停止，IOS 的高清可下载配对根本
+        // 没机会收集，用户只剩 360p/外挂失败 (2026-12-14
+        // VM 实测复现收集逻辑)。360p 不是可接受终点。
         final bestMuxed = candidates
             .where((s) => !s.isPair && !s.isHlsManifest)
             .fold<YoutubeStream?>(
                 null, (a, s) => a == null || s.height > a.height ? s : a);
-        if (bestMuxed != null && bestMuxed.height >= 360) break;
+        if (bestMuxed != null && bestMuxed.height >= 720) break;
         // 可下载客户端（VISIONOS/IOS/WEB_EMBEDDED）拿到
         // ≥720p 合流配对就够了：继续收集只会让 ANDROID 的
         // 1080p 配对按清晰度胜出，而 ANDROID 签发地址整下
@@ -119,9 +120,10 @@ class YoutubeResolver implements StreamResolver {
       }
       clientFailures
           .add((client: client.clientName, message: outcome.failureMessage));
-      // 明确不可播（已删除/私密等 ERROR）换客户端也不会变，
-      // 直接停；登录墙/无可用流则继续换客户端试。
-      if (outcome.failureKind == YoutubeFailureKind.unavailable) break;
+      // ERROR/unavailable 也继续换客户端：该状态是客户端相关
+      // 的（VM 实测 WEB_EMBEDDED 对可播视频报 unavailable，
+      // VISIONOS/ANDROID 正常），首个客户端报 ERROR 就停会
+      // 把后面能播的客户端全放弃。全部失败才报错。
     }
     final selection = selectYoutubePlaybackCandidates(candidates);
     if (selection != null) {
@@ -329,17 +331,19 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
       bestMuxed = s;
     }
   }
-  // 首选顺序：非清单合成流 ≥360p（音画合一最稳）→ 合流配对
-  // ≥360p（下载合并，声音必然在）→ HLS 清单 → 低清配对/合成。
-  // HLS 名义 720p 不再压过配对：清单 avformat_open 失败时
-  // 备选链要等看门狗走完才触发，用户看到的是黑屏失败。
+  // 首选顺序：非清单合成流 ≥720p → 合流配对 ≥360p →
+  // 合成流 ≥360p → HLS 清单 → 低清。360p 合成流不再压过
+  // 高清配对：360p 对下载/分发没有意义（用户原话），
+  // 高清配对下载合并才是主路，360 只作最后兜底。
   final nonHlsMuxed =
       (bestMuxed != null && !bestMuxed.isHlsManifest) ? bestMuxed : null;
-  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
+  final primary = (nonHlsMuxed != null && nonHlsMuxed.height >= 720)
       ? nonHlsMuxed
       : (bestPair != null && bestPair.height >= 360)
           ? bestPair
-          : (bestMuxed ?? bestPair)!;
+          : (nonHlsMuxed != null && nonHlsMuxed.height >= 360)
+              ? nonHlsMuxed
+              : (bestMuxed ?? bestPair)!;
   YoutubeStream? fallback;
   if (primary.fallbackUrl.isNotEmpty &&
       (primary.fallbackUrl != primary.url ||

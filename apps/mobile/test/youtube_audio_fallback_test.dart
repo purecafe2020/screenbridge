@@ -406,10 +406,10 @@ void main() {
         clientName: 'ANDROID',
       );
       final sel = selectYoutubePlaybackCandidates([pairA, muxedB])!;
-      // ≥360 合成流仍优先（既有规则）
-      expect(sel.primary.url, 'https://e/muxed.mp4');
-      // 跨 UA 配对不能作备选（UA 不符必 403），走换客户端重解析
-      expect(sel.fallback, isNull);
+      // 高清配对压过 360p 合成流（360p 无意义，2026-12-14）
+      expect(sel.primary.url, 'https://e/v1.mp4');
+      // 备选取首选自带同 UA 备选声音，跨 UA 合成流不塞频道
+      expect(sel.fallback!.audioUrl, 'https://e/a1.webm');
 
       final sel2 = selectYoutubePlaybackCandidates([pairA])!;
       expect(sel2.primary.url, 'https://e/v1.mp4');
