@@ -120,6 +120,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 声音警告常驻状态区：位置推进改写「正在播放」时也要带上，
   // 不能警告一闪而过又变回静默无声。
   String _audioWarning = '';
+  // 直播 stall 看门狗状态（重连中/已放弃/已恢复）：独立
+  // 状态行常驻呈现，不被「正在播放」等文案覆盖，恢复后
+  // 由播放器流清零（缺陷 1 的 UI 接线）。
+  String _stallStatus = '';
   final Set<PlaybackVariant> _variantsTried = {};
   // 自动修复阶梯：失败分类 -> 修正选项重试，最多 3 次
   final Set<RepairAction> _repairTried = {};
@@ -293,6 +297,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 播放器错误：不再黑屏沉默。未开始播放时先自动回退备选地址，
     // 再不行重新解析一次拿新地址；都失败把诊断写进状态栏。
     _subs.add(p.errorStream.listen(_onPlayerError));
+    // 直播卡顿看门狗：重连/放弃/恢复如实进状态区，
+    // 不能让用户对着冻结画面猜（缺陷 1）。
+    _subs.add(p.stallStatusStream.listen((s) {
+      if (!mounted || s == _stallStatus) return;
+      setState(() => _stallStatus = s);
+    }));
     _subs.add(p.bufferingStream.listen((b) {
       if (!mounted) return;
       setState(() => _buffering = b);
@@ -670,6 +680,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _fallbackStage = PlaybackFallbackStage.primary;
       }
       _audioWarning = '';
+      _stallStatus = ''; // 换频道/重试：旧频道的重连状态不带过来
       if (!keepRecovery) {
         _fallbackTried = false;
         _reResolveTried = false;
@@ -749,8 +760,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 不拖垮播放。本地合并产物/本机代理不探。
       var overrides = _repairOverrides;
       if (shouldProbePlaybackUrl(playUrl)) {
+        // variant 必须与随后 open 的形态一致（缺陷 8）：
+        // 403 换形态重试时探针也换出口，结论才对得上 mpv。
         final probe = await probePlaybackUrl(playUrl,
-            headers: c.headers.isEmpty ? null : c.headers);
+            headers: c.headers.isEmpty ? null : c.headers, variant: variant);
         if (!mounted) return;
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
@@ -1104,7 +1117,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       final host = Uri.tryParse(url)?.host ?? '-';
       final logDiag =
           formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
-      final probe = await _probePlaybackUrl(url, channel?.headers);
+      final probe = await _probePlaybackUrl(url, channel?.headers,
+          variant: _player?.lastVariant ?? PlaybackVariant.normal);
       if (!mounted) return;
       setState(() {
         _playing = false;
@@ -1127,7 +1141,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             });
         final logPart =
             logDiag.isEmpty ? '' : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}';
-        _status = '$_status$logPart ${S.tr('直连探测：{probe}', {
+        _status = '$_status$logPart ${S.tr('地址探测：{probe}', {
               'probe': probe
             })}${_headerDiagSuffix()}';
       });
@@ -1136,16 +1150,19 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
   }
 
-  /// Dart 直连探测播放地址（分段请求 1KB）：区分「播放器
+  /// Dart 探测播放地址（分段请求 1KB）：区分「播放器
   /// 打不开」与「本机网络根本到不了 CDN（代理/防火墙）」。
+  /// 出口与 mpv 同源（缺陷 8）：按 [variant] 走同一代理
+  /// 决策，不再直连探一个 mpv 根本没走的出口误导诊断。
   /// 只报状态码/错误类别，不含完整签名地址。
-  Future<String> _probePlaybackUrl(
-      String url, Map<String, String>? headers) async {
+  Future<String> _probePlaybackUrl(String url, Map<String, String>? headers,
+      {PlaybackVariant variant = PlaybackVariant.normal}) async {
+    final proxyUrl = await resolvePlaybackProxy(url, variant: variant);
     // 有界 Range 与开放式 Range 各探一次：mpv/ffmpeg 用开放式
     // （bytes=0-），部分 CDN 地址只认有界请求——两者结果不同
     // 即可定位是 Range 形态问题还是头/代理问题。
     Future<String> one(String range) async {
-      final client = http.Client();
+      final client = probeHttpClient(proxyUrl);
       try {
         final req = http.Request('GET', Uri.parse(url))
           ..headers.addAll({...?headers, 'Range': range});
@@ -1678,9 +1695,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         thumb = await _player?.screenshot();
       } catch (_) {}
       if (!mounted) return;
+      // 部分交付如实报（缺陷 2）：有分段被跳过/提前收尾时
+      // 明确说已交付部分文件及缺失，不冒充完整录像。
+      final finalStats = recorder.stats;
       setState(() {
-        _status =
-            S.tr('录制完成，共 {kb} KB', {'kb': '${(_stats?.bytes ?? 0) ~/ 1024}'});
+        _stats = finalStats;
+        _status = formatRecordingDoneStatus(finalStats,
+            diagnostic: recorder.lastFailureDiagnostic);
         _resultPath = file.path;
         _previewIsVideo = true;
         if (thumb != null) _previewBytes = thumb;
@@ -1810,9 +1831,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           await _stopRecording();
           _activeScheduleId = null;
           _setWakelock(false);
+          // 部分交付如实记备注，不假装完整保存（缺陷 2）。
+          final partial = _recorder?.hasPartialFailure ?? false;
           await _updateSchedule(item.copyWith(
-              status: RecordScheduleStatus.done, note: S.tr('已按计划录制并保存')));
-          _toast(S.tr('定时录制完成：{name}', {'name': item.channelName}));
+              status: RecordScheduleStatus.done,
+              note: partial
+                  ? S.tr('已按计划录制，但部分分段缺失，交付的是部分文件（见状态栏）')
+                  : S.tr('已按计划录制并保存')));
+          _toast(partial
+              ? S.tr('定时录制部分完成（有分段缺失）：{name}', {'name': item.channelName})
+              : S.tr('定时录制完成：{name}', {'name': item.channelName}));
       }
     }
   }
@@ -2211,9 +2239,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         dialogOpen = false;
         Navigator.of(context).pop();
       }
-      // 完整下载成功才记账（取消/失败不占额度）
+      // 下载成功（取消/失败不占额度）才记账；HLS 部分
+      // 交付同样记账（文件已交付），但状态必须如实标 partial。
       await DownloadQuota.record(await file.length());
-      await _finishDownload(file);
+      final partialNote = formatPartialDeliveryNote(hlsRecorder.stats,
+          diagnostic: hlsRecorder.lastFailureDiagnostic);
+      await _finishDownload(file, partialNote: partialNote);
       if (!mounted) return;
       // 下载完直接进结果态：可继续全屏/分享/剪辑，用的是原始文件
       Uint8List? thumb;
@@ -2228,7 +2259,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _previewIsVideo = true;
         if (thumb != null) _previewBytes = thumb;
         _mediaState = _MediaState.result;
-        _status = S.tr('下载完成');
+        _status = partialNote.isEmpty
+            ? S.tr('下载完成')
+            : S.tr(
+                '下载部分完成：{note}（文件：{p}）', {'note': partialNote, 'p': file.path});
       });
     } on StreamSourceException catch (e) {
       if (!mounted) return;
@@ -2245,13 +2279,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   /// 下载收尾：视频进相册（与录像一致），其他文件留下载目录并亮路径；
   /// 自定义保存目录（注册版）同样存一份。
-  Future<void> _finishDownload(File file) async {
+  Future<void> _finishDownload(File file, {String partialNote = ''}) async {
     final ext = file.path.split('.').last.toLowerCase();
     if (ext == 'mp4' || ext == 'mov' || ext == 'mkv') {
       try {
         if (!await Gal.hasAccess()) await Gal.requestAccess();
         await Gal.putVideo(file.path, album: 'ScreenBridge');
-        _toast(S.tr('已完整保存到相册 ScreenBridge'));
+        // partial 不说「完整保存」（缺陷 2）。
+        _toast(partialNote.isEmpty
+            ? S.tr('已完整保存到相册 ScreenBridge')
+            : S.tr('部分文件已保存到相册 ScreenBridge：{note}', {'note': partialNote}));
       } catch (_) {
         _toast(S.tr('文件已保存到 {p}', {'p': file.path}));
       }
@@ -3590,15 +3627,40 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          if (_stallStatus.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.sync_problem, size: 14, color: scheme.error),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _stallStatus,
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: scheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (!compact && _stage != PlaybackStage.idle) _buildStageGuide(),
           if (!compact && _stats != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 S.tr('{seg} 段 · {kb} KB', {
-                  'seg': '${_stats!.segments}',
-                  'kb': (_stats!.bytes / 1024).toStringAsFixed(0),
-                }),
+                      'seg': '${_stats!.segments}',
+                      'kb': (_stats!.bytes / 1024).toStringAsFixed(0),
+                    }) +
+                    (_stats!.failedSegments > 0
+                        ? ' · ${S.tr('已跳过 {n} 个失败分段', {
+                                'n': '${_stats!.failedSegments}'
+                              })}'
+                        : ''),
                 maxLines: 1,
                 softWrap: false,
                 overflow: TextOverflow.ellipsis,

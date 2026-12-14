@@ -360,6 +360,37 @@ class StreamSegmentStats {
   final bool partial;
 }
 
+/// 部分交付说明（纯函数，缺陷 2 的 UI 接线）：[stats] 不
+/// 完整时如实说清已交付多少、缺了什么；完整时返回空串，
+/// 调用方照常报完成。绝不让 partial 冒充完整文件。
+String formatPartialDeliveryNote(StreamSegmentStats stats,
+    {String diagnostic = ''}) {
+  if (!stats.partial) return '';
+  final parts = <String>[
+    S.tr('已交付部分文件（{seg} 段 · {kb} KB），内容不完整', {
+      'seg': '${stats.segments}',
+      'kb': '${stats.bytes ~/ 1024}',
+    }),
+    if (stats.failedSegments > 0)
+      S.tr('跳过 {n} 个失败分段，缺失处播放会跳变', {'n': '${stats.failedSegments}'}),
+    if (stats.discontinuities > 0)
+      S.tr('源重启不连续 {n} 处', {'n': '${stats.discontinuities}'}),
+    if (diagnostic.trim().isNotEmpty) diagnostic.trim(),
+  ];
+  return parts.join('；');
+}
+
+/// 录制收尾状态文案（纯函数）：完整才说「录制完成」，
+/// 部分交付明确说「部分完成」并附缺失说明。
+String formatRecordingDoneStatus(StreamSegmentStats stats,
+    {String diagnostic = ''}) {
+  if (!stats.partial) {
+    return S.tr('录制完成，共 {kb} KB', {'kb': '${stats.bytes ~/ 1024}'});
+  }
+  return S.tr('录制部分完成：{note}',
+      {'note': formatPartialDeliveryNote(stats, diagnostic: diagnostic)});
+}
+
 /// 下一轮分段抓取计划（纯函数结果）。
 class SequencePlan {
   const SequencePlan({required this.cursor, required this.discontinuity});

@@ -999,7 +999,6 @@ class S {
     '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；配置自建解析服务后可自动转交处理。':
         'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later. A self-hosted parse service enables automatic hand-off.',
     '播放器日志：{log}': 'Player log: {log}',
-    '直连探测：{probe}': 'Direct probe: {probe}',
     '播放被服务器拒绝（403），正在改走直连重试…':
         'Server rejected playback (403); retrying with a direct connection…',
     '播放被服务器拒绝（403），正在用极简请求头重试…':
@@ -1349,6 +1348,37 @@ class S {
     '磁力链接无法解析，请确认链接完整。': 'Could not parse the magnet link; make sure it is complete.',
     '磁力任务只下载你自己粘贴的链接，下载在本机进行、文件只落本机。\n\n· 只下载你有权获取的内容，版权责任自负；\n· 本工具不提供资源搜索、索引或推荐，也不内置任何来源；\n· 做种默认分享率 1.0 或 24 小时先到为准，达到自动停止。': 'Magnet tasks only download links you paste yourself, on this device; files stay on this device.\n\n· Only download content you have the right to obtain; copyright responsibility is yours;\n· This tool provides no resource search, index or recommendations, and has no built-in sources;\n· Seeding stops automatically at a 1.0 ratio or 24 hours, whichever comes first.',
     '磁力任务中心正式可用（注册版创建、查看免费，零配置）：引擎内置本机下载、边下边播，不用自建服务器；贴你自己的磁力链接（首次合规确认，做种分享率 1.0/24 小时自动停），选文件、看进度，已完成文件进媒体库播放；网关+qBittorrent 保留为可选高级项，加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。': 'Magnet task center is live (Pro to create, free to view, zero config): the engine is built in — download on-device and stream while downloading, no server needed. Paste your own magnet link (one-time compliance confirmation; seeding auto-stops at ratio 1.0 / 24h), pick files, watch progress, play completed files from the library. Gateway + qBittorrent remains an optional advanced route; adding to streaming playlists comes later. When separate audio tracks (YouTube etc.) fail, playback tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
+    // —— 源流解析修复收尾（2026-12-14）：stall/partial/probe 文案 ——
+    '画面长时间不动': 'Picture frozen for a long time',
+    '一直缓冲不出画': 'Buffering with no picture',
+    '直播流已断开': 'Live stream disconnected',
+    '直播流中断': 'Live stream interrupted',
+    '{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…': '{r}; reconnecting to the same channel in {s}s (attempt {n}/{m})…',
+    '{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道': '{r}; {m} automatic reconnects did not recover it — please replay manually or switch channel',
+    '直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…': 'Live stream interrupted; reconnecting to the same channel (attempt {n}/{m})…',
+    '直播流自动重连失败（第 {n}/{m} 次）：{e}': 'Automatic live reconnect failed (attempt {n}/{m}): {e}',
+    '直播流已恢复播放（自动重连 {n} 次）': 'Live stream recovered (after {n} automatic reconnects)',
+    '已交付部分文件（{seg} 段 · {kb} KB），内容不完整': 'Partial file delivered ({seg} segments · {kb} KB); content is incomplete',
+    '跳过 {n} 个失败分段，缺失处播放会跳变': '{n} failed segments skipped; playback will jump at the gaps',
+    '源重启不连续 {n} 处': '{n} source-restart discontinuities',
+    '录制部分完成：{note}': 'Recording partially complete: {note}',
+    '已跳过 {n} 个失败分段': '{n} failed segments skipped',
+    '下载部分完成：{note}（文件：{p}）': 'Download partially complete: {note} (file: {p})',
+    '部分文件已保存到相册 ScreenBridge：{note}': 'Partial file saved to the ScreenBridge album: {note}',
+    '已按计划录制，但部分分段缺失，交付的是部分文件（见状态栏）': 'Recorded as scheduled, but some segments are missing — a partial file was delivered (see status area)',
+    '定时录制部分完成（有分段缺失）：{name}': 'Scheduled recording partially complete (segments missing): {name}',
+    '地址探测：{probe}': 'URL probe: {probe}',
+    '分段 {seq} 获取失败已跳过：{e}': 'Segment {seq} failed to fetch and was skipped: {e}',
+    '直播序号回退（源可能已重启），已按不连续继续录制': 'Live sequence went backwards (source may have restarted); recording continues across the discontinuity',
+    '录制没有拿到任何分段': 'Recording captured no segments',
+    '录制没有拿到任何分段：{e}': 'Recording captured no segments: {e}',
+    '获取 fMP4 初始化段失败：{e}': 'Failed to fetch the fMP4 init segment: {e}',
+    '已跳过 {n} 个分集：{parts}': 'Skipped {n} parts: {parts}',
+    '共 {total} 集，只解析前 {n} 集': '{total} parts in total; only the first {n} were parsed',
+    '播放列表过大（超过 {n} MB），已中止下载。': 'Playlist too large (over {n} MB); download aborted.',
+    '解析服务报告解析失败，没有可用直链。': 'Parser service reported a parse failure; no usable direct link.',
+    '解析服务返回内容过大（超过 {n} MB），已中止读取。': 'Parser service response too large (over {n} MB); reading aborted.',
+    '解析服务返回错误（HTTP {c}），没有可用直链。': 'Parser service returned an error (HTTP {c}); no usable direct link.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。
