@@ -177,12 +177,52 @@ def audit_workflow(gradle_ndk):
         and "retrying once" in step_text,
     )
 
-    # The audit itself must run fail-fast in both jobs.
-    audit_steps = text.count("scripts/audit-build.py")
+    # The audit itself must run fail-fast in both jobs: exactly
+    # one audit step per job (count exact, not at-least).
+    audit_steps = text.count("- name: Build audit (preflight)")
+    audit_runs = len(re.findall(r"run: python3? scripts/audit-build\.py", text))
     check(
-        "release.yml: audit-build.py wired into both jobs",
-        audit_steps >= 2,
-        f"mentions={audit_steps}",
+        "release.yml: audit-build.py wired into both jobs (exact count)",
+        audit_steps == 2 and audit_runs == 2,
+        f"steps={audit_steps} runs={audit_runs}",
+    )
+
+    # Flutter version parity: Windows manual zip vs Android
+    # flutter-action pin must be the same version.
+    win_flutter = re.search(r"flutter_windows_([\d.]+)-stable\.zip", text)
+    android_flutter = re.search(r"flutter-version:\s*'([\d.]+)'", text)
+    check(
+        "release.yml: flutter version parity windows/android",
+        win_flutter is not None
+        and android_flutter is not None
+        and win_flutter.group(1) == android_flutter.group(1),
+        f"win={win_flutter.group(1) if win_flutter else None} "
+        f"android={android_flutter.group(1) if android_flutter else None}",
+    )
+
+    # Semver tag validation + stamp verification in both jobs.
+    check(
+        "release.yml: semver tag validation in both jobs",
+        text.count("- name: Validate semver tag") == 2
+        and "is not semver vX.Y.Z" in text,
+    )
+    check(
+        "release.yml: stamp verification grep in both jobs",
+        text.count("stamp verification failed: pubspec.yaml") == 2
+        and text.count("stamp verification failed: version.dart") == 2,
+    )
+
+    # Artifact hard gates: cacert / libmpv / exe must ship.
+    check(
+        "release.yml: Windows bundle fails if exe/cacert/libmpv missing",
+        "::error::exe missing from Windows bundle" in text
+        and "::error::cacert.pem missing from Windows bundle" in text
+        and "::error::libmpv dll missing from Windows bundle" in text,
+    )
+    check(
+        "release.yml: APK fails if cacert/libmpv missing",
+        "::error::cacert.pem missing from APK" in text
+        and "::error::libmpv.so missing from APK" in text,
     )
 
     # Magnet engine must be in the shipped artifact, not just built:
@@ -442,6 +482,15 @@ def audit_version():
     if not m:
         return
     pub = tuple(int(g) for g in m.groups())
+
+    version_dart = read(ROOT / "apps/mobile/lib/core/version.dart")
+    vm = re.search(r"appVersion = '(\d+)\.(\d+)\.(\d+)'", version_dart)
+    check(
+        "version.dart appVersion in sync with pubspec version",
+        vm is not None and tuple(int(g) for g in vm.groups()) == pub,
+        f"pubspec={'.'.join(map(str, pub))} "
+        f"version.dart={vm.group(0) if vm else 'missing'}",
+    )
 
     changelog = read(CHANGELOG)
     # Top entry = first '## ' section; CI stamps pubspec from the tag,

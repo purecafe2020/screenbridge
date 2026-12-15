@@ -238,7 +238,8 @@ void main() {
     test('isTlsCertError 不误伤普通错误', () {
       expect(isTlsCertError('HTTP error 403 Forbidden'), isFalse);
       expect(isTlsCertError('Connection timed out'), isFalse);
-      expect(isTlsCertError('SSL handshake failed'), isTrue);
+      // P1: 裸 handshake 不再触发跳过证书校验
+      expect(isTlsCertError('SSL handshake failed'), isFalse);
     });
     test('未知错误保留原文截断', () {
       final msg =

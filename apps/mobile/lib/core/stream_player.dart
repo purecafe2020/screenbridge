@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'l10n.dart';
+import 'parse_diagnostics.dart';
 import 'playback_probe.dart';
 import 'range_proxy.dart';
 import 'tls_ca.dart';
@@ -24,6 +25,7 @@ export 'playback_probe.dart'
         detectSystemProxyCached,
         domesticCdnHostSuffixes,
         isDomesticCdnHost,
+        isTlsCertError,
         normalizeMpvProxy,
         parseProxyFromEnv,
         parseWindowsProxyServer,
@@ -179,6 +181,7 @@ class StreamPlayer {
     final variant = request.variant;
     final overrides = request.overrides;
     final gen = ++_openGen;
+    _recentLogs.clear(); // 日志环按 open 清空：诊断不串上一频道
     lastVariant = variant;
     final egressProxy = await _applyNetworkProperties(url, variant);
     await _applyTlsProperties(tlsVerify);
@@ -228,6 +231,9 @@ class StreamPlayer {
           .register(audioUrl, merged, proxyUrl: egressProxy);
     }
     _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
+    // 代次守卫：属性/代理注册期间用户已切台，旧 open 不得
+    // 再把旧地址塞给播放器覆盖新频道。
+    if (gen != _openGen) return false;
     await player.open(
         Media(playUrl, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
@@ -608,6 +614,7 @@ class StreamPlayer {
       now: _clock.elapsed,
       position: state.position,
       playing: state.playing && !_userPaused,
+      userPaused: _userPaused,
       buffering: state.buffering,
       // 只守直播：点播卡顿重开会丢进度，归 UI 回退阶梯；
       // 本地文件不重连。时长未知（0）即直播（isLiveDuration）。
@@ -992,16 +999,8 @@ bool isFormatError(String error) {
       e.contains('invalid data found');
 }
 
-/// 是否 TLS 证书校验类错误（纯函数）：UI 据此决定是否做
-/// 「仅本次跳过证书校验」的兜底重试。
-bool isTlsCertError(String error) {
-  if (isFormatError(error)) return false;
-  final e = error.toLowerCase();
-  if (e.contains('certificate')) return true;
-  final tls = e.contains('tls') || e.contains('ssl');
-  return tls &&
-      (e.contains('verif') || e.contains('handshake') || e.contains('failed'));
-}
+/// isTlsCertError 定义在 playback_probe.dart（与修复阶梯
+/// 分类器同一窄判定），此处经 export 转出。
 
 /// 播放失败诊断（纯函数）：把 mpv 错误原文归类成用户能截图反馈的
 /// 一行——原因类别 + 频道类型 + 地址主机 + 错误原文（截断）。
@@ -1051,6 +1050,29 @@ String formatPlaybackError(
     'raw': clipped,
   });
 }
+
+/// 缓冲是否在增长（纯函数）：看门狗只认增长不认水位——
+/// buffered/pct 卡在非零水位不动说明连接已死，旧判定
+/// 把它当「在推进」永不降级（P1）。
+bool bufferingGrew({
+  required Duration prevBuffered,
+  required Duration buffered,
+  required double prevPct,
+  required double pct,
+}) =>
+    buffered > prevBuffered + const Duration(milliseconds: 250) ||
+    pct > prevPct + 0.5;
+
+/// 失败横幅是否应清除（纯函数）：位置真实推进即清，
+/// 不看 awaiting/advanced 等其它标志——横幅挂着而画面
+/// 在播是最误导的状态（P1）。
+bool shouldClearFailureBanner({
+  required bool bannerShown,
+  required Duration prevPosition,
+  required Duration position,
+}) =>
+    bannerShown &&
+    position > prevPosition + const Duration(milliseconds: 250);
 
 /// 播放看门狗回退阶段：出画失败时依次降级，绝不无限转圈。
 enum PlaybackFallbackStage {
@@ -1115,12 +1137,14 @@ Map<String, String> playbackNetworkProperties({String? proxy}) => {
 
 /// 把日志行里的完整 URL 脱敏成 scheme://host（纯函数）：
 /// 签名参数不进截图诊断。
-String redactUrlsInLog(String line) =>
-    line.replaceAllMapped(RegExp(r'https?://[^\s]+'), (m) {
-      final uri = Uri.tryParse(m.group(0)!);
-      if (uri == null || uri.host.isEmpty) return 'https://…';
-      return '${uri.scheme}://${uri.host}/…';
-    });
+String redactUrlsInLog(String line) => redactSecrets(
+      line.replaceAllMapped(RegExp(r'https?://[^\s]+'), (m) {
+        final uri = Uri.tryParse(m.group(0)!);
+        if (uri == null || uri.host.isEmpty) return 'https://…';
+        final port = uri.hasPort ? ':${uri.port}' : '';
+        return '${uri.scheme}://${uri.host}$port/…';
+      }),
+    );
 
 /// mpv 日志诊断摘要（纯函数）：取最近的 error/warn 行，
 /// 脱敏、截断，最多 [maxLines] 行；无可用行返回空串。
@@ -1270,6 +1294,7 @@ class StallSample {
     required this.isLive,
     this.error,
     this.ended = false,
+    this.userPaused = false,
   });
   final Duration now;
   final Duration position;
@@ -1278,6 +1303,10 @@ class StallSample {
   final bool playing;
   final bool buffering;
   final bool isLive;
+
+  /// 用户主动暂停：与报错后 playing=false 区分，看门狗
+  /// 在用户暂停时不重连，报错停播时仍要处理（P1）。
+  final bool userPaused;
 
   /// 本次采样携带的 mpv 错误（事件型，非每秒重复传）。
   final String? error;
@@ -1392,6 +1421,19 @@ class StallWatchdog {
     const none = StallDecision(StallActionKind.none);
     // 点播/暂停/本地文件：不守，且刷新基线免得恢复播放
     // 瞬间被旧时间戳误判卡顿。
+    // 已出画后报错/EOF 即使 playing 已变 false（mpv 报错
+    // 后停播）也要触发重连；用户主动暂停除外（P1）。
+    if (s.isLive &&
+        !s.userPaused &&
+        _established &&
+        s.now >= _suppressUntil &&
+        ((s.error != null && s.error!.trim().isNotEmpty) || s.ended)) {
+      return _trigger(
+          s.now,
+          s.ended && (s.error == null || s.error!.trim().isEmpty)
+              ? StallReason.streamEnded
+              : StallReason.playerError);
+    }
     if (!s.isLive || !s.playing) {
       _lastPosition = s.position;
       _lastAdvanceAt = s.now;

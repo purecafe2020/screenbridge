@@ -413,6 +413,9 @@ class LivePushSession {
   }
 
   static String _friendly(Object e) {
+    if (e is HandshakeException || e is TlsException) {
+      return friendlyRtmpConnectError(e, secure: true);
+    }
     if (e is RtmpTargetException) return e.message;
     if (e is StreamSourceException) return e.message;
     if (e is AdbException) return e.message;

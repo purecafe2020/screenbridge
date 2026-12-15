@@ -180,7 +180,21 @@ DateTime? streamExpiryOf(List<StreamChannel> channels) {
       final uri = Uri.tryParse(raw);
       if (uri == null) continue;
       uri.queryParametersAll.forEach((name, values) {
-        if (!_expiryParams.contains(name.toLowerCase())) return;
+        final lower = name.toLowerCase();
+        // fbcdn 签名地址过期在 oe=（十六进制 epoch 秒）
+        if (lower == 'oe') {
+          for (final value in values) {
+            final secs = int.tryParse(value.trim(), radix: 16);
+            if (secs == null) continue;
+            final expiry = _parseEpoch('$secs');
+            if (expiry != null &&
+                (earliest == null || expiry.isBefore(earliest!))) {
+              earliest = expiry;
+            }
+          }
+          return;
+        }
+        if (!_expiryParams.contains(lower)) return;
         for (final value in values) {
           final expiry = _parseEpoch(value);
           if (expiry == null) continue;
@@ -515,6 +529,8 @@ class _CacheEntry {
     final storedAt = raw['storedAt'];
     return _CacheEntry(
       key: key,
+      diagnostics:
+          raw['diagnostics'] is String ? raw['diagnostics'] as String : '',
       sourceUrl: raw['sourceUrl'] is String ? raw['sourceUrl'] as String : '',
       storedAtMs: storedAt is num ? storedAt.toInt() : 0,
       expiresAtMs: expiresAt.toInt(),

@@ -81,6 +81,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   StreamSegmentStats? _stats;
   String _status = '';
   final ParseDiagnostics _diag = ParseDiagnostics();
+  int _parseGen = 0; // 解析代次：旧解析结果不覆盖新输入
+  int _selectGen = 0; // 选频道代次：旧 open 流程不覆盖新频道
+  Duration _watchdogPrevBuffered = Duration.zero;
+  double _watchdogPrevPct = 0;
+  Duration _bannerPrevPosition = Duration.zero;
   final Map<String, ChannelHealthStatus> _health = {};
   bool _healthChecking = false;
 
@@ -278,9 +283,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }));
     _subs.add(p.positionStream.listen((pos) {
       if (pos > Duration.zero) _playbackStarted = true;
-      // 失败横幅清除：画面已在推进就不能还挂着「播放失败」
+      // 失败横幅清除：位置真实推进即清，不看其它标志
       // （真机 GB News 正常播、横幅却报 external file 失败）。
-      if (_failureBannerShown && pos > const Duration(milliseconds: 500)) {
+      final bannerPrev = _bannerPrevPosition;
+      _bannerPrevPosition = pos;
+      if (shouldClearFailureBanner(
+          bannerShown: _failureBannerShown,
+          prevPosition: bannerPrev,
+          position: pos)) {
         _failureBannerShown = false;
         if (mounted) {
           final name = _selected?.name ?? '';
@@ -553,6 +563,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ];
 
   Future<void> _parse({bool afterYuanbaoLogin = false}) async {
+    final gen = ++_parseGen;
+    bool stale() => gen != _parseGen || !mounted;
+    // 诊断在入口就清：早期返回（非法地址/DRM 引导/免费
+    // 门控）也不能带着上一轮日志误导复制诊断（P1）。
+    _diag.clear();
     // 磁力链接自动识别：转到磁力任务中心走添加流程
     // （合规确认与注册版门控在任务中心内，不在此绕过）。
     final magnet = extractMagnetLink(_urlCtrl.text);
@@ -567,6 +582,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     final url = extractFirstUrl(_urlCtrl.text);
     if (url != _urlCtrl.text.trim()) _urlCtrl.text = url;
     if (!url.startsWith('http')) {
+      _diag.log('parse-rejected', 'not http url');
       _toast(S.tr('请输入 http:// 或 https:// 开头的地址'));
       return;
     }
@@ -574,6 +590,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // Netflix）：不认领解析、不绕 DRM 与地区限制，如实引导。
     final guideOnly = guideOnlyPlatformFor(url);
     if (guideOnly != null) {
+      _diag.logUrl('parse-guide-only', url, guideOnly);
       setState(() {
         _stage = PlaybackStage.failed;
         _status = S.tr(
@@ -589,6 +606,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         : (resolver is CloudDiskStreamResolver ? 2 : 1);
     // 平台/网盘直链属注册版来源（免费版弹升级引导）
     if (License.sourceNeedsPro(_autoKind) && !License.isPro) {
+      _diag.log('parse-pro-gate', 'kind=$_autoKind');
       _showUpgradeDialog();
       return;
     }
@@ -615,11 +633,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _variantsTried.clear();
     });
     try {
-      _diag.clear();
       _diag.logUrl('parse', url, 'resolver=${resolver.runtimeType}');
       // 解析缓存：成功结果按规范化 URL 缓存（TTL 尊重直链
       // 过期），重播/重试/回访不重复解析；失败/403 时失效。
       final cached = await ResolvedStreamCache.instance.get(url);
+      if (stale()) return;
       final ResolvedStream resolved;
       if (cached != null && cached.channels.isNotEmpty) {
         _diag.log('parse-cache', 'hit channels=${cached.channels.length}');
@@ -629,6 +647,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             diagnostics: cached.diagnostics);
       } else {
         resolved = await resolver.resolve(url);
+        if (stale()) return;
         if (resolved.channels.isNotEmpty) {
           await ResolvedStreamCache.instance.put(
               url,
@@ -643,10 +662,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (resolved.diagnostics.isNotEmpty) {
         _diag.log('parse-diagnostics', resolved.diagnostics);
       }
-      if (!mounted) return;
+      if (stale()) return;
       // 解析成功，地址存入历史（免费+注册都有）
       await UrlHistory.add(url);
-      if (!mounted) return;
+      if (stale()) return;
       setState(() {
         _channels = resolved.channels;
         _parsing = false;
@@ -660,33 +679,32 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 '解析成功，共 {n} 个频道，点一个开始播放', {'n': '${resolved.channels.length}'});
       });
     } on YuanbaoLoginRequiredException catch (e) {
-      // 视频号解析需要用户自己的元宝登录态：弹说明去官方页登录，
-      // 登录完成自动重试一次；取消则如实显示原因。
-      if (!mounted) return;
+      _diag.log('parse-failed', 'yuanbao-login-required ${e.message}');
+      if (stale()) return;
       setState(() {
         _parsing = false;
         _stage = PlaybackStage.failed;
         _status = S.tr('解析失败：{m}', {'m': e.message});
       });
-      if (!afterYuanbaoLogin) {
+      if (!afterYuanbaoLogin && mounted) {
         final ok = await YuanbaoLoginPage.show(context);
         if (ok && mounted) await _parse(afterYuanbaoLogin: true);
       }
     } on StreamSourceException catch (e) {
-      if (!mounted) return;
+      _diag.log('parse-failed', e.message);
+      if (stale()) return;
       setState(() {
         _parsing = false;
         _stage = PlaybackStage.failed;
         _status = S.tr('解析失败：{m}', {'m': e.message});
       });
-      _diag.log('parse-failed', e.message);
     } catch (e) {
-      if (!mounted) return;
+      _diag.log('parse-failed', '$e');
+      if (stale()) return;
       setState(() {
         _parsing = false;
         _stage = PlaybackStage.failed;
         _status = S.tr('解析失败：{e}', {'e': '$e'});
-      _diag.log('parse-failed', '$e');
       });
     }
   }
@@ -724,6 +742,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _recordHistory(); // 先存旧频道断点
     final player = _player;
     if (player == null) return;
+    final gen = ++_selectGen;
+    bool stale() => gen != _selectGen || !mounted;
+    _watchdogPrevBuffered = Duration.zero;
+    _watchdogPrevPct = 0;
+    _bannerPrevPosition = Duration.zero;
     final url = c.url.isEmpty ? _urlCtrl.text.trim() : c.url;
     setState(() {
       _selected = c;
@@ -781,7 +804,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (playAudioUrl.isEmpty && isHlsPlaylistUrl(url)) {
         final probe =
             await probeSeparateAudioSelection(url, headers: c.headers);
-        if (!mounted) return;
+        if (stale()) return;
+        _diag.log('separate-audio-probe',
+            'stage=${probe.stage} ${probe.diagnostic}');
         final selection = probe.selection;
         if (probe.stage == SeparateAudioProbeStage.separateAudio &&
             selection != null) {
@@ -824,7 +849,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         // 403 换形态重试时探针也换出口，结论才对得上 mpv。
         final probe = await probePlaybackUrl(playUrl,
             headers: c.headers.isEmpty ? null : c.headers, variant: variant);
-        if (!mounted) return;
+        if (stale()) return;
+        _diag.log('playback-probe', probe.summary);
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
               .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
@@ -847,7 +873,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         overrides: overrides,
       );
       await player.play();
-      if (!mounted) return;
+      if (stale()) return;
+      _diag.log('player-open',
+          'variant=${player.lastVariant} proxy=${player.lastProxyDescription} '
+          'headers=${player.lastHeaderNames} '
+          'audioPreset=${player.lastAudioPresetDiagnostic} '
+          'audioAttach=${player.lastAudioAttachDiagnostic} audioOk=$audioOk');
       // 音轨挂载失败备选链（绝不静默无声）：直连重试（代理
       // 出口被拒时）→ 备选地址（另一声音格式/带声音合成流）
       // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实
@@ -894,7 +925,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           try {
             final resolved = await const YoutubeResolver()
                 .resolveAlternateClient(source, clientName);
-            if (!mounted) return;
+            if (stale()) return;
             if (resolved.channels.isNotEmpty) {
               setState(() => _channels = resolved.channels);
               // 新候选自带备选声音格式，允许再试一级备选地址
@@ -920,7 +951,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           });
           final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl,
               alternateAudioUrl: alternateAudioUrl);
-          if (!mounted) return;
+          if (stale()) return;
           if (merged.path != null) {
             await _selectChannel(
                 c.copyWith(url: merged.path!, audioUrl: ''),
@@ -940,7 +971,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _recovering = true;
           try {
             final resolved = await const RemoteParserResolver().resolve(source);
-            if (!mounted) return;
+            if (stale()) return;
             if (resolved.channels.isNotEmpty) {
               setState(() => _channels = resolved.channels);
               _fallbackTried = false;
@@ -958,6 +989,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 声音最终状态如实呈现并常驻：合并失败但外挂挂载成功
       // 也要说明走的是哪条路；全部失败明确说现在只有画面。
       if (!audioOk && playAudioUrl.isNotEmpty) {
+        _diag.log('audio-terminal-failure', failureDetail);
         _audioWarning = S.tr(
             '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端{backend}；'
             '请重新解析这条链接，或配置自建解析服务后自动转交处理。',
@@ -1002,9 +1034,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         }
       }
     } catch (e) {
+      _diag.log('select-terminal-failure', '$e');
+      if (stale()) return;
       _watchdogTimer?.cancel();
       _awaitingFirstFrame = false;
-      if (!mounted) return;
       setState(() {
         _playing = false;
         _stage = PlaybackStage.failed;
@@ -1093,13 +1126,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       final started = _openStartedAt;
       if (started == null) return;
       final source = extractFirstUrl(_urlCtrl.text);
+      // 缓冲只认增长不认水位：卡在非零水位不动 = 连接已死
+      final grew = bufferingGrew(
+        prevBuffered: _watchdogPrevBuffered,
+        buffered: _buffered,
+        prevPct: _watchdogPrevPct,
+        pct: _bufferingPct,
+      );
+      _watchdogPrevBuffered = _buffered;
+      _watchdogPrevPct = _bufferingPct;
       final next = watchdogNextStage(
         stage: _fallbackStage,
         elapsed: DateTime.now().difference(started),
         positionAdvanced: _positionAdvanced,
         canLowerQuality: const YoutubeResolver().canHandle(source),
         backendConfigured: ParseBackend.configured,
-        bufferingProgress: _buffered > Duration.zero || _bufferingPct > 0,
+        bufferingProgress: grew,
       );
       if (next == null) return;
       _watchdogTimer?.cancel();
@@ -1205,6 +1247,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
       final probe = await _probePlaybackUrl(url, channel?.headers,
           variant: _player?.lastVariant ?? PlaybackVariant.normal);
+      _diag.log('watchdog-giveup', 'log=$logDiag probe=$probe');
       if (!mounted) return;
       setState(() {
         _playing = false;
@@ -1291,7 +1334,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
       // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
       // 位置继续推进时自动清除（见位置监听）。
-      if (isExternalAudioError(error)) return;
+      if (isExternalAudioError(error)) {
+        // 画面在播但声音轨报错：常驻警告，不能静默无声
+        if (_audioWarning.isEmpty) {
+          _audioWarning = S.tr('声音轨加载失败，现在可能只有画面；诊断见复制日志。');
+          if (mounted) {
+            setState(() => _status = '$_status $_audioWarning');
+          }
+        }
+        return;
+      }
       _failureBannerShown = true;
       setState(() => _status = formatPlaybackError(error,
           url: url,
@@ -1411,6 +1463,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (!mounted) return;
     }
     final logDiag = formatMpvLogDiagnostic(_player?.recentLogLines ?? const []);
+    _diag.log('player-terminal-failure', '$error log=$logDiag');
     setState(() {
       _playing = false;
       _stage = PlaybackStage.failed;
@@ -3747,8 +3800,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 icon: const Icon(Icons.copy_all_outlined, size: 14),
                 label: Text(S.tr('复制诊断日志')),
                 onPressed: () async {
-                  _diag.log('player',
-                      'variant=${_player?.lastVariant} proxy=${_player?.lastProxyDescription} headers=${_player?.lastHeaderNames} audio=${_player?.lastAudioAttachDiagnostic}');
+                  // player 行在 open 时已记（player-open），
+                  // 复制时不再追加，重复复制不堆重复行。
                   await Clipboard.setData(ClipboardData(
                       text: _diag.format(
                     platform: Platform.operatingSystem,

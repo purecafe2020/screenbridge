@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'web_page.dart';
 import 'hls_recorder.dart';
 import 'l10n.dart';
+import 'playback_probe.dart' show cappedRangeGetStatus;
 import 'stream_resolver.dart';
 
 /// 抖音解析器：App 内 WebView 打开用户粘贴的分享链接，页面自己的
@@ -65,6 +66,7 @@ class DouyinResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    await refreshEgressBeforeResolve();
     try {
       return await _resolveInApp(url);
     } on _DouyinFailure catch (e) {
@@ -78,6 +80,10 @@ class DouyinResolver implements StreamResolver {
       return resolveViaBackendOrThrow(url.trim(), e);
     } on StreamSourceException catch (e) {
       return resolveViaBackendOrThrow(url.trim(), e);
+    } catch (e) {
+      // 畸形页面数据/类型转换意外：转交后端，不裸奔（P1）
+      return resolveViaBackendOrThrow(
+          url.trim(), StreamSourceException(S.tr('抖音解析失败：{e}', {'e': '$e'})));
     }
   }
 
@@ -203,11 +209,11 @@ class DouyinResolver implements StreamResolver {
         return true;
       }
       if (head.statusCode != 405 && head.statusCode != 403) return false;
-      final get = await http.get(Uri.parse(url), headers: {
-        ...douyinPlaybackHeaders,
-        'Range': 'bytes=0-0',
-      }).timeout(const Duration(seconds: 6));
-      return get.statusCode == 200 || get.statusCode == 206;
+      // GET 兜底封顶：只读首块即断，忽略 Range 的 CDN
+      // 不会把整文件下完（P1）。
+      final status = await cappedRangeGetStatus(url,
+          headers: douyinPlaybackHeaders);
+      return status == 200 || status == 206;
     } catch (_) {
       return false;
     }

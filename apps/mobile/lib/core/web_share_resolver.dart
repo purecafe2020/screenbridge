@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'hls_recorder.dart';
 import 'parse_backend.dart';
 import 'l10n.dart';
+import 'playback_probe.dart' show cappedRangeGetStatus;
 import 'stream_resolver.dart';
 import 'web_page.dart';
 
@@ -56,6 +57,7 @@ class WebShareResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    await refreshEgressBeforeResolve();
     final target = url.trim();
     final platform = webSharePlatformFor(target);
     if (platform == null) {
@@ -206,12 +208,11 @@ class WebShareResolver implements StreamResolver {
       }).timeout(const Duration(seconds: 6));
       if (head.statusCode == 200 || head.statusCode == 206) return true;
       if (head.statusCode != 405 && head.statusCode != 403) return false;
-      final get = await http.get(Uri.parse(url), headers: {
+      final status = await cappedRangeGetStatus(url, headers: {
         'Referer': platform.referer,
         'User-Agent': desktopUa,
-        'Range': 'bytes=0-0',
-      }).timeout(const Duration(seconds: 6));
-      return get.statusCode == 200 || get.statusCode == 206;
+      });
+      return status == 200 || status == 206;
     } catch (_) {
       return false;
     }

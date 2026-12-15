@@ -168,7 +168,9 @@ class _MagnetPageState extends State<MagnetPage> {
       _magnetCtrl.clear();
       await _refresh(silent: true);
       if (!mounted) return;
-      _toast(S.tr('任务已添加，正在获取元数据…'));
+      _toast(magnetHasHttpsTracker(magnet)
+          ? S.tr('任务已添加。提醒：该链接含 https tracker，精简引擎可能不支持，若长时间找不到做种者属正常（DHT 仍可用）。')
+          : S.tr('任务已添加，正在获取元数据…'));
       final files = await _waitForFiles(id);
       if (!mounted) return;
       if (files == null) {
@@ -787,7 +789,9 @@ class _GatewayMagnetPageState extends State<GatewayMagnetPage> {
       _magnetCtrl.clear();
       await _refresh(silent: true);
       if (!mounted) return;
-      _toast(S.tr('任务已添加，正在获取元数据…'));
+      _toast(magnetHasHttpsTracker(magnet)
+          ? S.tr('任务已添加。提醒：该链接含 https tracker，精简引擎可能不支持，若长时间找不到做种者属正常（DHT 仍可用）。')
+          : S.tr('任务已添加，正在获取元数据…'));
       final files = await _waitForFiles(hash);
       if (!mounted) return;
       if (files == null) {

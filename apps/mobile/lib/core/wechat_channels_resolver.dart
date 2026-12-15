@@ -56,6 +56,7 @@ class WechatChannelsResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    await refreshEgressBeforeResolve();
     final shareUrl = normalizeWechatChannelsUrl(url.trim());
     // 第一步：元宝页面上下文调解析接口（带用户自己的登录态）。
     final String parseText;

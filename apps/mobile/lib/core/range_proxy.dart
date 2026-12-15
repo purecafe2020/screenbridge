@@ -126,6 +126,18 @@ String rangeParamUrl(String url, int start, int end) {
   return uri.replace(queryParameters: params).toString();
 }
 
+/// 上游 findProxy 指令（纯函数）：无代理/畸形代理 =
+/// DIRECT（显式直连，压过全局 HttpOverrides），否则
+/// PROXY host:port。
+String rangeProxyDirective(String? proxyUrl) {
+  if (proxyUrl == null || proxyUrl.trim().isEmpty) return 'DIRECT';
+  final uri = Uri.tryParse(proxyUrl.trim());
+  if (uri == null || uri.host.isEmpty) return 'DIRECT';
+  if (uri.scheme != 'http' && uri.scheme != 'https') return 'DIRECT';
+  final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+  return 'PROXY ${uri.host}:$port';
+}
+
 class _Entry {
   _Entry(this.url, this.headers, this.proxyUrl);
   final String url;
@@ -182,14 +194,27 @@ class BoundedRangeProxy {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
       ..idleTimeout = upstreamIdleTimeout;
-    final proxy = entry.proxyUrl;
-    if (proxy != null && proxy.isNotEmpty) {
-      final uri = Uri.tryParse(proxy);
-      if (uri != null && uri.host.isNotEmpty) {
-        final port = uri.hasPort
-            ? uri.port
-            : (uri.scheme == 'https' ? 443 : 80);
-        client.findProxy = (_) => 'PROXY ${uri.host}:$port';
+    // 显式 findProxy：决策直连时必须写 DIRECT，否则全局
+    // HttpOverrides 会按自己的决策再套一层系统代理，
+    // 与 mpv 出口不一致（P1）。畸形代理地址同样 DIRECT。
+    client.findProxy = (_) => rangeProxyDirective(entry.proxyUrl);
+    final uri = entry.proxyUrl == null ? null : Uri.tryParse(entry.proxyUrl!);
+    if (uri != null && uri.host.isNotEmpty && uri.userInfo.isNotEmpty) {
+      try {
+        final parts = uri.userInfo.split(':');
+        client.addProxyCredentials(
+          uri.host,
+          uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80),
+          '',
+          HttpClientBasicCredentials(
+            Uri.decodeComponent(parts.first),
+            parts.length > 1
+                ? Uri.decodeComponent(parts.sublist(1).join(':'))
+                : '',
+          ),
+        );
+      } catch (_) {
+        // 凭据畸形（坏 % 转义）：不带凭据发，代理拒了如实失败
       }
     }
     return client;

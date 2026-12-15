@@ -38,12 +38,18 @@ class BilibiliResolver implements StreamResolver {
 
   @override
   Future<ResolvedStream> resolve(String url) async {
+    await refreshEgressBeforeResolve();
     try {
       return await _resolveInApp(url);
     } on StreamSourceException catch (e) {
       // App 内直解失败（风控/地区/只有 DASH 等）→ 转交用户自己的
       // 解析服务再试；没有配置或同样失败才抛原始诚实错误。
       return resolveViaBackendOrThrow(url, e);
+    } catch (e) {
+      // 畸形 JSON/类型转换等意外错误同样转交后端，
+      // 不让 TypeError 裸奔到 UI（P1）。
+      return resolveViaBackendOrThrow(
+          url, StreamSourceException(S.tr('B 站解析失败：{e}', {'e': '$e'})));
     }
   }
 
@@ -62,11 +68,13 @@ class BilibiliResolver implements StreamResolver {
     final view = await api.view(targetBvid);
     // 多 P 部分成功：单集失败跳过并注明，不再一集失败
     // 整单全灭；全部失败才抛错（转交解析服务）。
+    final selected = selectBiliPages(view.pages, explicitPart: biliExplicitPart(url));
     final result = await collectBiliPartChannels(
       title: view.title,
-      pages: view.pages.take(20).toList(),
+      pages: selected,
       totalParts: view.pages.length,
       fetch: (page) => api.playStream(targetBvid, page.cid),
+      explicitPart: biliExplicitPart(url) != null,
     );
     return ResolvedStream(channels: result.channels, sourceUrl: url);
   }
@@ -167,7 +175,7 @@ class BiliPage {
 
 /// 解析 view 接口 JSON（纯函数，可单测）。
 BiliView parseBiliView(Map<String, dynamic> json) {
-  final code = json['code'] as int? ?? -1;
+  final code = json['code'] is num ? (json['code'] as num).toInt() : -1;
   if (code != 0) {
     throw StreamSourceException(switch (code) {
       -404 || 62002 => S.tr('这个视频不存在或不可见，可能已被删除或设为私密。'),
@@ -175,20 +183,27 @@ BiliView parseBiliView(Map<String, dynamic> json) {
       _ => S.tr('B 站接口返回错误（代码 {c}）。', {'c': '$code'}),
     });
   }
-  final data = json['data'] as Map<String, dynamic>;
-  final title = (data['title'] as String? ?? '').trim();
-  final pagesJson = (data['pages'] as List?) ?? const [];
+  final rawData = json['data'];
+  if (rawData is! Map) {
+    throw StreamSourceException(S.tr('B 站接口返回了无法识别的数据，解析停止。'));
+  }
+  final data = rawData.cast<String, dynamic>();
+  final title = (data['title'] is String ? data['title'] as String : '').trim();
+  final pagesJson = data['pages'] is List ? data['pages'] as List : const [];
   final pages = <BiliPage>[];
   for (final p in pagesJson) {
-    final m = p as Map<String, dynamic>;
+    if (p is! Map) continue;
+    final m = p.cast<String, dynamic>();
+    final cid = m['cid'];
+    if (cid is! num) continue;
     pages.add(BiliPage(
-      cid: (m['cid'] as num).toInt(),
-      part: (m['part'] as String? ?? '').trim(),
+      cid: cid.toInt(),
+      part: (m['part'] is String ? m['part'] as String : '').trim(),
     ));
   }
   if (pages.isEmpty) {
     // 极少数稿件 pages 缺失时退回顶层 cid
-    final cid = (data['cid'] as num?)?.toInt();
+    final cid = data['cid'] is num ? (data['cid'] as num).toInt() : null;
     if (cid == null) {
       throw StreamSourceException(S.tr('没有读到这个视频的分集信息，解析停止。'));
     }
@@ -232,14 +247,16 @@ class BiliPlayStream {
 /// 任一段没有可用地址也抛错——缺段的视频播到一半断掉
 /// 比明确失败更糟（多 P 时该集会被跳过并注明）。
 BiliPlayStream parseBiliPlayStream(Map<String, dynamic> json) {
-  final code = json['code'] as int? ?? -1;
+  final code = json['code'] is num ? (json['code'] as num).toInt() : -1;
   if (code != 0) {
     throw StreamSourceException(
       S.tr('B 站没有给出播放地址（代码 {c}）。', {'c': '$code'}),
     );
   }
-  final data = json['data'] as Map<String, dynamic>?;
-  final durl = data?['durl'] as List?;
+  final data = json['data'] is Map
+      ? (json['data'] as Map).cast<String, dynamic>()
+      : null;
+  final durl = data?['durl'] is List ? data!['durl'] as List : null;
   if (durl == null || durl.isEmpty) {
     throw StreamSourceException(S.tr(
       '这个视频没有可直接播放的单文件流：可能需要登录、大会员或属于付费/地区限定内容。本工具不绕过权限，请用你有权限的官方方式观看。',
@@ -264,7 +281,7 @@ BiliPlayStream parseBiliPlayStream(Map<String, dynamic> json) {
     } else if (rawBackup is String && rawBackup.isNotEmpty) {
       backups.add(rawBackup);
     }
-    var url = m['url'] as String?;
+    var url = m['url'] is String ? m['url'] as String : null;
     if (url == null || url.isEmpty) {
       // 主地址缺失时用第一个备选顶上，其余备选保留
       if (backups.isEmpty) {
@@ -274,11 +291,11 @@ BiliPlayStream parseBiliPlayStream(Map<String, dynamic> json) {
     }
     backups.remove(url);
     segments.add(BiliSegment(
-      order: (m['order'] as num?)?.toInt() ?? i + 1,
+      order: (m['order'] is num ? (m['order'] as num).toInt() : null) ?? i + 1,
       url: url,
       backupUrls: backups,
-      lengthMs: (m['length'] as num?)?.toInt() ?? 0,
-      sizeBytes: (m['size'] as num?)?.toInt() ?? 0,
+      lengthMs: m['length'] is num ? (m['length'] as num).toInt() : 0,
+      sizeBytes: m['size'] is num ? (m['size'] as num).toInt() : 0,
     ));
   }
   segments.sort((a, b) => a.order.compareTo(b.order));
@@ -314,24 +331,70 @@ class BiliMultiPartResult {
 /// （其余备选保留在 BiliSegment 模型里，频道模型只有
 /// 一个备选位）。单集失败跳过并记录，不拖垮整单；
 /// 全部失败才抛错（带逐集原因）。
+/// URL 里显式指定的分集 p=（纯函数）：p=25 表示只要
+/// 第 25 集，即使超出默认前 20 集上限也要解析到。
+int? biliExplicitPart(String url) {
+  final uri = Uri.tryParse(url.trim());
+  final p = int.tryParse(uri?.queryParameters['p'] ?? '');
+  return (p != null && p > 0) ? p : null;
+}
+
+/// 分集选择（纯函数）：显式 p 只取该集（越界取空由
+/// 调用方报错）；无显式取前 20 集封顶。
+List<BiliPage> selectBiliPages(List<BiliPage> pages,
+    {int? explicitPart, int cap = 20}) {
+  if (explicitPart != null) {
+    if (explicitPart > pages.length) return const [];
+    return [pages[explicitPart - 1]];
+  }
+  return pages.take(cap).toList();
+}
+
 Future<BiliMultiPartResult> collectBiliPartChannels({
   required String title,
   required List<BiliPage> pages,
   required Future<BiliPlayStream> Function(BiliPage page) fetch,
   int? totalParts,
+  int concurrency = 4,
+  Duration deadline = const Duration(seconds: 45),
+  bool explicitPart = false,
 }) async {
   final multiPart = (totalParts ?? pages.length) > 1;
+  // 并发封顶 + 总时限（P1）：20 集串行各 15s 最坏
+  // 300s；并发 4 路、45s 到点未完成的集按跳过注明。
+  final streams = List<BiliPlayStream?>.filled(pages.length, null);
+  final errors = List<Object?>.filled(pages.length, null);
+  final startedAt = DateTime.now();
+  var nextIndex = 0;
+  Future<void> worker() async {
+    while (nextIndex < pages.length) {
+      if (DateTime.now().difference(startedAt) > deadline) return;
+      final i = nextIndex++;
+      try {
+        final remaining = deadline - DateTime.now().difference(startedAt);
+        streams[i] = await fetch(pages[i]).timeout(
+            remaining > Duration.zero ? remaining : Duration.zero);
+      } catch (e) {
+        errors[i] = e;
+      }
+    }
+  }
+
+  await Future.wait(List.generate(
+      concurrency.clamp(1, 8), (_) => worker()));
   final channels = <StreamChannel>[];
   final skipped = <String>[];
   final failures = <String>[];
-  for (final page in pages) {
-    final BiliPlayStream stream;
-    try {
-      stream = await fetch(page);
-    } catch (e) {
+  for (var idx = 0; idx < pages.length; idx++) {
+    final page = pages[idx];
+    final stream = streams[idx];
+    if (stream == null) {
       final partName = page.part.isEmpty ? 'cid ${page.cid}' : page.part;
       skipped.add(partName);
-      failures.add('$partName: ${e is StreamSourceException ? e.message : e}');
+      final e = errors[idx];
+      failures.add(e == null
+          ? '$partName: ${S.tr('解析超时，已跳过')}'
+          : '$partName: ${e is StreamSourceException ? e.message : e}');
       continue;
     }
     final baseName = multiPart ? '$title · ${page.part}' : title;
@@ -358,7 +421,7 @@ Future<BiliMultiPartResult> collectBiliPartChannels({
         {'n': '${skipped.length}', 'parts': skipped.join('、')}));
   }
   final total = totalParts ?? pages.length;
-  if (total > pages.length) {
+  if (total > pages.length && !explicitPart) {
     notes.add(S.tr(
         '共 {total} 集，只解析前 {n} 集', {'total': '$total', 'n': '${pages.length}'}));
   }
@@ -408,7 +471,16 @@ class _BiliApi {
         S.tr('B 站接口请求失败：HTTP {c}。', {'c': '${res.statusCode}'}),
       );
     }
-    return jsonDecode(res.body) as Map<String, dynamic>;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      throw StreamSourceException(S.tr('B 站接口返回了无法识别的数据，解析停止。'));
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw StreamSourceException(S.tr('B 站接口返回了无法识别的数据，解析停止。'));
+    }
+    return decoded;
   }
 
   /// 游客指纹：B 站公开 spi 接口下发，仅内存保存（不落盘、不跨启动）。
@@ -418,9 +490,11 @@ class _BiliApi {
       final json = await _getJson(
         Uri.parse('https://api.bilibili.com/x/frontend/finger/spi'),
       );
-      final data = json['data'] as Map<String, dynamic>?;
-      _buvid3 = data?['b_3'] as String?;
-      _buvid4 = data?['b_4'] as String?;
+      final data = json['data'] is Map
+          ? (json['data'] as Map).cast<String, dynamic>()
+          : null;
+      _buvid3 = data?['b_3'] is String ? data!['b_3'] as String : null;
+      _buvid4 = data?['b_4'] is String ? data!['b_4'] as String : null;
     } catch (_) {
       // 指纹拿不到不阻断：部分网络环境下无 buvid 也能读公开信息
     }
@@ -437,10 +511,14 @@ class _BiliApi {
     final json = await _getJson(
       Uri.parse('https://api.bilibili.com/x/web-interface/nav'),
     );
-    final data = json['data'] as Map<String, dynamic>?;
-    final wbi = data?['wbi_img'] as Map<String, dynamic>?;
-    final imgUrl = wbi?['img_url'] as String?;
-    final subUrl = wbi?['sub_url'] as String?;
+    final data = json['data'] is Map
+        ? (json['data'] as Map).cast<String, dynamic>()
+        : null;
+    final wbi = data?['wbi_img'] is Map
+        ? (data!['wbi_img'] as Map).cast<String, dynamic>()
+        : null;
+    final imgUrl = wbi?['img_url'] is String ? wbi!['img_url'] as String : null;
+    final subUrl = wbi?['sub_url'] is String ? wbi!['sub_url'] as String : null;
     if (imgUrl == null || subUrl == null) {
       throw StreamSourceException(S.tr('没有拿到 B 站的签名密钥，解析停止。'));
     }

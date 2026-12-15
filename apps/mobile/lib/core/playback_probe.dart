@@ -226,9 +226,9 @@ MpvFailureKind classifyMpvFailure(String text) {
   }
   // 具体原因先于通用 avformat_open_input 包装（审计：403/TLS
   // 曾被 avformatOpen 遮蔽，修复阶梯走错路）。
-  if (e.contains('certificate') ||
-      ((e.contains('tls') || e.contains('ssl')) &&
-          (e.contains('verif') || e.contains('handshake')))) {
+  // 与 isTlsCertError 同一窄判定：裸 handshake 不进
+  // tlsRetry 阶梯（跳过校验救不了网络掐断）。
+  if (isTlsCertError(text)) {
     return MpvFailureKind.tlsCert;
   }
   if (e.contains('http error 403') ||
@@ -411,13 +411,72 @@ const List<String> domesticCdnHostSuffixes = [
   'xuexi.cn',
   'cctv.com',
   'cntv.cn',
+  'pipix.com',
+  'yangshipin.cn',
+  'b23.tv',
+  'xhslink.com',
+  'tencent.com',
+  'pan.baidu.com',
+  'alipan.com',
+  'quark.cn',
+  'xunlei.com',
 ];
 
 /// 主机是否国内 CDN（纯函数，后缀匹配）。
 bool isDomesticCdnHost(String host) {
-  final h = host.toLowerCase();
+  var h = host.toLowerCase().trim();
+  if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+  if (h.isEmpty) return false;
+  // .cn 顶级域整体直连：国内站点/CDN 走系统代理出口只会
+  // 绕远或被拒。仅认真正的 .cn 结尾（evil.cn.com 不算），
+  // 且不影响上面显式后缀表（.com 国内 CDN 仍靠表）。
+  if (h.endsWith('.cn')) return true;
   return domesticCdnHostSuffixes
       .any((suffix) => h == suffix || h.endsWith('.$suffix'));
+}
+
+/// 是否 TLS 证书校验类错误（纯函数，唯一实现）：只有明确
+/// 的证书校验失败才算——UI 据此决定是否做「仅本次跳过
+/// 证书校验」兜底。裸 handshake/failed/ssl connect error
+/// 多为网络掐断/代理问题，跳过校验救不了且会掩盖真因，
+/// 绝不能据此自动 tls-verify=no（P1 审计）。
+bool isTlsCertError(String error) {
+  final e = error.toLowerCase();
+  if (e.contains('failed to recognize file format') ||
+      e.contains('error reading header')) {
+    return false;
+  }
+  const markers = [
+    'certificate verify failed',
+    'certificate verification failed',
+    'certificate verification',
+    'cert_verify_failed',
+    'cert verify failed',
+    'ssl certificate problem',
+    'unable to get local issuer certificate',
+    'unable to verify the first certificate',
+    'self-signed certificate',
+    'self signed certificate',
+    'certificate has expired',
+    'certificate expired',
+    'certificate_unknown',
+    'unknown ca',
+    'bad certificate',
+    'certificate is not trusted',
+    'untrusted certificate',
+    'invalid certificate',
+    'certificate name mismatch',
+    'hostname mismatch',
+  ];
+  if (markers.any(e.contains)) return true;
+  // certificate + 校验语义同现才算；单独出现 certificate
+  // （如日志提到证书文件路径）不算。
+  return e.contains('certificate') &&
+      (e.contains('verif') ||
+          e.contains('expired') ||
+          e.contains('untrusted') ||
+          e.contains('self-signed') ||
+          e.contains('self signed'));
 }
 
 /// 是否给这次播放喂系统代理（纯函数）：仅正常形态 + 有代理
@@ -426,6 +485,7 @@ bool shouldUseSystemProxy({
   required String url,
   required PlaybackVariant variant,
   required bool hasProxy,
+  List<String> bypassPatterns = const [],
 }) {
   if (!hasProxy || variant != PlaybackVariant.normal) return false;
   final host = Uri.tryParse(url)?.host ?? '';
@@ -433,14 +493,96 @@ bool shouldUseSystemProxy({
     return false;
   }
   if (isPrivateOrLocalHost(host)) return false;
+  if (matchesNoProxy(host, bypassPatterns)) return false;
   return !isDomesticCdnHost(host);
+}
+
+/// 解析 NO_PROXY / ProxyOverride 名单（纯函数）：逗号或
+/// 分号分隔（Windows ProxyOverride 用分号，含 <local>），
+/// 去空白/端口/前导点后小写；<local> 展开为单标签主机
+/// 语义由 isPrivateOrLocalHost 已覆盖，这里保留原样匹配。
+List<String> parseNoProxyPatterns(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  final out = <String>[];
+  for (final part in raw.split(RegExp(r'[,;]'))) {
+    var v = part.trim().toLowerCase();
+    if (v.isEmpty) continue;
+    if (v == '<local>') {
+      out.add(v);
+      continue;
+    }
+    // host:port 形态去掉端口（IPv6 带括号时不动）
+    if (!v.startsWith('[')) {
+      final colon = v.lastIndexOf(':');
+      if (colon > 0 && int.tryParse(v.substring(colon + 1)) != null) {
+        v = v.substring(0, colon);
+      }
+    }
+    if (v.startsWith('*.')) v = v.substring(2);
+    if (v.startsWith('.')) v = v.substring(1);
+    if (v.endsWith('.')) v = v.substring(0, v.length - 1);
+    if (v.isNotEmpty && !out.contains(v)) out.add(v);
+  }
+  return out;
+}
+
+/// 主机是否命中 NO_PROXY 名单（纯函数）：* 全绕过；
+/// 模式按后缀匹配（example.com 命中 a.example.com）；
+/// IPv4 CIDR（10.0.0.0/8）按网段匹配；<local> 命中
+/// 单标签/私网主机。
+bool matchesNoProxy(String host, List<String> patterns) {
+  if (patterns.isEmpty) return false;
+  var h = host.toLowerCase().trim();
+  if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
+  if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+  for (final raw in patterns) {
+    final p = raw.toLowerCase();
+    if (p == '*') return true;
+    if (p == '<local>') {
+      if (isPrivateOrLocalHost(h)) return true;
+      continue;
+    }
+    if (p.contains('/')) {
+      if (_ipv4InCidr(h, p)) return true;
+      continue;
+    }
+    if (h == p || h.endsWith('.$p')) return true;
+  }
+  return false;
+}
+
+bool _ipv4InCidr(String host, String cidr) {
+  final slash = cidr.indexOf('/');
+  final bits = int.tryParse(cidr.substring(slash + 1));
+  if (bits == null || bits < 0 || bits > 32) return false;
+  int? toInt(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4) return null;
+    var v = 0;
+    for (final part in parts) {
+      final n = int.tryParse(part);
+      if (n == null || n < 0 || n > 255) return null;
+      v = (v << 8) | n;
+    }
+    return v;
+  }
+
+  final ip = toInt(host);
+  final net = toInt(cidr.substring(0, slash));
+  if (ip == null || net == null) return false;
+  if (bits == 0) return true;
+  final mask = (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
+  return (ip & mask) == (net & mask);
 }
 
 /// 代理信息：规范化后的 URL + 来源（env/registry，诊断用）。
 class ProxyInfo {
-  const ProxyInfo(this.url, this.source);
+  const ProxyInfo(this.url, this.source, {this.bypassPatterns = const []});
   final String url;
   final String source;
+
+  /// NO_PROXY / Windows ProxyOverride 绕过名单（小写模式）。
+  final List<String> bypassPatterns;
 }
 
 /// 唯一的出口决策（纯函数）：返回这次请求应走的代理 URL，
@@ -452,7 +594,10 @@ String? playbackProxyUrl({
   required ProxyInfo? proxy,
 }) {
   if (!shouldUseSystemProxy(
-      url: url, variant: variant, hasProxy: proxy != null)) {
+      url: url,
+      variant: variant,
+      hasProxy: proxy != null,
+      bypassPatterns: proxy?.bypassPatterns ?? const [])) {
     return null;
   }
   return proxy!.url;
@@ -570,15 +715,34 @@ String? parseWindowsProxyServer(String raw) {
 /// 私网/本机主机（纯函数）：自建网关、软路由等 LAN 地址
 /// 永远直连，系统代理只会把局域网请求送出门。
 bool isPrivateOrLocalHost(String host) {
-  final h = host.toLowerCase();
-  if (h.endsWith('.local') || h.endsWith('.lan') || h == '::1') return true;
+  var h = host.toLowerCase().trim();
+  if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
+  if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+  if (h.isEmpty || h == 'localhost') return true;
+  // IPv6：环回/未指定/链路本地 fe80::/10/ULA fc00::/7，
+  // 及 IPv4-mapped 私网地址。
+  if (h.contains(':')) {
+    if (h == '::1' || h == '::') return true;
+    final mapped = RegExp(r'^::ffff:(\d+\.\d+\.\d+\.\d+)$').firstMatch(h);
+    if (mapped != null) return isPrivateOrLocalHost(mapped.group(1)!);
+    final first = h.split(':').first;
+    final head = int.tryParse(first, radix: 16) ?? 0;
+    if (head >= 0xfe80 && head <= 0xfebf) return true; // fe80::/10
+    if (head >= 0xfc00 && head <= 0xfdff) return true; // fc00::/7 ULA
+    return false;
+  }
+  const localSuffixes = ['.local', '.lan', '.home.arpa', '.internal', '.home', '.intranet', '.corp'];
+  if (localSuffixes.any(h.endsWith)) return true;
   final parts = h.split('.');
+  if (parts.length == 1) return true; // 单标签主机名（nas/router）
   if (parts.length != 4) return false;
   final nums = parts.map(int.tryParse).toList();
-  if (nums.any((n) => n == null)) return false;
+  if (nums.any((n) => n == null || n < 0 || n > 255)) return false;
   final a = nums[0]!, b = nums[1]!;
-  return a == 10 ||
+  return a == 0 || // 0.0.0.0/8 本机网络
+      a == 10 ||
       a == 127 ||
+      (a == 100 && b >= 64 && b <= 127) || // CGNAT 100.64/10
       (a == 172 && b >= 16 && b <= 31) ||
       (a == 192 && b == 168) ||
       (a == 169 && b == 254);
@@ -678,16 +842,41 @@ Future<ProxyInfo?> installEgressProxyOverride() async {
 /// 任何失败返回 null，绝不拖垮播放。
 Future<ProxyInfo?> detectSystemProxy() async {
   try {
+    final envBypass = parseNoProxyPatterns(
+        Platform.environment['NO_PROXY'] ?? Platform.environment['no_proxy']);
     final fromEnv = parseProxyFromEnv(Platform.environment);
-    if (fromEnv != null) return ProxyInfo(fromEnv, 'env');
+    if (fromEnv != null) {
+      return ProxyInfo(fromEnv, 'env', bypassPatterns: envBypass);
+    }
     if (!Platform.isWindows) return null;
     const key =
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+    // ProxyOverride = Windows 版 NO_PROXY（分号分隔，可含
+    // <local>）；与环境变量名单合并，任一命中即直连。
+    var bypass = envBypass;
+    try {
+      final over =
+          await Process.run('reg', ['query', key, '/v', 'ProxyOverride']);
+      for (final line in '${over.stdout}'.split('\n')) {
+        final m =
+            RegExp(r'ProxyOverride\s+REG_SZ\s+(.+)$').firstMatch(line);
+        if (m != null) {
+          bypass = [
+            ...bypass,
+            ...parseNoProxyPatterns(m.group(1)!).where(
+                (p) => !bypass.contains(p)),
+          ];
+        }
+      }
+    } catch (_) {}
+    ProxyInfo? withBypass(ProxyInfo? info) => info == null
+        ? null
+        : ProxyInfo(info.url, info.source, bypassPatterns: bypass);
     final enable =
         await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
     if (!parseWindowsProxyEnable('${enable.stdout}')) {
       // ProxyEnable 关时仍可能有 PAC 自动配置（AutoConfigURL）
-      return await _detectPacProxy(key);
+      return withBypass(await _detectPacProxy(key));
     }
     final server =
         await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
@@ -695,10 +884,12 @@ Future<ProxyInfo?> detectSystemProxy() async {
       final m = RegExp(r'ProxyServer\s+REG_SZ\s+(.+)$').firstMatch(line);
       if (m != null) {
         final parsed = parseWindowsProxyServer(m.group(1)!);
-        if (parsed != null) return ProxyInfo(parsed, 'registry');
+        if (parsed != null) {
+          return ProxyInfo(parsed, 'registry', bypassPatterns: bypass);
+        }
       }
     }
-    return await _detectPacProxy(key);
+    return withBypass(await _detectPacProxy(key));
   } catch (_) {}
   return null;
 }
@@ -764,4 +955,34 @@ Future<ProxyInfo?> detectSystemProxyCached() {
 void resetSystemProxyCache() {
   _proxyCache = null;
   _proxyCacheAt = null;
+}
+
+/// 可达性 GET（封顶版）：只读首块字节即断开，绝不整包
+/// 下载。派生地址若忽略 Range 返回 200 整文件，旧
+/// http.get 会把整个视频下完才返回（P1 审计）。
+/// 返回 HTTP 状态码；失败返回 0。[client] 仅供测试注入。
+Future<int> cappedRangeGetStatus(
+  String url, {
+  Map<String, String> headers = const {},
+  Duration timeout = const Duration(seconds: 6),
+  http.Client? client,
+}) async {
+  final own = client == null;
+  final c = client ?? http.Client();
+  try {
+    final req = http.Request('GET', Uri.parse(url))
+      ..headers.addAll({...headers, 'Range': 'bytes=0-0'});
+    final res = await c.send(req).timeout(timeout);
+    // 读到首块（或流结束）即取消订阅断开，不等整包。
+    try {
+      await res.stream.first.timeout(timeout);
+    } catch (_) {
+      // 空响应体/超时：状态码已拿到即可判定
+    }
+    return res.statusCode;
+  } catch (_) {
+    return 0;
+  } finally {
+    if (own) c.close();
+  }
 }

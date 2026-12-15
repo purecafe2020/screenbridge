@@ -7,6 +7,7 @@ import 'bilibili_resolver.dart';
 import 'douyin_resolver.dart';
 import 'hls_playlist.dart' show decodePlaylistBytes;
 import 'hls_recorder.dart';
+import 'playback_probe.dart' show installEgressProxyOverride;
 import '../core/l10n.dart';
 import 'parse_backend.dart';
 import 'web_share_resolver.dart';
@@ -43,12 +44,25 @@ abstract class StreamResolver {
   String get inputHint;
 }
 
+/// 解析入口统一刷新出口检测（P1）：此前只有 YouTube
+/// 解析前刷新，用户中途开关系统代理后其它平台解析仍用
+/// 启动时的旧出口。TTL 内秒回；失败不拖垮解析。
+Future<void> refreshEgressBeforeResolve() async {
+  try {
+    await installEgressProxyOverride();
+  } catch (_) {}
+}
+
 /// 判断一条链接是否是可直接播放的媒体直链。
 bool isDirectMediaUrl(String url) {
   final path = url.split('?').first.split('#').first.toLowerCase();
   return path.endsWith('.m3u8') ||
       path.endsWith('.m3u') ||
       path.endsWith('.mp4') ||
+      path.endsWith('.webm') ||
+      path.endsWith('.mov') ||
+      path.endsWith('.m4a') ||
+      path.endsWith('.mkv') ||
       path.endsWith('.ts');
 }
 
@@ -65,7 +79,11 @@ class M3uStreamResolver implements StreamResolver {
   @override
   bool canHandle(String url) {
     final u = url.toLowerCase();
-    return u.contains('#extm3u') || u.contains('.m3u8') || u.contains('.m3u');
+    return u.contains('#extm3u') ||
+        u.contains('.m3u8') ||
+        u.contains('.m3u') ||
+        u.contains('#genre#') ||
+        RegExp(r'\.txt(\?|#|$)').hasMatch(u);
   }
 
   @override
@@ -75,15 +93,19 @@ class M3uStreamResolver implements StreamResolver {
     http.Client? client,
     int maxBytes = kMaxPlaylistBytes,
   }) async {
+    await refreshEgressBeforeResolve();
     // 粘贴的原始清单文本直接解析，不拿去 http.get（审计 #22）。
-    if (url.trimLeft().startsWith('#EXTM3U') ||
-        url.trimLeft().startsWith('#EXTINF')) {
-      return ResolvedStream(channels: parseM3u(url, ''), sourceUrl: '');
+    // TXT 播单（分组,#genre#）同样走 parseAnyPlaylist。
+    if (!url.trimLeft().startsWith('http')) {
+      final channels = parseAnyPlaylist(url, '');
+      if (channels.isNotEmpty) {
+        return ResolvedStream(channels: channels, sourceUrl: '');
+      }
     }
     final (body, finalUrl) = await _httpGet(url,
         deadline: deadline, client: client, maxBytes: maxBytes);
     // 相对频道地址以重定向后最终 URL 为基准（审计 #1）。
-    final channels = parseM3u(body, finalUrl);
+    final channels = parseAnyPlaylist(body, finalUrl);
     return ResolvedStream(channels: channels, sourceUrl: url);
   }
 
@@ -284,6 +306,7 @@ class RemoteParserResolver implements StreamResolver {
     http.Client? client,
     int maxBytes = kMaxParserResponseBytes,
   }) async {
+    await refreshEgressBeforeResolve();
     final base = ParseBackend.url;
     final joiner = base.endsWith('/') ? '' : '/';
     final endpoint = Uri.parse('$base${joiner}parser?url=${Uri.encodeComponent(url)}');
@@ -304,7 +327,10 @@ class RemoteParserResolver implements StreamResolver {
           loc != null &&
           loc.isNotEmpty) {
         final next = current.resolve(loc);
-        if (isDirectMediaUrl(next.toString())) return _single(next.toString());
+        if (isDirectMediaUrl(next.toString()) ||
+            looksLikeExtensionlessMediaUrl(next.toString())) {
+          return _single(next.toString());
+        }
         if (++hops >= 4) break;
         current = next;
         res = await _fetchNoFollow(current, budget,
@@ -400,35 +426,72 @@ class RemoteParserResolver implements StreamResolver {
     final text = body.trim();
     if (text.isEmpty) return null;
     if (isDirectMediaUrl(text)) return text;
+    // 纯文本单 URL 响应：解析服务回的就是直链本身，
+    // 无扩展名也认（整段只有一个 URL，无文档链接混入面）。
+    if (RegExp(r'^https?://\S+$').hasMatch(text) &&
+        looksLikeExtensionlessMediaUrl(text)) {
+      return text;
+    }
     try {
       final obj = jsonDecode(text);
-      final found = <String>[];
-      void walk(dynamic node) {
+      final found = <(String, String)>[]; // (key, url)
+      void walk(dynamic node, String key) {
         if (node is Map) {
-          for (final v in node.values) {
-            walk(v);
-          }
+          node.forEach((k, v) => walk(v, '$k'.toLowerCase()));
         } else if (node is List) {
           for (final v in node) {
-            walk(v);
+            walk(v, key);
           }
         } else if (node is String) {
           final s = node.trim();
-          if (s.startsWith('http')) found.add(s);
+          if (s.startsWith('http')) found.add((key, s));
         }
       }
 
-      walk(obj);
+      walk(obj, '');
       if (found.isEmpty) return null;
-      // 只认直链形态；任意 http 字符串（文档/预览页）不当成功。
-      for (final s in found) {
+      for (final (_, s) in found) {
         if (isDirectMediaUrl(s)) return s;
+      }
+      // 无扩展名直链：只认媒体字段名下的（url/playUrl/
+      // videoUrl/streamUrl 等），文档/预览字段不冒充。
+      const mediaKeys = {
+        'url', 'playurl', 'play_url', 'videourl', 'video_url',
+        'streamurl', 'stream_url', 'mediaurl', 'media_url',
+        'downloadurl', 'download_url', 'src', 'link',
+      };
+      for (final (key, s) in found) {
+        if (mediaKeys.contains(key) &&
+            looksLikeExtensionlessMediaUrl(s)) {
+          return s;
+        }
       }
       return null;
     } catch (_) {
       return null;
     }
   }
+}
+
+/// 无扩展名媒体直链启发（纯函数）：http(s) 且路径无
+/// 网页扩展名、且路径/查询带媒体特征（video/play/
+/// stream/media 段或签名参数）。分享页/文档页不认。
+bool looksLikeExtensionlessMediaUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+  final path = uri.path.toLowerCase();
+  if (RegExp(r'\.(html?|php|aspx?|jsp|json|xml|txt)$').hasMatch(path)) {
+    return false;
+  }
+  final last = path.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
+  if (last.contains('.')) return false; // 有扩展名走 isDirectMediaUrl
+  const hints = ['video', 'play', 'stream', 'media', 'vod', 'live', 'watch'];
+  if (hints.any(path.contains)) return true;
+  // 带签名/过期参数的无扩展名地址多为 CDN 直链
+  const sigParams = {'sig', 'signature', 'expires', 'expire', 'token', 'auth_key', 'oe'};
+  return uri.queryParameters.keys
+      .any((k) => sigParams.contains(k.toLowerCase()));
 }
 
 

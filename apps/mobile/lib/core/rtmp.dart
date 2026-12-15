@@ -47,6 +47,25 @@ class RtmpTargetException implements Exception {
   String toString() => message;
 }
 
+/// 推流连接失败友好分类（纯函数）：TLS 握手/证书失败
+/// 给可行动提示（查 rtmps 地址/端口/服务器证书），
+/// 不把 HandshakeException 原文甩给用户；绝不建议
+/// 跳过证书校验。
+String friendlyRtmpConnectError(Object e, {bool secure = false}) {
+  final s = '$e'.toLowerCase();
+  if (e is HandshakeException ||
+      e is TlsException ||
+      s.contains('handshake') ||
+      s.contains('certificate')) {
+    return S.tr(
+        '推流服务器 TLS 握手失败：请检查 rtmps:// 地址与端口是否正确、服务器证书是否有效；本工具不会跳过证书校验。');
+  }
+  if (e is SocketException) {
+    return S.tr('连不上推流服务器：{e}', {'e': e.message});
+  }
+  return '$e';
+}
+
 /// 解析用户填写的推流目标。
 ///
 /// 两种填法都接受：
@@ -395,6 +414,10 @@ class RtmpPublisher {
           ? await SecureSocket.connect(target.host, target.port,
               timeout: timeout)
           : await Socket.connect(target.host, target.port, timeout: timeout);
+    } on HandshakeException catch (e) {
+      throw RtmpTargetException(friendlyRtmpConnectError(e, secure: target.secure));
+    } on TlsException catch (e) {
+      throw RtmpTargetException(friendlyRtmpConnectError(e, secure: target.secure));
     } on SocketException catch (e) {
       throw RtmpTargetException(
           S.tr('连不上推流服务器：{e}', {'e': e.message}));

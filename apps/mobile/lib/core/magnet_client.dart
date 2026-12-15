@@ -29,6 +29,18 @@ String? extractMagnetLink(String text) {
 
 bool isMagnetLink(String text) => extractMagnetLink(text) != null;
 
+/// 磁力链接是否带 https tracker（纯函数）：精简引擎
+/// 未必支持 https tracker，添加时如实提醒用户可能
+/// 找不到做种者（DHT/udp tracker 不受影响）。
+bool magnetHasHttpsTracker(String magnet) {
+  final uri = Uri.tryParse(magnet.trim());
+  if (uri == null) return false;
+  for (final tr in uri.queryParametersAll['tr'] ?? const <String>[]) {
+    if (tr.trim().toLowerCase().startsWith('https://')) return true;
+  }
+  return false;
+}
+
 /// 媒体文件扩展名（文件选择默认勾选；样本/说明文件默认不勾）。
 const Set<String> magnetMediaExts = {
   'mp4',

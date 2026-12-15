@@ -128,11 +128,27 @@ class YoutubeResolver implements StreamResolver {
         clientFailures.add((client: client.clientName, message: e.message));
         clientNotes.add('${client.clientName}: error ${e.message}');
         continue;
+      } catch (e) {
+        // 单客户端畸形响应不拖垮整轮收集（P1）
+        clientFailures
+            .add((client: client.clientName, message: 'malformed: $e'));
+        clientNotes.add('${client.clientName}: malformed $e');
+        continue;
       }
-      final outcome = tryParseYoutubePlayerResponse(json,
-          userAgent: client.userAgent,
-          clientName: client.clientName,
-          maxHeight: maxHeight);
+      final YoutubeParseOutcome outcome;
+      try {
+        outcome = tryParseYoutubePlayerResponse(json,
+            userAgent: client.userAgent,
+            clientName: client.clientName,
+            maxHeight: maxHeight);
+      } catch (e) {
+        // 字段类型畸形（cast 失败）：记为该客户端失败，
+        // 继续下一家，不整轮崩掉。
+        clientFailures
+            .add((client: client.clientName, message: 'malformed: $e'));
+        clientNotes.add('${client.clientName}: malformed $e');
+        continue;
+      }
       final stream = outcome.stream;
       if (stream != null) {
         candidates.add(stream);
@@ -1256,7 +1272,14 @@ class _YoutubeApi {
             {'client': client.clientName, 'c': '${res.statusCode}'}),
       );
     }
-    final decoded = jsonDecode(res.body);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      throw StreamSourceException(
+          S.tr('YouTube 接口返回了无法识别的数据（{client}），解析停止。',
+              {'client': client.clientName}));
+    }
     if (decoded is! Map<String, dynamic>) {
       throw StreamSourceException(S.tr('YouTube 接口没有返回播放信息，解析停止。'));
     }

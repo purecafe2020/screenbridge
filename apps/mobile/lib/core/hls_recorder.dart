@@ -130,6 +130,12 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
       continue;
     }
     if (line.startsWith('#EXTINF:')) {
+      // 上一条 EXTINF 没等到地址就来了新条目：它攒的
+      // EXTVLCOPT/EXTHTTP 头属于上一条，不能串到这一条。
+      if (pendingName != null) {
+        pendingHeaders = <String, String>{};
+        pendingExtGrp = '';
+      }
       final rest = line.substring('#EXTINF:'.length);
       final (attrText, name) = _splitExtinf(rest);
       final attrs = parseTagAttributes(attrText);
@@ -231,6 +237,14 @@ List<StreamChannel> parseTxtPlaylist(String body, String baseUrl) {
 
 /// IPTV pipe 头：`http://…/live.m3u8|User-Agent=X&Referer=Y`
 /// 拆出干净 URL 与头（审计 #2）。无 pipe 原样返回。
+String _safeDecodeComponent(String s) {
+  try {
+    return Uri.decodeComponent(s);
+  } catch (_) {
+    return s; // 畸形 % 转义：原样保留，不拖垮整份播单
+  }
+}
+
 (String, Map<String, String>) splitPipeHeaders(String raw) {
   final i = raw.indexOf('|');
   if (i < 0) return (raw, const {});
@@ -238,8 +252,8 @@ List<StreamChannel> parseTxtPlaylist(String body, String baseUrl) {
   for (final pair in raw.substring(i + 1).split('&')) {
     final eq = pair.indexOf('=');
     if (eq > 0) {
-      headers[Uri.decodeComponent(pair.substring(0, eq).trim())] =
-          Uri.decodeComponent(pair.substring(eq + 1).trim());
+      headers[_safeDecodeComponent(pair.substring(0, eq).trim())] =
+          _safeDecodeComponent(pair.substring(eq + 1).trim());
     }
   }
   return (raw.substring(0, i), headers);
