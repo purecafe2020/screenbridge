@@ -66,7 +66,9 @@ class StreamPlayer {
     // 直播卡顿看门狗的事件入口：mpv 报错/直播流结束（EOF）
     // 不等下一秒采样，立即喂判定（缺陷 1）。
     _errorSub = player.stream.error.listen((e) {
-      if (e.trim().isNotEmpty) _onStallSample(error: e);
+      if (e.trim().isEmpty) return;
+      _onStallSample(error: e);
+      _maybeRecoverAudioDecode(e);
     });
     _completedSub = player.stream.completed.listen((done) {
       if (done) _onStallSample(ended: true);
@@ -91,6 +93,14 @@ class StreamPlayer {
   bool _stallWatchdogEnabled = true;
   bool _stallRecoveryInFlight = false;
   bool _userPaused = false;
+
+  // 点播外挂音轨解码错误恢复：直播看门狗不守点播（重开
+  // 丢进度），但合流点播中途 Error decoding audio 时
+  // 同请求重开并 seek 回出错位置，进度不丢。次数封顶、
+  // 两次恢复间须有真实推进，防坏流死循环重开。
+  int _audioDecodeRecoveries = 0;
+  Duration _lastAudioRecoveryPosition = Duration.zero;
+  bool _audioRecoveryInFlight = false;
   bool _disposed = false;
 
   /// 看门狗当前状态文案（空 = 无异常）：重连中第几次/已
@@ -164,6 +174,8 @@ class StreamPlayer {
     _lastOpenRequest = request;
     _stallWatchdogEnabled = liveStallWatchdog;
     _userPaused = false;
+    _audioDecodeRecoveries = 0;
+    _lastAudioRecoveryPosition = Duration.zero;
     _stallWatchdog.reset();
     _setStallStatus('');
     _armStallTimer();
@@ -438,32 +450,33 @@ class StreamPlayer {
     if (platform is! NativePlayer) return false;
     final u = audioUrl.trim();
     try {
-      // 每次 open 都清列表形态 + 写单数形态：audio-files 是
-      // mpv 列表选项，字符串形态的分隔/转义在不同 libmpv
-      // 版本上不一致，googlevideo 地址含逗号等字符时会被
-      // 切碎成多个不存在的文件（真机 Can not open external
-      // file，且残留到下一频道 HLS 上误报播放失败）。
-      // audio-file 是普通字符串选项，无分隔问题。
-      await platform.setProperty('audio-files', '');
-      await platform.setProperty('audio-file', u);
+      // 用列表形态 audio-files + 长度前缀转义整表替换。
+      // 单数 audio-file 是 audio-files-append 的别名（mpv
+      // 手册 List Options）：写入是追加、回读拿不到原值，
+      // 真机恒报 readback mismatch，预置明明已挂载却判
+      // 失败，audio-add 阶梯再挂第二份同一音轨，双轨
+      // 竞争解码中途报 Error decoding audio（2026-12-15
+      // IOS 配对播 80 秒）。长度前缀转义防逗号切碎地址
+      // （旧真机 Can not open external file）。
+      await platform.setProperty('audio-files', audioFilesPropertyValue(u));
       if (u.isEmpty) {
-        lastAudioPresetDiagnostic = 'audio-file cleared';
+        lastAudioPresetDiagnostic = 'audio-files cleared';
         return false;
       }
       // 回读验证预置真的写进去了（写失败被 catch 吞掉时
       // 不能假装预置成功，须落到 audio-add 阶梯）。
       try {
-        final back = await platform.getProperty('audio-file');
-        final ok = back.trim() == u;
+        final back = await platform.getProperty('audio-files');
+        final ok = back.contains(u);
         lastAudioPresetDiagnostic =
-            ok ? 'audio-file preset ok' : 'audio-file preset readback mismatch';
+            ok ? 'audio-files preset ok' : 'audio-files preset readback mismatch';
         return ok;
       } catch (_) {
-        lastAudioPresetDiagnostic = 'audio-file preset readback unavailable';
+        lastAudioPresetDiagnostic = 'audio-files preset readback unavailable';
         return true;
       }
     } catch (e) {
-      lastAudioPresetDiagnostic = 'audio-file preset write failed';
+      lastAudioPresetDiagnostic = 'audio-files preset write failed';
       return false;
     }
   }
@@ -674,6 +687,58 @@ class StreamPlayer {
       }
     } finally {
       _stallRecoveryInFlight = false;
+    }
+  }
+
+  void _maybeRecoverAudioDecode(String error) {
+    final request = _lastOpenRequest;
+    if (request == null || _disposed || _userPaused) return;
+    final position = player.state.position;
+    if (!shouldRecoverAudioDecode(
+      error: error,
+      hasExternalAudio: request.audioUrl.isNotEmpty,
+      position: position,
+      recoveries: _audioDecodeRecoveries,
+      lastRecoveryPosition: _lastAudioRecoveryPosition,
+      inFlight: _audioRecoveryInFlight,
+    )) {
+      return;
+    }
+    _audioDecodeRecoveries++;
+    _lastAudioRecoveryPosition = position;
+    _audioRecoveryInFlight = true;
+    _setStallStatus(S.tr('声音轨解码出错，正在从 {t} 处自动恢复（第 {n}/3 次）…', {
+      't': formatPlaybackTime(position),
+      'n': '$_audioDecodeRecoveries',
+    }));
+    unawaited(_runAudioDecodeRecovery(request, position));
+  }
+
+  Future<void> _runAudioDecodeRecovery(
+      _OpenRequest request, Duration position) async {
+    try {
+      await _openInternal(request);
+      if (_disposed ||
+          _userPaused ||
+          !identical(_lastOpenRequest, request)) {
+        return;
+      }
+      // 重开后 seek 回出错位置（留 2 秒余量避开坏帧），
+      // 画面/音轨重新挂载后继续播，进度基本不丢。
+      final target = position > const Duration(seconds: 2)
+          ? position - const Duration(seconds: 2)
+          : Duration.zero;
+      await player.seek(target);
+      await player.play();
+      _setStallStatus(S.tr('声音轨已自动恢复，从 {t} 继续播放', {
+        't': formatPlaybackTime(target),
+      }));
+    } catch (e) {
+      if (!_disposed && identical(_lastOpenRequest, request)) {
+        _setStallStatus(S.tr('声音轨自动恢复失败：{e}', {'e': '$e'}));
+      }
+    } finally {
+      _audioRecoveryInFlight = false;
     }
   }
 
@@ -985,6 +1050,38 @@ bool isExternalAudioError(String error) {
       e.contains('cannot open external file') ||
       e.contains('audio-add') ||
       e.contains('external-audio');
+}
+
+/// 是否音频解码错误（纯函数）：合流音轨中途截断/坏帧时
+/// mpv 报 Error decoding audio，画面通常还在播。
+bool isAudioDecodeError(String error) {
+  final e = error.toLowerCase();
+  return e.contains('error decoding audio') ||
+      e.contains('decoding audio') ||
+      e.contains('audio decoder');
+}
+
+/// 点播音频解码错误是否自动恢复（纯函数）：只守已播起来
+/// 的外挂音轨点播；次数封顶 3，两次恢复间位置须真实
+/// 推进 ≥20 秒（同一坏点反复出错不死循环重开）。
+bool shouldRecoverAudioDecode({
+  required String error,
+  required bool hasExternalAudio,
+  required Duration position,
+  required int recoveries,
+  required Duration lastRecoveryPosition,
+  required bool inFlight,
+}) {
+  if (!isAudioDecodeError(error) || !hasExternalAudio || inFlight) {
+    return false;
+  }
+  if (position < const Duration(seconds: 5)) return false;
+  if (recoveries >= 3) return false;
+  if (recoveries > 0 &&
+      position < lastRecoveryPosition + const Duration(seconds: 20)) {
+    return false;
+  }
+  return true;
 }
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。

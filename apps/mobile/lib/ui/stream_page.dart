@@ -1334,10 +1334,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
       // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
       // 位置继续推进时自动清除（见位置监听）。
-      if (isExternalAudioError(error)) {
-        // 画面在播但声音轨报错：常驻警告，不能静默无声
+      if (isExternalAudioError(error) || isAudioDecodeError(error)) {
+        // 画面在播但声音轨报错：常驻警告，不能静默无声。
+        // 解码错误由播放器自动恢复重开（stallStatus 呈现
+        // 进度），不报播放失败横幅。
         if (_audioWarning.isEmpty) {
-          _audioWarning = S.tr('声音轨加载失败，现在可能只有画面；诊断见复制日志。');
+          _audioWarning = isAudioDecodeError(error)
+              ? S.tr('声音轨解码出错，正在自动恢复；诊断见复制日志。')
+              : S.tr('声音轨加载失败，现在可能只有画面；诊断见复制日志。');
           if (mounted) {
             setState(() => _status = '$_status $_audioWarning');
           }

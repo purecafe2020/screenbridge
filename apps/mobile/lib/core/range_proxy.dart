@@ -138,6 +138,39 @@ String rangeProxyDirective(String? proxyUrl) {
   return 'PROXY ${uri.host}:$port';
 }
 
+/// 上游响应体开头要跳过的字节数（纯函数）。
+///
+/// 206 响应体就是请求区间，跳 0。200 有两种截然不同的
+/// 形态，必须按 Content-Length 区分，误判会把音轨截断
+/// 成解码错误（真机 2026-12-15：IOS 配对播 80 秒后
+/// Error decoding audio）：
+/// - 忽略 Range 返回整文件：Content-Length == 总长，
+///   要跳过 cursor 字节；
+/// - `&range=` 参数形态被接受：200 但响应体只是请求
+///   区间（Content-Length == 区间长或 ≤ 剩余长），
+///   跳 0。旧代码一律按整文件跳读，参数形态重试的块
+///   被整块跳掉、响应提前结束，mpv 拿到截断的音轨。
+int upstreamSkipBytes({
+  required int statusCode,
+  required int contentLength,
+  required int? total,
+  required int cursor,
+  required int chunkEnd,
+}) {
+  if (statusCode != 200 || cursor <= 0) return 0;
+  if (contentLength <= 0) return cursor; // 长度未知，按整文件保守跳读
+  if (total != null) {
+    if (contentLength >= total) return cursor; // 整文件
+    return 0; // 部分响应（参数形态/剩余区间）
+  }
+  // 总长未知：响应体不超过请求区间长 = 部分响应；
+  // 明显长于区间 = 整文件（或从 cursor 起的剩余，
+  // 两者跳读都会错——但整文件是忽略 Range 的标准
+  // 行为，剩余形态只出现在认 Range 的服务器上，
+  // 那种服务器会回 206 不会回 200）。
+  return contentLength <= chunkEnd - cursor + 1 ? 0 : cursor;
+}
+
 class _Entry {
   _Entry(this.url, this.headers, this.proxyUrl);
   final String url;
@@ -304,6 +337,7 @@ class BoundedRangeProxy {
     }
     var cursor = start;
     var first = true;
+    var consecutiveFailures = 0;
     while (true) {
       final size = first ? firstChunkBytes : chunkBytes;
       final chunkEnd = endWanted == null
@@ -326,11 +360,28 @@ class BoundedRangeProxy {
       }
       if (res == null) return;
       final total = _totalOf(res);
-      // 上游忽略 Range 返回 200：响应体从 0 开始，要跳过
-      // cursor 字节、只转发到 chunkEnd。
-      final ignoredRange = res.statusCode == 200 && cursor > 0;
+      // 200 形态区分（整文件 vs 参数形态部分响应）见
+      // upstreamSkipBytes：误判跳读会截断音轨。
+      final skipBytes = upstreamSkipBytes(
+        statusCode: res.statusCode,
+        contentLength: res.contentLength,
+        total: total,
+        cursor: cursor,
+        chunkEnd: chunkEnd,
+      );
+      final ignoredRange = skipBytes > 0;
       if (first) {
-        final effectiveTotal = total ?? res.contentLength;
+        // 部分响应（参数形态）的 Content-Length 是区间长
+        // 不是总长，拿它当总长会算出 last<cursor 误报 416
+        // 或声明错误长度截断响应。总长只认 Content-Range，
+        // 或整文件 200 的 Content-Length。
+        final effectiveTotal = total ??
+            (res.statusCode == 200 &&
+                    res.contentLength > chunkEnd - cursor + 1
+                ? (skipBytes > 0
+                    ? res.contentLength
+                    : cursor + res.contentLength)
+                : -1);
         req.response.statusCode =
             range == null ? HttpStatus.ok : HttpStatus.partialContent;
         final ct = res.headers.contentType;
@@ -361,10 +412,10 @@ class BoundedRangeProxy {
         }
       }
       var sent = 0;
-      var toSkip = ignoredRange ? cursor : 0;
-      // 上游忽略 Range 时这一响应就是整文件：一次转发完
-      // 请求区间，不逐块重下整文件跳读。
-      final want = res.statusCode == 200
+      var toSkip = skipBytes;
+      // 整文件 200：一次转发完请求区间，不逐块重下跳读。
+      // 部分 200（参数形态）：响应体就是本块，want=块长。
+      final want = ignoredRange
           ? ((endWanted ??
                       (res.contentLength > 0
                           ? res.contentLength - 1
@@ -393,17 +444,39 @@ class BoundedRangeProxy {
           },
         ),
       );
-      await req.response.addStream(body);
-      await req.response.flush();
+      var streamFailed = false;
+      try {
+        // 手动转发而非 addStream：addStream 遇上游错误会
+        // 直接关闭响应，续拉补齐无从谈起；手动 add 保持
+        // 响应打开，断流后从已发位置续下一块。
+        await for (final chunk in body) {
+          req.response.add(chunk);
+        }
+        await req.response.flush();
+      } catch (_) {
+        // 上游中途断流/空闲超时：已声明 Content-Length 的
+        // 响应若就此关闭，mpv 拿到截断文件报解码错误。
+        // 从已发位置续拉下一块补齐（次数封顶），而不是
+        // 把截断流交给解码器。
+        streamFailed = true;
+      }
       final next = cursor + sent;
-      if (sent == 0) return;
       if (endWanted != null && next > endWanted) return;
       if (total != null && next >= total) return;
-      // 上游给了比请求少的数据且无总长：视为结束
-      if (total == null && !ignoredRange && sent < want) return;
       if (ignoredRange && res.contentLength > 0 && next >= res.contentLength) {
         return;
       }
+      if (sent == 0) {
+        // 一块都没发出去：首块失败已在上面按状态码呈现；
+        // 中途整块失败重试封顶后收尾。
+        if (!streamFailed || ++consecutiveFailures > 3) return;
+      } else {
+        consecutiveFailures = 0;
+      }
+      // 上游给了比请求少的数据（限块/截断）：只要位置在
+      // 推进就续拉下一块，不假设 EOF——总长未知时误判
+      // EOF 同样截断音轨。真 EOF 时下一块上游回 416，
+      // 非首块状态码路径静默收尾。
       cursor = next;
     }
   }

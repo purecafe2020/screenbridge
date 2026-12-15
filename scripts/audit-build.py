@@ -457,9 +457,9 @@ def audit_stream_player():
         and "youtubeCandidateBetter" in yt,
     )
     check(
-        "stream_player: external audio preset via audio-file before open",
-        "'audio-file'" in text
-        and "getProperty('audio-file')" in text
+        "stream_player: external audio preset via audio-files before open",
+        "setProperty('audio-files', audioFilesPropertyValue(u))" in text
+        and "getProperty('audio-files')" in text
         and text.find("_applyAudioFilesProperty(playAudioUrl)")
         < text.find("player.open(")
         and text.find("_applyAudioFilesProperty(playAudioUrl)") != -1,
@@ -566,6 +566,19 @@ def audit_features_20261215():
           has("playback_probe.dart", "parseManualProxy")
           and has("playback_probe.dart", "'manual'")
           and "ManualProxy" in read(ROOT / "apps/mobile/lib/ui/settings_page.dart"))
+    # Audio decode mid-playback (2026-12-15): range proxy must
+    # distinguish partial-200 (range param) from full-file 200
+    # and resume after upstream truncation; audio preset must
+    # use list-form audio-files (singular is append alias, its
+    # readback mismatch caused duplicate external-audio mount);
+    # VOD decode errors recover by reopen+seek, capped.
+    check("youtube: range proxy partial-200 + resume present",
+          has("range_proxy.dart", "upstreamSkipBytes")
+          and has("range_proxy.dart", "consecutiveFailures"))
+    check("youtube: audio-files list preset + decode recovery",
+          has("stream_player.dart", "audioFilesPropertyValue(u)")
+          and has("stream_player.dart", "shouldRecoverAudioDecode")
+          and "setProperty('audio-file'" not in read(STREAM_PLAYER))
 
 
 def main():
