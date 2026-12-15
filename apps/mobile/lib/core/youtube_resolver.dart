@@ -171,6 +171,16 @@ class YoutubeResolver implements StreamResolver {
           .add((client: client.clientName, message: outcome.failureMessage));
       clientNotes
           .add('${client.clientName}: ${outcome.failureMessage}');
+      // 机器人检查熔断：同一出口连续 3 家被 bot-check，
+      // 再试其余客户端只是同 IP 连发 player 请求，
+      // 只会加重标记。停收集，如实报错。
+      if (clientFailures
+              .where((f) => f.message.contains('机器人检查'))
+              .length >=
+          3) {
+        clientNotes.add('bot-check circuit breaker');
+        break;
+      }
       // ERROR/unavailable 也继续换客户端：该状态是客户端相关
       // 的（VM 实测 WEB_EMBEDDED 对可播视频报 unavailable，
       // VISIONOS/ANDROID 正常），首个客户端报 ERROR 就停会
@@ -1095,16 +1105,16 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
   YoutubeClientProfile(
     clientName: 'ANDROID',
     clientId: '3',
-    clientVersion: '20.10.38',
+    clientVersion: '21.26.364',
     userAgent:
-        'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+        'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip',
     clientFields: {'osName': 'Android', 'osVersion': '11'},
   ),
   YoutubeClientProfile(
     clientName: 'IOS',
     clientId: '5',
-    clientVersion: '20.10.4',
-    userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 '
+    clientVersion: '21.26.4',
+    userAgent: 'com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_2 '
         'like Mac OS X;)',
     clientFields: {
       'deviceMake': 'Apple',
@@ -1183,6 +1193,54 @@ bool isYoutubeBotCheck(String? reason) {
   return r.contains('not a bot') || r.contains('unusual traffic');
 }
 
+
+/// Innertube player 请求构造（纯函数，可单测）。
+/// 形状对齐 yt-dlp/NewPipe 已知正常形态：context.client
+/// 带 hl/gl/visitorData，playbackContext 带
+/// html5Preference，头带 X-Youtube-Client-Name/Version、
+/// Origin、Referer(watch 页)、Accept-Language。
+/// 不带 API key（yt-dlp/NewPipe 均不带，key 可选）、
+/// 不带 Sec-Fetch-Mode: navigate（那是页面导航形态，
+/// API POST 发这个与真实客户端不符）。
+({Map<String, dynamic> body, Map<String, String> headers})
+    buildYoutubePlayerRequest(
+        YoutubeClientProfile client, String videoId, String? visitorData) {
+  final body = <String, dynamic>{
+    'context': {
+      'client': {
+        'clientName': client.clientName,
+        'clientVersion': client.clientVersion,
+        'userAgent': client.userAgent,
+        'hl': 'en',
+        'gl': 'US',
+        'timeZone': 'UTC',
+        'utcOffsetMinutes': 0,
+        if (visitorData != null) 'visitorData': visitorData,
+        ...client.clientFields,
+      },
+      if (client.embedUrl != null)
+        'thirdParty': {'embedUrl': client.embedUrl},
+    },
+    'videoId': videoId,
+    'playbackContext': {
+      'contentPlaybackContext': {'html5Preference': 'HTML5_PREF_WANTS'},
+    },
+    'contentCheckOk': true,
+    'racyCheckOk': true,
+  };
+  final headers = <String, String>{
+    'Content-Type': 'application/json',
+    'User-Agent': client.userAgent,
+    'X-Youtube-Client-Name': client.clientId,
+    'X-Youtube-Client-Version': client.clientVersion,
+    'Origin': 'https://www.youtube.com',
+    'Referer': 'https://www.youtube.com/watch?v=$videoId',
+    'Accept-Language': 'en-US,en;q=0.9',
+    if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
+  };
+  return (body: body, headers: headers);
+}
+
 /// Innertube player 接口的薄封装：游客身份，不带 API key、
 /// 不带任何登录态。
 class _YoutubeApi {
@@ -1224,40 +1282,14 @@ class _YoutubeApi {
       String videoId, YoutubeClientProfile client,
       {Duration timeout = const Duration(seconds: 12)}) async {
     final visitorData = await _fetchVisitorData(client.userAgent);
-    final body = <String, dynamic>{
-      'context': {
-        'client': {
-          'clientName': client.clientName,
-          'clientVersion': client.clientVersion,
-          'userAgent': client.userAgent,
-          'hl': 'en',
-          'timeZone': 'UTC',
-          'utcOffsetMinutes': 0,
-          if (visitorData != null) 'visitorData': visitorData,
-          ...client.clientFields,
-        },
-        if (client.embedUrl != null)
-          'thirdParty': {'embedUrl': client.embedUrl},
-      },
-      'videoId': videoId,
-      'contentCheckOk': true,
-      'racyCheckOk': true,
-    };
+    final req = buildYoutubePlayerRequest(client, videoId, visitorData);
     final http.Response res;
     try {
       res = await http
           .post(
             Uri.parse(_playerUrl),
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': client.userAgent,
-              'X-Youtube-Client-Name': client.clientId,
-              'X-Youtube-Client-Version': client.clientVersion,
-              'Origin': 'https://www.youtube.com',
-              'Sec-Fetch-Mode': 'navigate',
-              if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
-            },
-            body: jsonEncode(body),
+            headers: req.headers,
+            body: jsonEncode(req.body),
           )
           .timeout(timeout);
     } catch (e) {

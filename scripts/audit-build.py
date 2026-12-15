@@ -540,6 +540,14 @@ def audit_features_20261215():
           and has("stream_player.dart", "proxyUrl: egressProxy"))
     check("youtube: collection deadline present",
           has("youtube_resolver.dart", "totalBudget"))
+    # Innertube fingerprint (2026-12-15): request builder with
+    # Referer/playbackContext, no Sec-Fetch navigate, bot-check
+    # circuit breaker so one exit is not hammered by 7 clients.
+    check("youtube: innertube fingerprint + bot breaker",
+          has("youtube_resolver.dart", "buildYoutubePlayerRequest")
+          and has("youtube_resolver.dart", "bot-check circuit breaker")
+          and "'Sec-Fetch-Mode': 'navigate'"
+              not in read(ROOT / "apps/mobile/lib/core/youtube_resolver.dart"))
     # Resolver egress (2026-12-15): Dart HTTP must share mpv's
     # system-proxy decision via global HttpOverrides; registry
     # ProxyEnable DWORD + PAC fallback; LAN bypass.

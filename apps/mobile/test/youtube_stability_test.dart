@@ -182,6 +182,20 @@ void main() {
       expect(extractVisitorData(r'{"visitorData":"Cgtabc\u003d\u003d"}'),
           'Cgtabc==');
     });
+    test('player request fingerprint shape', () {
+      final client = youtubeClientProfiles.first;
+      final req = buildYoutubePlayerRequest(client, 'dQw4w9WgXcQ', 'VD');
+      expect(req.headers['X-Youtube-Client-Name'], client.clientId);
+      expect(req.headers['Referer'],
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      expect(req.headers.containsKey('Sec-Fetch-Mode'), isFalse);
+      final ctx = (req.body['context'] as Map)['client'] as Map;
+      expect(ctx['gl'], 'US');
+      expect(ctx['visitorData'], 'VD');
+      expect(req.body['playbackContext'], isNotNull);
+      expect(req.body['contentCheckOk'], isTrue);
+      expect(req.body['racyCheckOk'], isTrue);
+    });
     test('bot check classification', () {
       expect(isYoutubeBotCheck("Sign in to confirm you're not a bot"), isTrue);
       expect(isYoutubeBotCheck('This video is unavailable'), isFalse);
