@@ -51,6 +51,7 @@ void main() {
     bool decide({
       String error = 'Error decoding audio.',
       bool ext = true,
+      bool vod = false,
       Duration pos = const Duration(seconds: 80),
       int rec = 0,
       Duration last = Duration.zero,
@@ -59,6 +60,7 @@ void main() {
         shouldRecoverAudioDecode(
           error: error,
           hasExternalAudio: ext,
+          isVod: vod,
           position: pos,
           recoveries: rec,
           lastRecoveryPosition: last,
@@ -68,7 +70,11 @@ void main() {
       expect(isAudioDecodeError('Error decoding audio.'), isTrue);
       expect(decide(), isTrue);
     });
-    test('无外挂音轨/刚起播/非解码错误不恢复', () {
+    test('合一流点播同样恢复（抖音/360 真机约66秒解码错误）', () {
+      expect(decide(ext: false, vod: true), isTrue);
+      expect(decide(ext: false, vod: true, rec: 3), isFalse);
+    });
+    test('无外挂音轨且非点播/刚起播/非解码错误不恢复', () {
       expect(decide(ext: false), isFalse);
       expect(decide(pos: const Duration(seconds: 2)), isFalse);
       expect(decide(error: 'HTTP error 403'), isFalse);

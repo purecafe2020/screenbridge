@@ -26,6 +26,7 @@ import '../core/parse_diagnostics.dart';
 import '../core/channel_health.dart';
 import '../core/playback_probe.dart';
 import '../core/play_history.dart';
+import '../core/range_proxy.dart';
 import '../core/resolved_stream_cache.dart';
 import '../core/pricing.dart';
 import '../core/record_schedule.dart';
@@ -172,6 +173,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   Timer? _watchdogTimer;
   PlaybackFallbackStage _fallbackStage = PlaybackFallbackStage.primary;
   DateTime? _openStartedAt;
+  // 正在进行的播放尝试代次（probe/open/音轨挂载未返回）：
+  // 看门狗据此不抢先降级（见 watchdogNextStage 注释）。
+  int? _attemptInFlightGen;
   bool _positionAdvanced = false;
   bool _awaitingFirstFrame = false;
   double _rate = 1.0;
@@ -355,6 +359,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 直播卡顿看门狗：重连/放弃/恢复如实进状态区，
     // 不能让用户对着冻结画面猜（缺陷 1）。
     _subs.add(p.stallStatusStream.listen((s) {
+      if (s.isNotEmpty) _diag.log('stall-status', s);
       if (!mounted || s == _stallStatus) return;
       setState(() => _stallStatus = s);
     }));
@@ -815,6 +820,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
     });
     _armWatchdog();
+    final attemptWatch = Stopwatch()..start();
+    _attemptInFlightGen = gen;
+    _diag.log('play-attempt',
+        'gen=$gen name=${c.name} form=${c.audioUrl.isEmpty ? 'single' : 'pair'} '
+        'stage=${stage ?? _fallbackStage} variant=$variant tlsVerify=$tlsVerify '
+        'fallback=${c.fallbackUrl.isEmpty ? 'none' : (c.fallbackAudioUrl.isEmpty ? 'single' : 'pair')}');
     try {
       // HLS 独立音轨（X/YouTube 清单声音不在视频变体里）：
       // 显式选画面变体 + 把声音播单作外挂音轨同播，不靠 mpv
@@ -876,7 +887,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         final probe = await probePlaybackUrl(playUrl,
             headers: c.headers.isEmpty ? null : c.headers, variant: variant);
         if (stale()) return;
-        _diag.log('playback-probe', probe.summary);
+        _diag.log('playback-probe',
+            'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${probe.summary}');
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
               .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
@@ -899,12 +911,18 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         overrides: overrides,
       );
       await player.play();
-      if (stale()) return;
+      if (_attemptInFlightGen == gen) _attemptInFlightGen = null;
+      // 先记诊断再判 stale：被看门狗/切台抢先的尝试也必须
+      // 留下形态/耗时/audioOk，不能静默消失（真机降级
+      // 360p 时 1080 尝试在诊断里毫无痕迹）。
       _diag.log('player-open',
+          'gen=$gen name=${c.name} elapsedMs=${attemptWatch.elapsedMilliseconds} '
           'variant=${player.lastVariant} proxy=${player.lastProxyDescription} '
           'headers=${player.lastHeaderNames} '
           'audioPreset=${player.lastAudioPresetDiagnostic} '
-          'audioAttach=${player.lastAudioAttachDiagnostic} audioOk=$audioOk');
+          'audioAttach=${player.lastAudioAttachDiagnostic} audioOk=$audioOk '
+          'stale=${stale()}');
+      if (stale()) return;
       // 音轨挂载失败备选链（绝不静默无声）：直连重试（代理
       // 出口被拒时）→ 备选地址（另一声音格式/带声音合成流）
       // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实
@@ -920,6 +938,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             player.lastProxyUsed &&
             !_audioVariantTried) {
           _audioVariantTried = true;
+          _diag.log('audio-fallback', 'gen=$gen step=noProxy detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.connecting;
             _status = S.tr('声音轨加载失败，正在改走直连重试…');
@@ -942,6 +961,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             clientName.isNotEmpty &&
             const YoutubeResolver().canHandle(source)) {
           _audioAltClientTried = true;
+          _diag.log('audio-fallback',
+              'gen=$gen step=altClient from=$clientName detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.connecting;
             _status =
@@ -971,6 +992,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           // 双轨流式挂载失败兜底：下载双轨本地合并再播
           // （高清有声，不降清）；失败带诊断落到下一级。
           _mergeTried = true;
+          _diag.log('audio-fallback', 'gen=$gen step=merge detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.buffering;
             _status = S.tr('双轨声音加载失败，正在下载合并后播放…');
@@ -990,6 +1012,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             ParseBackend.configured &&
             source.startsWith('http')) {
           _audioBackendTried = true;
+          _diag.log('audio-fallback', 'gen=$gen step=backend detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.connecting;
             _status = S.tr('声音轨加载失败（{d}），正在转交解析服务重试…', {'d': failureDetail});
@@ -1060,7 +1083,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         }
       }
     } catch (e) {
-      _diag.log('select-terminal-failure', '$e');
+      if (_attemptInFlightGen == gen) _attemptInFlightGen = null;
+      _diag.log('select-terminal-failure',
+          'gen=$gen name=${c.name} elapsedMs=${attemptWatch.elapsedMilliseconds} $e');
       if (stale()) return;
       _watchdogTimer?.cancel();
       _awaitingFirstFrame = false;
@@ -1168,8 +1193,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         canLowerQuality: const YoutubeResolver().canHandle(source),
         backendConfigured: ParseBackend.configured,
         bufferingProgress: grew,
+        openInFlight: _attemptInFlightGen != null,
       );
       if (next == null) return;
+      _diag.log('watchdog-fallback',
+          'from=$_fallbackStage to=$next '
+          'elapsedMs=${DateTime.now().difference(started).inMilliseconds} '
+          'buffered=$_buffered pct=$_bufferingPct '
+          'channel=${_selected?.name ?? '-'}');
       _watchdogTimer?.cancel();
       unawaited(_runWatchdogFallback(next, source));
     });
@@ -1191,12 +1222,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               await const YoutubeResolver().resolveCapped(source, 480);
           if (!mounted) return;
           if (resolved.channels.isNotEmpty) {
+            _diag.log('watchdog-lower-quality',
+                'capped=480 channel=${resolved.channels.first.name} '
+                'form=${resolved.channels.first.audioUrl.isEmpty ? 'single' : 'pair'}');
             setState(() => _channels = resolved.channels);
             await _selectChannel(resolved.channels.first,
                 keepRecovery: true, stage: stage);
             return;
           }
-        } catch (_) {
+          _diag.log('watchdog-lower-quality', 'capped=480 channels=0');
+        } catch (e) {
+          _diag.log('watchdog-lower-quality', 'capped=480 failed: $e');
           // 限高也拿不到：落到下一级（解析服务/如实报错）
         }
         if (!mounted) return;
@@ -1227,12 +1263,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                     channels: resolved.channels,
                     sourceUrl: resolved.sourceUrl,
                     diagnostics: resolved.diagnostics)));
+            _diag.log('watchdog-backend',
+                'channel=${resolved.channels.first.name}');
             setState(() => _channels = resolved.channels);
             await _selectChannel(resolved.channels.first,
                 keepRecovery: true, stage: stage);
             return;
           }
-        } catch (_) {
+          _diag.log('watchdog-backend', 'channels=0');
+        } catch (e) {
+          _diag.log('watchdog-backend', 'failed: $e');
           // 解析服务也失败：落到如实报错
         }
         if (!mounted) return;
@@ -1359,12 +1399,34 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 依次自动试备选地址、重新解析（地址过期 403 的常见解法），
   /// 各一次；都失败把带诊断的失败原因写进状态栏供截图反馈。
   Future<void> _onPlayerError(String error) async {
-    if (!mounted || _recovering) return;
+    if (!mounted) return;
+    if (_recovering) {
+      // 恢复中途的错误不处理也要留诊断，否则失败链断档
+      _diag.log('player-error-during-recovery', error);
+      return;
+    }
     final channel = _selected;
     if (channel == null || !_playing) return;
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
     if (_playbackStarted) {
       _diag.log('player-error-while-playing', error);
+      if (isAudioDecodeError(error)) {
+        // 三类源（外挂音轨/合一流/直连 MP4）都在约 60-70
+        // 秒报解码错误，根因未定性：出错瞬间的位置/缓冲/
+        // mpv 日志尾巴必须进诊断，下次真机才能区分上游
+        // 断流、缓存边界还是解码器时间戳问题。
+        final tail = (_player?.recentLogLines ?? const <String>[])
+            .reversed
+            .take(8)
+            .toList()
+            .reversed
+            .map(redactUrlsInLog)
+            .join(' | ');
+        _diag.log('audio-decode-error-context',
+            'channel=${channel.name} form=${channel.audioUrl.isEmpty ? 'single' : 'pair'} '
+            'pos=$_position dur=$_duration buffered=$_buffered '
+            'pct=$_bufferingPct mpvLog=$tail');
+      }
       // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
       // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
       // 位置继续推进时自动清除（见位置监听）。
@@ -1543,6 +1605,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 改播备选地址（备选是合流配对时带上声音轨）。
   Future<void> _tryFallbackChannel(StreamChannel channel,
       {required String status}) async {
+    _diag.log('play-fallback',
+        'from=${channel.name} form=${channel.audioUrl.isEmpty ? 'single' : 'pair'} '
+        'toForm=${channel.fallbackAudioUrl.isEmpty ? 'single' : 'pair'} status=$status');
     _fallbackTried = true;
     _recovering = true;
     setState(() {
@@ -3863,12 +3928,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 onPressed: () async {
                   // player 行在 open 时已记（player-open），
                   // 复制时不再追加，重复复制不堆重复行。
+                  final proxyStats =
+                      BoundedRangeProxy.instance.diagnosticsSnapshot();
                   await Clipboard.setData(ClipboardData(
                       text: _diag.format(
-                    platform: Platform.operatingSystem,
-                    sourceUrl: extractFirstUrl(_urlCtrl.text),
-                    status: _status,
-                  )));
+                            platform: Platform.operatingSystem,
+                            sourceUrl: extractFirstUrl(_urlCtrl.text),
+                            status: _status,
+                          ) +
+                          (proxyStats.isEmpty
+                              ? ''
+                              : '\n${proxyStats.join('\n')}')));
                   _toast(S.tr('诊断日志已复制（不含 Cookie/签名）'));
                 },
               ),

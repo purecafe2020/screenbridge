@@ -301,6 +301,28 @@ void main() {
       expect(next(PlaybackFallbackStage.backend), PlaybackFallbackStage.giveUp);
       expect(next(PlaybackFallbackStage.giveUp), isNull);
     });
+    test('open/挂载进行中不抢先降级（1080 合流被降 360p 真机）', () {
+      expect(
+          watchdogNextStage(
+            stage: PlaybackFallbackStage.primary,
+            elapsed: const Duration(seconds: 17),
+            positionAdvanced: false,
+            canLowerQuality: true,
+            backendConfigured: true,
+            openInFlight: true,
+          ),
+          isNull);
+      // open 返回后仍没推进：立即回退，不无限等
+      expect(
+          watchdogNextStage(
+            stage: PlaybackFallbackStage.primary,
+            elapsed: const Duration(seconds: 17),
+            positionAdvanced: false,
+            canLowerQuality: true,
+            backendConfigured: true,
+          ),
+          PlaybackFallbackStage.lowerQuality);
+    });
     test('不支持限高时跳过该级', () {
       expect(next(PlaybackFallbackStage.primary, canLower: false),
           PlaybackFallbackStage.backend);

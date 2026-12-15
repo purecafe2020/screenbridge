@@ -706,6 +706,12 @@ class StreamPlayer {
     if (!shouldRecoverAudioDecode(
       error: error,
       hasExternalAudio: request.audioUrl.isNotEmpty,
+      // 合一流点播同样 reopen+seek 恢复（真机 2026-12-15：
+      // YouTube 360 合一流与抖音合一 MP4 直连都在约 66 秒
+      // 报 Error decoding audio，旧逻辑只守外挂音轨，状态区
+      // 却显示「正在自动恢复」——假恢复）。直播时长未知
+      // 不走这条（直播看门狗守），本地文件重开无害。
+      isVod: !isLiveDuration(player.state.duration),
       position: position,
       recoveries: _audioDecodeRecoveries,
       lastRecoveryPosition: _lastAudioRecoveryPosition,
@@ -1092,18 +1098,22 @@ bool isAudioDecodeError(String error) {
       e.contains('audio decoder');
 }
 
-/// 点播音频解码错误是否自动恢复（纯函数）：只守已播起来
-/// 的外挂音轨点播；次数封顶 3，两次恢复间位置须真实
-/// 推进 ≥20 秒（同一坏点反复出错不死循环重开）。
+/// 点播音频解码错误是否自动恢复（纯函数）：守已播起来的
+/// 点播（外挂音轨合流与合一流都算，reopen+seek 同路）；
+/// 直播（时长未知）不走这条。次数封顶 3，两次恢复间
+/// 位置须真实推进 ≥20 秒（同一坏点反复出错不死循环）。
 bool shouldRecoverAudioDecode({
   required String error,
   required bool hasExternalAudio,
+  bool isVod = false,
   required Duration position,
   required int recoveries,
   required Duration lastRecoveryPosition,
   required bool inFlight,
 }) {
-  if (!isAudioDecodeError(error) || !hasExternalAudio || inFlight) {
+  if (!isAudioDecodeError(error) ||
+      (!hasExternalAudio && !isVod) ||
+      inFlight) {
     return false;
   }
   if (position < const Duration(seconds: 5)) return false;
@@ -1231,9 +1241,17 @@ PlaybackFallbackStage? watchdogNextStage({
   required bool canLowerQuality,
   required bool backendConfigured,
   bool bufferingProgress = false,
+  bool openInFlight = false,
   Duration timeout = const Duration(seconds: 10),
 }) {
   if (positionAdvanced) return null;
+  // 本次尝试的 probe/open/音轨挂载还在进行中（挂载等待
+  // 上限 16 秒 > 看门狗 10 秒）：不抢先降级。真机
+  // 2026-12-15：1080 合流 open 未返回就被看门狗限高
+  // 重解析降到 360p，尝试结果/失败原因全丢、诊断只剩
+  // 两次 probe。等尝试出结论（open 返回）再判定，届时
+  // elapsed 已超限、位置仍没推进会立即回退，不无限等。
+  if (openInFlight) return null;
   // 缓冲在真实推进（已缓冲位置/百分比增长）说明连接活着，
   // 只是慢：不打断、不降级，给它时间（慢源误杀教训）。
   if (bufferingProgress) return null;

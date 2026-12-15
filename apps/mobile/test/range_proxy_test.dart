@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/range_proxy.dart';
 import 'package:screenbridge_mobile/core/youtube_resolver.dart';
@@ -18,8 +21,7 @@ void main() {
     });
     test('boundedChunkPlan caps chunk size', () {
       expect(boundedChunkPlan(0, null, chunk: 10), [(0, 9)]);
-      expect(boundedChunkPlan(0, 25, chunk: 10),
-          [(0, 9), (10, 19), (20, 25)]);
+      expect(boundedChunkPlan(0, 25, chunk: 10), [(0, 9), (10, 19), (20, 25)]);
       expect(boundedChunkPlan(10, 5), isEmpty);
     });
   });
@@ -33,6 +35,256 @@ void main() {
       expect(names, containsAll(['VISIONOS', 'TVHTML5', 'MWEB', 'ANDROID']));
       expect(youtubeClientDownloadRank('TVHTML5'),
           lessThan(youtubeClientDownloadRank('ANDROID')));
+    });
+  });
+  group('BoundedRangeProxy 诊断计数与缺陷修复（本地上游）', () {
+    late HttpServer upstream;
+    late List<int> data;
+    // 上游行为开关
+    var fail403Once = false;
+    var status416Once = false;
+    var noContentRange = false;
+    int? emptyOnceAt;
+    int? misalignOnceAt;
+    int? overlongOnceAt;
+    int? truncateOnceAt;
+    var upstreamDelay = Duration.zero;
+    var upstreamRequests = 0;
+
+    setUp(() async {
+      data = List.generate(10000, (i) => i % 251);
+      fail403Once = false;
+      status416Once = false;
+      noContentRange = false;
+      emptyOnceAt = null;
+      misalignOnceAt = null;
+      overlongOnceAt = null;
+      truncateOnceAt = null;
+      upstreamDelay = Duration.zero;
+      upstreamRequests = 0;
+      upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstream.listen((req) async {
+        upstreamRequests++;
+        if (upstreamDelay > Duration.zero) {
+          await Future<void>.delayed(upstreamDelay);
+        }
+        final rangeParam = req.uri.queryParameters['range'];
+        final isParam = rangeParam != null;
+        if (fail403Once && !isParam) {
+          fail403Once = false;
+          req.response.statusCode = 403;
+          await req.response.close();
+          return;
+        }
+        if (status416Once && !isParam) {
+          // Range 头形态被拒报 416，&range= 参数形态可用
+          status416Once = false;
+          req.response.statusCode = 416;
+          req.response.headers.set('Content-Range', 'bytes */${data.length}');
+          await req.response.close();
+          return;
+        }
+        int? start;
+        int? end;
+        if (isParam) {
+          final p = rangeParam.split('-');
+          start = int.parse(p[0]);
+          end = int.parse(p[1]);
+        } else {
+          final r = parseRangeRequest(req.headers.value('range'));
+          if (r is SpanRange) {
+            start = r.start;
+            end = r.end;
+          }
+        }
+        if (start == null) {
+          req.response.headers.contentLength = data.length;
+          req.response.add(data);
+          await req.response.close();
+          return;
+        }
+        if (start >= data.length) {
+          req.response.statusCode = 416;
+          req.response.headers.set('Content-Range', 'bytes */${data.length}');
+          await req.response.close();
+          return;
+        }
+        final e = (end == null || end >= data.length) ? data.length - 1 : end;
+        if (emptyOnceAt == start) {
+          emptyOnceAt = null;
+          req.response.statusCode = 206;
+          req.response.headers
+              .set('Content-Range', 'bytes $start-$e/${data.length}');
+          req.response.headers.contentLength = 0;
+          await req.response.close();
+          return;
+        }
+        if (misalignOnceAt == start) {
+          misalignOnceAt = null;
+          final body0 = data.sublist(0, e - start + 1);
+          req.response.statusCode = 206;
+          req.response.headers.set(
+              'Content-Range', 'bytes 0-${body0.length - 1}/${data.length}');
+          req.response.headers.contentLength = body0.length;
+          req.response.add(body0);
+          await req.response.close();
+          return;
+        }
+        if (overlongOnceAt == start) {
+          overlongOnceAt = null;
+          // 206 无 Content-Range 却回整文件长：起始偏移
+          // 无法证明（实际从 0 起），必须丢弃重拉
+          req.response.statusCode = 206;
+          req.response.headers.contentLength = data.length;
+          req.response.add(data);
+          await req.response.close();
+          return;
+        }
+        final body = data.sublist(start, e + 1);
+        if (truncateOnceAt == start) {
+          truncateOnceAt = null;
+          final socket = await req.response.detachSocket(writeHeaders: false);
+          socket.write('HTTP/1.1 206 Partial Content\r\n'
+              'Content-Range: bytes $start-$e/${data.length}\r\n'
+              'Content-Length: ${body.length}\r\n\r\n');
+          socket.add(body.sublist(0, body.length ~/ 2));
+          await socket.flush();
+          socket.destroy();
+          return;
+        }
+        req.response.statusCode = 206;
+        if (!noContentRange) {
+          req.response.headers
+              .set('Content-Range', 'bytes $start-$e/${data.length}');
+        }
+        req.response.headers.contentLength = body.length;
+        req.response.add(body);
+        await req.response.close();
+      });
+    });
+
+    tearDown(() async => upstream.close(force: true));
+
+    Future<(BoundedRangeProxy, List<int>)> fetchViaProxy(
+        {String? range}) async {
+      final proxy = BoundedRangeProxy(chunkBytes: 1000, firstChunkBytes: 1000);
+      final url = await proxy.register(
+          'http://127.0.0.1:${upstream.port}/audio?sig=secret', const {});
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        if (range != null) req.headers.set('Range', range);
+        final res = await req.close();
+        expect(res.statusCode, anyOf(200, 206));
+        return (proxy, await res.expand((c) => c).toList());
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    test('snapshot 计数正确：状态码分布/空块/错位/重试', () async {
+      fail403Once = true;
+      misalignOnceAt = 1000;
+      emptyOnceAt = 2000;
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
+      expect(bytes, data);
+      // 403 重试参数形态 + 错位丢弃重拉 + 空块重拉，
+      // 其余 7 块直达：req=13，206 共 12 次
+      expect(proxy.diagnosticsSnapshot(), [
+        'range-proxy#1 host=127.0.0.1 req=13 status={206:12,403:1} '
+            'retry=1 cont=0 empty=1 misalign=1 cursor=10000 '
+            'sent=10000 lastErr=none'
+      ]);
+    });
+
+    test('snapshot 无上游请求时为空', () async {
+      final proxy = BoundedRangeProxy();
+      await proxy.register(
+          'http://127.0.0.1:${upstream.port}/audio?sig=secret', const {});
+      expect(proxy.diagnosticsSnapshot(), isEmpty);
+    });
+
+    test('上游截断续拉计数 cont', () async {
+      truncateOnceAt = 1000;
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
+      expect(bytes, data);
+      expect(proxy.diagnosticsSnapshot(), [
+        'range-proxy#1 host=127.0.0.1 req=11 status={206:11} '
+            'retry=0 cont=1 empty=0 misalign=0 cursor=10000 '
+            'sent=10000 lastErr=none'
+      ]);
+    });
+
+    test('416 换 range 参数形态重试成功', () async {
+      status416Once = true;
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=5500-');
+      expect(bytes, data.sublist(5500));
+      expect(proxy.diagnosticsSnapshot(), [
+        'range-proxy#1 host=127.0.0.1 req=6 status={206:5,416:1} '
+            'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
+            'sent=4500 lastErr=none'
+      ]);
+    });
+
+    test('206 无 Content-Range 超长丢弃重拉成功', () async {
+      overlongOnceAt = 1000;
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
+      expect(bytes, data);
+      expect(proxy.diagnosticsSnapshot(), [
+        'range-proxy#1 host=127.0.0.1 req=11 status={206:11} '
+            'retry=0 cont=0 empty=0 misalign=1 cursor=10000 '
+            'sent=10000 lastErr=none'
+      ]);
+    });
+
+    test('总长未知 chunked 转发，真 EOF 416 换形态后正常收尾', () async {
+      noContentRange = true;
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
+      expect(bytes, data);
+      // 10 块数据 + EOF 处头形态/参数形态各一次 416
+      expect(proxy.diagnosticsSnapshot(), [
+        'range-proxy#1 host=127.0.0.1 req=12 status={206:10,416:2} '
+            'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
+            'sent=10000 lastErr=none'
+      ]);
+    });
+
+    test('后缀 Range 探针加一块', () async {
+      final (proxy, bytes) = await fetchViaProxy(range: 'bytes=-500');
+      expect(bytes, data.sublist(9500));
+      expect(proxy.diagnosticsSnapshot().single, contains('req=2'));
+      expect(proxy.diagnosticsSnapshot().single, contains('sent=500'));
+    });
+
+    test('客户端断开立即收尾，不再逐块拉上游', () async {
+      upstreamDelay = const Duration(milliseconds: 80);
+      final proxy = BoundedRangeProxy(chunkBytes: 1000, firstChunkBytes: 1000);
+      final url = await proxy.register(
+          'http://127.0.0.1:${upstream.port}/audio?sig=secret', const {});
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('Range', 'bytes=0-');
+      final res = await req.close();
+      final firstData = Completer<void>();
+      final sub = res.listen((_) {
+        if (!firstData.isCompleted) firstData.complete();
+      }, onError: (_) {});
+      await firstData.future;
+      await sub.cancel();
+      client.close(force: true);
+      // 轮询 snapshot 等断开被记录
+      var line = '';
+      for (var i = 0; i < 50; i++) {
+        final snap = proxy.diagnosticsSnapshot();
+        if (snap.isNotEmpty) line = snap.single;
+        if (line.contains('lastErr=client-disconnect')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(line, contains('lastErr=client-disconnect'));
+      expect(upstreamRequests, lessThan(10));
+      final settled = upstreamRequests;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(upstreamRequests, settled);
     });
   });
 }

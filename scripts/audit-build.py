@@ -590,6 +590,18 @@ def audit_features_20261215():
           and "markProven" in page
           and "dedupe" in page
           and "ResolvedStreamCache.instance.invalidate" not in page)
+    # Watchdog vs in-flight open (2026-12-15): 10s watchdog
+    # preempted a 1080p pair open (attach wait up to 16s) and
+    # silently downgraded to 360p with no diagnostics; range
+    # proxy must expose per-stream counters for decode-error
+    # forensics (muxed streams hit it too, not just pairs).
+    check("youtube: watchdog open-in-flight + attempt diagnostics",
+          has("stream_player.dart", "openInFlight")
+          and "watchdog-fallback" in page
+          and "play-attempt" in page)
+    check("youtube: range proxy counter diagnostics present",
+          has("range_proxy.dart", "diagnosticsSnapshot")
+          and "diagnosticsSnapshot" in page)
     check("youtube: audio-files list preset + decode recovery",
           has("stream_player.dart", "audioFilesPresetCommands(u)")
           and has("stream_player.dart", "isEmptyExternalFileError")
