@@ -5,11 +5,29 @@ import 'dart:io';
 /// 地址只认有界 Range，mpv/ffmpeg 的开放式 bytes=0- 请求被
 /// 403/空响应（真机 2026-12-15：有界探针 206、开放探针空、
 /// 播放器 403）。本代理在 loopback 上把 mpv 的请求翻译成
-/// 一连串 ≤4MiB 的有界 Range 上游请求并流式转发，mpv 看到
-/// 的是普通本地 HTTP 流。只绑 127.0.0.1、随机端口、token
-/// 路径，不对外提供服务。
+/// 一连串有界 Range 上游请求并流式转发，mpv 看到的是普通
+/// 本地 HTTP 流。只绑 127.0.0.1、随机端口、token 路径，
+/// 不对外提供服务。
+///
+/// 稳定性要点（2026-12-15 审计）：
+/// - 出口与 mpv 原本应走的出口一致：调用方把系统代理决策
+///   结果传入，代理上游经同一代理发请求——否则需代理的
+///   网络下 mpv 能通、代理直连 googlevideo 却被拒/限速，
+///   双轨经代理反而比直连更差。
+/// - 后缀 Range（bytes=-N，mp4 moov 定位常用）正确翻译，
+///   不再当无 Range 返回整文件。
+/// - 上游忽略 Range 返回 200 整文件时按请求区间跳读/截断，
+///   不把整文件塞给只要一小段的 mpv。
+/// - 单块上游瞬态失败（5xx/429/连接重置/403）同块重试一次，
+///   403 时换 `&range=` 参数形态（googlevideo 认的另一种
+///   有界请求形状，合并下载已验证）。
+/// - 首块小（快速出画/seek 响应）、后续大块（吞吐）；
+///   addStream 背压转发，不在内存里堆整块。
+/// - 上游连接/空闲超时：上游挂死时及时收尾让 mpv 走
+///   备选链，而不是无限缓冲。
 
 const int kRangeProxyChunkBytes = 4 * 1024 * 1024;
+const int kRangeProxyFirstChunkBytes = 512 * 1024;
 
 /// 是否需要走有界 Range 代理的主机（纯函数）。
 bool needsBoundedRangeProxy(String url) {
@@ -17,14 +35,46 @@ bool needsBoundedRangeProxy(String url) {
   return host == 'googlevideo.com' || host.endsWith('.googlevideo.com');
 }
 
-/// 解析 Range 头（纯函数）：返回 (start, end?)，无/非法返回 null。
-(int, int?)? parseRangeHeader(String? header) {
+/// Range 请求形态（纯解析结果）。
+sealed class RangeRequest {
+  const RangeRequest();
+}
+
+/// bytes=start-end / bytes=start-（end 为 null 表示到文件尾）。
+class SpanRange extends RangeRequest {
+  const SpanRange(this.start, this.end);
+  final int start;
+  final int? end;
+}
+
+/// bytes=-N：文件最后 N 字节。
+class SuffixRange extends RangeRequest {
+  const SuffixRange(this.length);
+  final int length;
+}
+
+/// 解析 Range 头（纯函数）：无/非法/多段返回 null（按整文件处理）。
+RangeRequest? parseRangeRequest(String? header) {
   if (header == null) return null;
-  final m = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(header.trim());
+  final m = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(header.trim());
   if (m == null) return null;
-  final start = int.parse(m.group(1)!);
+  final startRaw = m.group(1)!;
   final endRaw = m.group(2)!;
-  return (start, endRaw.isEmpty ? null : int.parse(endRaw));
+  if (startRaw.isEmpty && endRaw.isEmpty) return null;
+  if (startRaw.isEmpty) {
+    final len = int.parse(endRaw);
+    return len > 0 ? SuffixRange(len) : null;
+  }
+  final start = int.parse(startRaw);
+  final end = endRaw.isEmpty ? null : int.parse(endRaw);
+  if (end != null && end < start) return null;
+  return SpanRange(start, end);
+}
+
+/// 兼容旧调用：只认 span 形态，后缀/非法返回 null。
+(int, int?)? parseRangeHeader(String? header) {
+  final r = parseRangeRequest(header);
+  return r is SpanRange ? (r.start, r.end) : null;
 }
 
 /// 把 [start, end] 切成 ≤chunk 的有界区间（纯函数）。
@@ -46,31 +96,80 @@ List<(int, int)> boundedChunkPlan(int start, int? end,
   return out;
 }
 
+/// 上游请求头清洗（纯函数）：逐跳头与 Range/Host 不能原样
+/// 转发（Host 不符会被 CDN 拒，Range 由代理逐块设置）。
+Map<String, String> sanitizedProxyHeaders(Map<String, String> headers) {
+  const drop = {
+    'host',
+    'range',
+    'content-length',
+    'connection',
+    'proxy-connection',
+    'keep-alive',
+    'transfer-encoding',
+    'te',
+    'trailer',
+    'upgrade',
+  };
+  return {
+    for (final e in headers.entries)
+      if (!drop.contains(e.key.toLowerCase())) e.key: e.value,
+  };
+}
+
+/// googlevideo `&range=` 参数形态地址（纯函数）：Range 头
+/// 被拒时的第二种有界请求形状。
+String rangeParamUrl(String url, int start, int end) {
+  final uri = Uri.parse(url);
+  final params = Map<String, String>.of(uri.queryParameters);
+  params['range'] = '$start-$end';
+  return uri.replace(queryParameters: params).toString();
+}
+
 class _Entry {
-  _Entry(this.url, this.headers);
+  _Entry(this.url, this.headers, this.proxyUrl);
   final String url;
   final Map<String, String> headers;
+
+  /// 上游出口代理（与 mpv 原本的系统代理决策一致）；null 直连。
+  final String? proxyUrl;
 }
 
 class BoundedRangeProxy {
-  BoundedRangeProxy._();
-  static final BoundedRangeProxy instance = BoundedRangeProxy._();
+  BoundedRangeProxy({
+    this.chunkBytes = kRangeProxyChunkBytes,
+    this.firstChunkBytes = kRangeProxyFirstChunkBytes,
+    this.maxEntries = 16,
+    this.upstreamIdleTimeout = const Duration(seconds: 20),
+  });
+
+  static final BoundedRangeProxy instance = BoundedRangeProxy();
+
+  final int chunkBytes;
+  final int firstChunkBytes;
+  final int maxEntries;
+  final Duration upstreamIdleTimeout;
 
   HttpServer? _server;
   final Map<String, _Entry> _entries = {};
   int _seq = 0;
 
   /// 注册上游地址，返回 loopback 播放地址。失败返回原地址。
-  Future<String> register(String url, Map<String, String> headers) async {
+  /// [proxyUrl] 为上游出口代理（系统代理决策结果），
+  /// 与 mpv 直连时本应走的出口保持一致。
+  Future<String> register(String url, Map<String, String> headers,
+      {String? proxyUrl}) async {
     try {
       if (_server == null) {
         _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         _server!.listen(_handle, onError: (_) {});
       }
       final token = '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
-      _entries[token] = _Entry(url, Map.of(headers));
-      // 只留最近几条，旧频道地址不堆积
-      while (_entries.length > 8) {
+      _entries[token] =
+          _Entry(url, sanitizedProxyHeaders(headers), proxyUrl);
+      // LRU：只留最近若干条（双轨+备选重试不会把在播的挤掉，
+      // _handle 命中时会刷新新近度）。
+      while (_entries.length > maxEntries) {
         _entries.remove(_entries.keys.first);
       }
       return 'http://127.0.0.1:${_server!.port}/$token';
@@ -79,80 +178,37 @@ class BoundedRangeProxy {
     }
   }
 
+  HttpClient _upstreamClient(_Entry entry) {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..idleTimeout = upstreamIdleTimeout;
+    final proxy = entry.proxyUrl;
+    if (proxy != null && proxy.isNotEmpty) {
+      final uri = Uri.tryParse(proxy);
+      if (uri != null && uri.host.isNotEmpty) {
+        final port = uri.hasPort
+            ? uri.port
+            : (uri.scheme == 'https' ? 443 : 80);
+        client.findProxy = (_) => 'PROXY ${uri.host}:$port';
+      }
+    }
+    return client;
+  }
+
   Future<void> _handle(HttpRequest req) async {
-    final token = req.uri.pathSegments.isEmpty ? '' : req.uri.pathSegments.first;
-    final entry = _entries[token];
+    final token =
+        req.uri.pathSegments.isEmpty ? '' : req.uri.pathSegments.first;
+    final entry = _entries.remove(token);
     if (entry == null) {
       req.response.statusCode = HttpStatus.notFound;
       await req.response.close();
       return;
     }
-    final range = parseRangeHeader(req.headers.value('range'));
-    var start = range?.$1 ?? 0;
-    final endWanted = range?.$2;
-    final client = HttpClient();
+    _entries[token] = entry; // LRU 刷新
+    final range = parseRangeRequest(req.headers.value('range'));
+    final client = _upstreamClient(entry);
     try {
-      var first = true;
-      while (true) {
-        final chunkEnd = endWanted == null
-            ? start + kRangeProxyChunkBytes - 1
-            : (start + kRangeProxyChunkBytes - 1 < endWanted
-                ? start + kRangeProxyChunkBytes - 1
-                : endWanted);
-        final up = await client.getUrl(Uri.parse(entry.url));
-        entry.headers.forEach(up.headers.set);
-        up.headers.set('Range', 'bytes=$start-$chunkEnd');
-        final res = await up.close();
-        if (res.statusCode != 200 && res.statusCode != 206) {
-          if (first) {
-            req.response.statusCode = res.statusCode;
-          }
-          await res.drain<void>().catchError((_) {});
-          break;
-        }
-        // 总长从 Content-Range: bytes a-b/total 取
-        int? total;
-        final cr = res.headers.value('content-range');
-        if (cr != null) {
-          final m = RegExp(r'/(\d+)$').firstMatch(cr.trim());
-          if (m != null) total = int.parse(m.group(1)!);
-        }
-        if (first) {
-          req.response.statusCode =
-              range == null ? HttpStatus.ok : HttpStatus.partialContent;
-          final ct = res.headers.contentType;
-          if (ct != null) req.response.headers.contentType = ct;
-          req.response.headers.set('Accept-Ranges', 'bytes');
-          if (total != null) {
-            final last = endWanted == null || endWanted >= total
-                ? total - 1
-                : endWanted;
-            req.response.headers.contentLength = last - start + 1;
-            if (range != null) {
-              req.response.headers
-                  .set('Content-Range', 'bytes $start-$last/$total');
-            }
-          }
-          first = false;
-          if (req.method == 'HEAD') {
-            await res.drain<void>().catchError((_) {});
-            break;
-          }
-        }
-        var sent = 0;
-        await for (final data in res) {
-          sent += data.length;
-          req.response.add(data);
-        }
-        await req.response.flush();
-        final next = start + sent;
-        if (sent == 0) break;
-        if (endWanted != null && next > endWanted) break;
-        if (total != null && next >= total) break;
-        // 上游给了比请求少的数据且无总长：视为结束
-        if (total == null && sent < chunkEnd - start + 1) break;
-        start = next;
-      }
+      await _serve(req, entry, client, range);
     } catch (_) {
       // 客户端断开/上游失败：静默收尾，mpv 侧按断流处理
     } finally {
@@ -162,4 +218,180 @@ class BoundedRangeProxy {
       } catch (_) {}
     }
   }
+
+  /// 发一块上游有界请求。403/5xx/429/连接失败时同块重试
+  /// 一次（403 换 &range= 参数形态）。返回响应或 null。
+  Future<HttpClientResponse?> _fetchChunk(
+    HttpClient client,
+    _Entry entry,
+    int start,
+    int chunkEnd,
+  ) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final useParam = attempt == 1;
+        final url =
+            useParam ? rangeParamUrl(entry.url, start, chunkEnd) : entry.url;
+        final up = await client.getUrl(Uri.parse(url));
+        entry.headers.forEach(up.headers.set);
+        if (!useParam) up.headers.set('Range', 'bytes=$start-$chunkEnd');
+        final res = await up.close().timeout(const Duration(seconds: 15));
+        if (res.statusCode == 200 || res.statusCode == 206) return res;
+        final retryable = res.statusCode == 403 ||
+            res.statusCode == 429 ||
+            res.statusCode >= 500;
+        await res.drain<void>().catchError((_) {});
+        if (!retryable || attempt == 1) {
+          // 把状态码带回去由调用方呈现（首块时）
+          throw _UpstreamStatus(res.statusCode);
+        }
+      } on _UpstreamStatus {
+        rethrow;
+      } catch (_) {
+        if (attempt == 1) rethrow;
+        // 连接重置等瞬态：换参数形态再试一次
+      }
+    }
+    return null;
+  }
+
+  Future<void> _serve(HttpRequest req, _Entry entry, HttpClient client,
+      RangeRequest? range) async {
+    // 后缀 Range 要先知道总长：探一块 0-0 拿 Content-Range。
+    int? start;
+    int? endWanted;
+    if (range is SpanRange) {
+      start = range.start;
+      endWanted = range.end;
+    } else if (range is SuffixRange) {
+      final probe = await _fetchChunk(client, entry, 0, 0);
+      if (probe == null) return;
+      final total = _totalOf(probe);
+      await probe.drain<void>().catchError((_) {});
+      if (total == null || total == 0) {
+        req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        return;
+      }
+      start = total > range.length ? total - range.length : 0;
+      endWanted = total - 1;
+    } else {
+      start = 0;
+    }
+    var cursor = start;
+    var first = true;
+    while (true) {
+      final size = first ? firstChunkBytes : chunkBytes;
+      final chunkEnd = endWanted == null
+          ? cursor + size - 1
+          : (cursor + size - 1 < endWanted
+              ? cursor + size - 1
+              : endWanted);
+      final HttpClientResponse? res;
+      try {
+        res = await _fetchChunk(client, entry, cursor, chunkEnd);
+      } on _UpstreamStatus catch (e) {
+        if (first) {
+          req.response.statusCode = e.statusCode;
+          if (e.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
+            // 总长未知时至少表明区间不可满足
+            req.response.headers.set('Content-Range', 'bytes */*');
+          }
+        }
+        return;
+      }
+      if (res == null) return;
+      final total = _totalOf(res);
+      // 上游忽略 Range 返回 200：响应体从 0 开始，要跳过
+      // cursor 字节、只转发到 chunkEnd。
+      final ignoredRange = res.statusCode == 200 && cursor > 0;
+      if (first) {
+        final effectiveTotal = total ?? res.contentLength;
+        req.response.statusCode =
+            range == null ? HttpStatus.ok : HttpStatus.partialContent;
+        final ct = res.headers.contentType;
+        if (ct != null) req.response.headers.contentType = ct;
+        req.response.headers.set('Accept-Ranges', 'bytes');
+        if (effectiveTotal > 0) {
+          final last = endWanted == null || endWanted >= effectiveTotal
+              ? effectiveTotal - 1
+              : endWanted;
+          if (last < cursor) {
+            req.response.statusCode =
+                HttpStatus.requestedRangeNotSatisfiable;
+            req.response.headers
+                .set('Content-Range', 'bytes */$effectiveTotal');
+            await res.drain<void>().catchError((_) {});
+            return;
+          }
+          req.response.headers.contentLength = last - cursor + 1;
+          if (range != null) {
+            req.response.headers
+                .set('Content-Range', 'bytes $cursor-$last/$effectiveTotal');
+          }
+        }
+        first = false;
+        if (req.method == 'HEAD') {
+          await res.drain<void>().catchError((_) {});
+          return;
+        }
+      }
+      var sent = 0;
+      var toSkip = ignoredRange ? cursor : 0;
+      // 上游忽略 Range 时这一响应就是整文件：一次转发完
+      // 请求区间，不逐块重下整文件跳读。
+      final want = res.statusCode == 200
+          ? ((endWanted ??
+                      (res.contentLength > 0
+                          ? res.contentLength - 1
+                          : chunkEnd)) -
+                  cursor +
+                  1)
+          : chunkEnd - cursor + 1;
+      final body = res.timeout(upstreamIdleTimeout).transform(
+        StreamTransformer<List<int>, List<int>>.fromHandlers(
+          handleData: (data, sink) {
+            var chunk = data;
+            if (toSkip > 0) {
+              if (chunk.length <= toSkip) {
+                toSkip -= chunk.length;
+                return;
+              }
+              chunk = chunk.sublist(toSkip);
+              toSkip = 0;
+            }
+            if (sent >= want) return;
+            if (chunk.length > want - sent) {
+              chunk = chunk.sublist(0, want - sent);
+            }
+            sent += chunk.length;
+            sink.add(chunk);
+          },
+        ),
+      );
+      await req.response.addStream(body);
+      await req.response.flush();
+      final next = cursor + sent;
+      if (sent == 0) return;
+      if (endWanted != null && next > endWanted) return;
+      if (total != null && next >= total) return;
+      // 上游给了比请求少的数据且无总长：视为结束
+      if (total == null && !ignoredRange && sent < want) return;
+      if (ignoredRange && res.contentLength > 0 && next >= res.contentLength) {
+        return;
+      }
+      cursor = next;
+    }
+  }
+
+  int? _totalOf(HttpClientResponse res) {
+    final cr = res.headers.value('content-range');
+    if (cr == null) return null;
+    final m = RegExp(r'/(\d+)$').firstMatch(cr.trim());
+    return m == null ? null : int.parse(m.group(1)!);
+  }
+}
+
+class _UpstreamStatus implements Exception {
+  _UpstreamStatus(this.statusCode);
+  final int statusCode;
 }

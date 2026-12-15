@@ -62,10 +62,15 @@ const Duration kResolvedCacheExpirySafety = Duration(seconds: 60);
 
 /// 一次成功解析的结果（与 ResolvedStream 同形，见文件头说明）。
 class CachedResolvedStream {
-  const CachedResolvedStream({required this.channels, this.sourceUrl = ''});
+  const CachedResolvedStream(
+      {required this.channels, this.sourceUrl = '', this.diagnostics = ''});
 
   final List<StreamChannel> channels;
   final String sourceUrl;
+
+  /// 解析诊断（逐客户端结果等）：缓存命中时也要能进复制
+  /// 日志，否则命中后失败无从定位是哪家客户端签发的地址。
+  final String diagnostics;
 }
 
 final RegExp _youtubeIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -288,6 +293,7 @@ class ResolvedStreamCache {
       return CachedResolvedStream(
         channels: entry.channels,
         sourceUrl: entry.sourceUrl,
+        diagnostics: entry.diagnostics,
       );
     });
   }
@@ -326,6 +332,7 @@ class ResolvedStreamCache {
       _entries[key] = _CacheEntry(
         key: key,
         sourceUrl: sourceUrl,
+        diagnostics: result.diagnostics,
         storedAtMs: now.millisecondsSinceEpoch,
         expiresAtMs: now.add(ttl).millisecondsSinceEpoch,
         channels: List<StreamChannel>.unmodifiable(
@@ -468,6 +475,7 @@ class _CacheEntry {
   const _CacheEntry({
     required this.key,
     required this.sourceUrl,
+    this.diagnostics = '',
     required this.storedAtMs,
     required this.expiresAtMs,
     required this.channels,
@@ -475,6 +483,7 @@ class _CacheEntry {
 
   final String key;
   final String sourceUrl;
+  final String diagnostics;
   final int storedAtMs;
   final int expiresAtMs;
   final List<StreamChannel> channels;
@@ -482,6 +491,7 @@ class _CacheEntry {
   Map<String, dynamic> toJson() => {
         'key': key,
         if (sourceUrl.isNotEmpty) 'sourceUrl': sourceUrl,
+        if (diagnostics.isNotEmpty) 'diagnostics': diagnostics,
         'storedAt': storedAtMs,
         'expiresAt': expiresAtMs,
         'channels': channels.map(_channelToJson).toList(),

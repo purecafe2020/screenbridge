@@ -624,7 +624,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (cached != null && cached.channels.isNotEmpty) {
         _diag.log('parse-cache', 'hit channels=${cached.channels.length}');
         resolved = ResolvedStream(
-            channels: cached.channels, sourceUrl: cached.sourceUrl);
+            channels: cached.channels,
+            sourceUrl: cached.sourceUrl,
+            diagnostics: cached.diagnostics);
       } else {
         resolved = await resolver.resolve(url);
         if (resolved.channels.isNotEmpty) {
@@ -632,7 +634,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               url,
               CachedResolvedStream(
                   channels: resolved.channels,
-                  sourceUrl: resolved.sourceUrl));
+                  sourceUrl: resolved.sourceUrl,
+                  diagnostics: resolved.diagnostics));
         }
       }
       _diag.log('parse', 'channels=${resolved.channels.length} '
@@ -1178,6 +1181,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         await _tryFallbackChannel(channel,
             status: S.tr('HLS 清单播放失败，正在改用合流配对重试…'));
         return;
+      }
+      // 播放最终失败：缓存直链可能已失效/被拒，失效掉，
+      // 下次解析不重复命中同一条死地址（2026-12-15 审计：
+      // 此前只有播放器报错路径失效缓存，看门狗放弃不失效，
+      // 同一坏结果会被缓存反复命中）。
+      if (source.startsWith('http')) {
+        unawaited(ResolvedStreamCache.instance.invalidate(source));
       }
       // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段
       // + mpv 真实日志 + Dart 直连探测，截图即可定位是

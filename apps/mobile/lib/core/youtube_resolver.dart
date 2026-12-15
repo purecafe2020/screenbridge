@@ -99,11 +99,28 @@ class YoutubeResolver implements StreamResolver {
     final candidates = <YoutubeStream>[];
     final clientFailures = <({String client, String message})>[];
     final clientNotes = <String>[];
+    // 总时限：7 客户端串行各 15s 最坏 >100s，用户等到放弃。
+    // 30s 封顶，已有候选时超时就用已有候选收工；一个都
+    // 没有时至少把失败原因如实报出。单客户端超时随剩余
+    // 时间收窄（下限 4s，免得最后一家一发就超时）。
+    final startedAt = DateTime.now();
+    const totalBudget = Duration(seconds: 30);
     for (final client in youtubeClientProfiles) {
       if (excludeClients.contains(client.clientName)) continue;
+      final elapsed = DateTime.now().difference(startedAt);
+      if (elapsed > totalBudget) {
+        clientNotes.add('${client.clientName}: skipped (deadline)');
+        continue;
+      }
+      final remaining = totalBudget - elapsed;
+      final perClient = remaining < const Duration(seconds: 12)
+          ? (remaining < const Duration(seconds: 4)
+              ? const Duration(seconds: 4)
+              : remaining)
+          : const Duration(seconds: 12);
       final Map<String, dynamic> json;
       try {
-        json = await api.player(id, client);
+        json = await api.player(id, client, timeout: perClient);
       } on StreamSourceException catch (e) {
         clientFailures.add((client: client.clientName, message: e.message));
         clientNotes.add('${client.clientName}: error ${e.message}');
@@ -158,7 +175,9 @@ class YoutubeResolver implements StreamResolver {
         diagnostics: 'youtube clients: ${clientNotes.join(' | ')}; '
             'primary=${selection.primary.clientName} '
             '${selection.primary.isPair ? 'pair' : 'muxed'} '
-            '${selection.primary.height}p',
+            '${selection.primary.height}p; '
+            'visitorData=${api.hasVisitorData ? 'yes' : 'no'}; '
+            'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
     }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
@@ -688,6 +707,12 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   final status = (ps?['status'] as String? ?? '').toUpperCase();
   if (status != 'OK') {
     if (status == 'LOGIN_REQUIRED') {
+      if (isYoutubeBotCheck(ps?['reason'] as String?)) {
+        return YoutubeParseOutcome.fail(
+          YoutubeFailureKind.loginRequired,
+          S.tr('YouTube 对当前网络出口做了机器人检查（Sign in to confirm），游客解析被拦；换网络/代理出口或稍后重试可能恢复。'),
+        );
+      }
       return YoutubeParseOutcome.fail(
         YoutubeFailureKind.loginRequired,
         S.tr('这个视频需要登录、会员或年龄验证，本工具不绕过权限，请用你有权限的官方方式观看。'),
@@ -720,12 +745,18 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     final pair = isLive
         ? null
         : selectAdaptivePair(sd ?? const {}, title,
-            userAgent: userAgent, clientName: clientName);
+            userAgent: userAgent,
+            clientName: clientName,
+            maxHeight: maxHeight);
     // 点播且有合流配对：配对作首选（下载合并声音必然在），
     // HLS 清单降为备选——清单在 mpv 里 avformat_open 失败
     // 是 2026-12-14 真机实测，旧顺序用户先看到黑屏失败、
     // 备选链要等看门狗走完。直播/无配对仍走清单。
     if (pair != null && pair.height >= 360) {
+      // 同响应若还有带声音的合成流，它是最稳的备选（单文件
+      // 有声），不能被 HLS 清单挤掉丢弃（2026-12-15 审计：
+      // 旧逻辑 HLS 分支直接 return，合成流从未被收集）。
+      final muxed = _bestMuxedFormat(sd ?? const {}, maxHeight);
       return YoutubeParseOutcome.ok(YoutubeStream(
         title: pair.title,
         url: pair.url,
@@ -733,8 +764,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
         qualityLabel: pair.qualityLabel,
         height: pair.height,
         userAgent: userAgent,
-        fallbackUrl: hls,
-        fallbackHeight: 720,
+        fallbackUrl: muxed?.url ?? hls,
+        fallbackHeight: muxed?.height ?? 720,
         clientName: clientName,
         audioFormat: pair.audioFormat,
       ));
@@ -764,44 +795,9 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       S.tr('YouTube 接口没有返回播放信息，解析停止。'),
     );
   }
-  final formats = (sd['formats'] as List?) ?? const [];
-  // 只取带直接 url 的合成流：signatureCipher 的不解密、不取。
-  // 偏好上限内最高的（默认 ≤720p，带宽与清晰度平衡；限高
-  // 重解析时上限更低）；只有更高清晰度合成流时取其中最低的；
-  // 同清晰度优先 mp4。
-  final cap = maxHeight ?? 720;
-  Map<String, dynamic>? best;
-  var bestHeight = -1;
-  int rank(int height) => height <= cap ? height : cap - (height - cap);
-  for (final f in formats) {
-    if (f is! Map) continue;
-    final m = f.cast<String, dynamic>();
-    final url = m['url'] as String?;
-    if (url == null || url.isEmpty) continue;
-    final mime = (m['mimeType'] as String? ?? '').toLowerCase();
-    if (!mime.contains('video/')) continue;
-    // 合成流的 mime 带双 codecs（avc1+mp4a）；只有视频 codec 的
-    // 是分离流，即便出现在 formats 里也不取（播出来没声音）。
-    if (mime.contains('codecs=') &&
-        !mime.contains('mp4a') &&
-        !mime.contains('opus')) {
-      continue;
-    }
-    final height = (m['height'] as num?)?.toInt() ?? 0;
-    final isMp4 = mime.contains('video/mp4');
-    if (best == null) {
-      best = m;
-      bestHeight = height;
-      continue;
-    }
-    final bestIsMp4 =
-        (best['mimeType'] as String? ?? '').toLowerCase().contains('video/mp4');
-    if (rank(height) > rank(bestHeight) ||
-        (height == bestHeight && isMp4 && !bestIsMp4)) {
-      best = m;
-      bestHeight = height;
-    }
-  }
+  final muxed = _bestMuxedFormat(sd, maxHeight);
+  final best = muxed?.format;
+  final bestHeight = muxed?.height ?? -1;
   if (best == null) {
     // 没有合成流：试真合流配对（adaptiveFormats 里带直接 url 的
     // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
@@ -833,6 +829,48 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     audioFormat: youtubeAudioFormatLabel(best),
     fallbackAudioFormat: pair?.audioFormat ?? '',
   ));
+}
+
+/// 从 formats 里选最佳合成流（纯函数）：只取带直接 url 的
+/// 音画合一流（signatureCipher 不解密；只有视频 codec 的
+/// 分离流不取，播出来没声音）。偏好上限内最高的（默认
+/// ≤720p）；只有更高时取其中最低的；同清晰度优先 mp4。
+({Map<String, dynamic> format, String url, int height})? _bestMuxedFormat(
+    Map<String, dynamic> sd, int? maxHeight) {
+  final formats = (sd['formats'] as List?) ?? const [];
+  final cap = maxHeight ?? 720;
+  Map<String, dynamic>? best;
+  var bestHeight = -1;
+  int rank(int height) => height <= cap ? height : cap - (height - cap);
+  for (final f in formats) {
+    if (f is! Map) continue;
+    final m = f.cast<String, dynamic>();
+    final url = m['url'] as String?;
+    if (url == null || url.isEmpty) continue;
+    final mime = (m['mimeType'] as String? ?? '').toLowerCase();
+    if (!mime.contains('video/')) continue;
+    if (mime.contains('codecs=') &&
+        !mime.contains('mp4a') &&
+        !mime.contains('opus')) {
+      continue;
+    }
+    final height = (m['height'] as num?)?.toInt() ?? 0;
+    final isMp4 = mime.contains('video/mp4');
+    if (best == null) {
+      best = m;
+      bestHeight = height;
+      continue;
+    }
+    final bestIsMp4 =
+        (best['mimeType'] as String? ?? '').toLowerCase().contains('video/mp4');
+    if (rank(height) > rank(bestHeight) ||
+        (height == bestHeight && isMp4 && !bestIsMp4)) {
+      best = m;
+      bestHeight = height;
+    }
+  }
+  if (best == null) return null;
+  return (format: best, url: best['url'] as String, height: bestHeight);
 }
 
 /// 从 adaptiveFormats 里选合流配对（纯函数，可单测）。
@@ -1102,35 +1140,68 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
 /// 是 yt-dlp 同款做法，不涉及登录态。
 String? extractVisitorData(String html) {
   final m = RegExp(r'"visitorData"\s*:\s*"([^"]+)"').firstMatch(html);
-  return m?.group(1);
+  final raw = m?.group(1);
+  if (raw == null || raw.isEmpty) return null;
+  // 首页 HTML 里 visitorData 常带 JSON 转义（\\u003d 等），
+  // 原样发给 Innertube 会被判无效游客身份。按 JSON 字符串
+  // 解一层；解不开就用原值。
+  try {
+    final decoded = jsonDecode('"$raw"');
+    if (decoded is String && decoded.isNotEmpty) return decoded;
+  } catch (_) {}
+  return raw;
+}
+
+/// LOGIN_REQUIRED 是否机器人检查（纯函数）：与真需登录/
+/// 会员/年龄验证区分——机器人检查换客户端/带 visitorData
+/// 可能过，真权限问题换什么都过不了，报错文案不能混。
+bool isYoutubeBotCheck(String? reason) {
+  final r = (reason ?? '').toLowerCase();
+  // 注意 'Sign in to confirm your age' 是年龄验证不是机器人
+  // 检查，不能只匹配 'confirm you'。
+  return r.contains('not a bot') || r.contains('unusual traffic');
 }
 
 /// Innertube player 接口的薄封装：游客身份，不带 API key、
 /// 不带任何登录态。
 class _YoutubeApi {
   String? _visitorData;
-  bool _visitorTried = false;
+  bool get hasVisitorData => _visitorData != null;
+
+  // visitorData 进程内缓存 30 分钟：每次解析都先拉一遍
+  // 首页既慢又增加被机器人检查盯上的概率。失败也缓存
+  // （短 TTL 内不再重试拉首页），到期自动重取。
+  static String? _cachedVisitorData;
+  static DateTime? _visitorCachedAt;
+  static const _visitorTtl = Duration(minutes: 30);
 
   Future<String?> _fetchVisitorData(String userAgent) async {
-    if (_visitorTried) return _visitorData;
-    _visitorTried = true;
+    final cachedAt = _visitorCachedAt;
+    if (cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _visitorTtl) {
+      _visitorData = _cachedVisitorData;
+      return _visitorData;
+    }
     try {
       final res = await http.get(Uri.parse('https://www.youtube.com/'),
           headers: {'User-Agent': userAgent}).timeout(
-          const Duration(seconds: 10));
+          const Duration(seconds: 6));
       if (res.statusCode == 200) {
         _visitorData = extractVisitorData(res.body);
       }
     } catch (_) {
       // 拿不到就无 visitorData 继续，不拖垮解析
     }
+    _cachedVisitorData = _visitorData;
+    _visitorCachedAt = DateTime.now();
     return _visitorData;
   }
   static const String _playerUrl =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 
   Future<Map<String, dynamic>> player(
-      String videoId, YoutubeClientProfile client) async {
+      String videoId, YoutubeClientProfile client,
+      {Duration timeout = const Duration(seconds: 12)}) async {
     final visitorData = await _fetchVisitorData(client.userAgent);
     final body = <String, dynamic>{
       'context': {
@@ -1167,7 +1238,7 @@ class _YoutubeApi {
             },
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(timeout);
     } catch (e) {
       throw StreamSourceException(
         S.tr('连不上 YouTube 接口（{client}）：{e}。请检查网络（海外站点常需代理）。',

@@ -470,6 +470,15 @@ def audit_features_20261215():
     gw = ROOT / "backend/gateway/gateway.py"
     check("features: gateway pair/cookies endpoints present",
           gw.exists() and "/pair/claim" in read(gw) and "/cookies" in read(gw))
+    # YouTube stability (2026-12-15): bounded-range proxy must
+    # keep suffix-range translation + same-egress proxy, and
+    # resolver collection must keep its total deadline.
+    check("youtube: range proxy suffix+egress present",
+          has("range_proxy.dart", "SuffixRange")
+          and has("range_proxy.dart", "proxyUrl")
+          and has("stream_player.dart", "proxyUrl: egressProxy"))
+    check("youtube: collection deadline present",
+          has("youtube_resolver.dart", "totalBudget"))
 
 
 def main():

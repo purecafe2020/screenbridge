@@ -180,7 +180,7 @@ class StreamPlayer {
     final overrides = request.overrides;
     final gen = ++_openGen;
     lastVariant = variant;
-    await _applyNetworkProperties(url, variant);
+    final egressProxy = await _applyNetworkProperties(url, variant);
     await _applyTlsProperties(tlsVerify);
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
@@ -216,12 +216,16 @@ class StreamPlayer {
     // mpv 开放式请求不再被 403（画面与外挂音轨同路）。
     var playUrl = url;
     var playAudioUrl = audioUrl;
+    // 代理上游出口与 mpv 本应走的出口一致（系统代理决策
+    // 结果）：需代理的网络下代理直连 googlevideo 会被拒，
+    // 双轨经代理反而比 mpv 直连更差（2026-12-15 审计）。
     if (needsBoundedRangeProxy(url)) {
-      playUrl = await BoundedRangeProxy.instance.register(url, merged);
+      playUrl = await BoundedRangeProxy.instance
+          .register(url, merged, proxyUrl: egressProxy);
     }
     if (audioUrl.isNotEmpty && needsBoundedRangeProxy(audioUrl)) {
-      playAudioUrl =
-          await BoundedRangeProxy.instance.register(audioUrl, merged);
+      playAudioUrl = await BoundedRangeProxy.instance
+          .register(audioUrl, merged, proxyUrl: egressProxy);
     }
     _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
     await player.open(
@@ -255,7 +259,9 @@ class StreamPlayer {
   /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
   /// 需代理的网络下会一直缓冲（WebView2/Dart 能通、mpv
   /// 不通正是此形态），检测到代理时喂 http-proxy。
-  Future<void> _applyNetworkProperties(
+  /// 返回本次播放的出口代理（null 直连），供有界 Range
+  /// 代理上游同出口使用。
+  Future<String?> _applyNetworkProperties(
       String url, PlaybackVariant variant) async {
     final info = await detectSystemProxyCached();
     // noProxy/minimalHeaders 形态与 Dart 直连探测同路：探针能通
@@ -272,13 +278,15 @@ class StreamPlayer {
     lastProxyUsed = useProxy;
     lastProxyDescription = describePlaybackProxy(info, used: useProxy);
     final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    for (final e
-        in playbackNetworkProperties(proxy: proxyUrl).entries) {
-      try {
-        await platform.setProperty(e.key, e.value);
-      } catch (_) {}
+    if (platform is NativePlayer) {
+      for (final e
+          in playbackNetworkProperties(proxy: proxyUrl).entries) {
+        try {
+          await platform.setProperty(e.key, e.value);
+        } catch (_) {}
+      }
     }
+    return proxyUrl;
   }
 
   /// TLS 属性：默认开启证书校验并喂内置 Mozilla CA 包
