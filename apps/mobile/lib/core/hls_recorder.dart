@@ -544,6 +544,7 @@ class HlsRecorder {
   String _audioUrl = '';
   bool _resolved = false;
   int _nextVideoSeq = -1;
+  double _startOffsetSec = 0;
   int _nextAudioSeq = -1;
   bool _audioChecked = false;
   bool _videoMuxedAudio = false;
@@ -584,7 +585,9 @@ class HlsRecorder {
     String playlistUrl, {
     Map<String, String> headers = const {},
     void Function(StreamSegmentStats stats)? onProgress,
+    double startOffsetSec = 0,
   }) async {
+    _startOffsetSec = startOffsetSec;
     if (_running) throw StreamSourceException(S.tr('已经在录制中'));
 
     _workDir = await Directory.systemTemp.createTemp('screenbridge_hls_');
@@ -632,6 +635,16 @@ class HlsRecorder {
             audio = parseMediaPlaylist(audioText, audioFinal);
           }
           _isLive = !video.endList;
+          // 点播从当前播放点录：首轮清单按累计时长跳段；
+          // 直播忽略偏移（从直播边缘录）。
+          if (_nextVideoSeq < 0 && video.endList && _startOffsetSec > 0) {
+            _nextVideoSeq =
+                hlsSequenceAtOffset(video.segments, _startOffsetSec);
+            if (audio != null) {
+              _nextAudioSeq =
+                  hlsSequenceAtOffset(audio.segments, _startOffsetSec);
+            }
+          }
           if (_audioUrl.isNotEmpty &&
               (video.isFmp4 || (audio?.isFmp4 ?? false))) {
             throw StreamSourceException(S.tr(

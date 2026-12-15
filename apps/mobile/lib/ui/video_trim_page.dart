@@ -20,13 +20,18 @@ class TrimmedVideo {
 /// 视频剪辑页（v0.16）：首尾剪辑（无重编码）+ 封面帧选择。
 /// 播放预览走 media_kit；导出走原生 MediaBridge（见 core/video_trim.dart）。
 class VideoTrimPage extends StatefulWidget {
-  const VideoTrimPage({super.key, required this.path});
+  const VideoTrimPage({super.key, required this.path, this.startSec = 0});
 
   final String path;
 
-  static Future<TrimmedVideo?> show(BuildContext context, String path) {
+  /// 剪辑起始点（秒）：从当前播放点截取时传入。
+  final double startSec;
+
+  static Future<TrimmedVideo?> show(BuildContext context, String path,
+      {double startSec = 0}) {
     return Navigator.of(context).push<TrimmedVideo>(
-      MaterialPageRoute(builder: (_) => VideoTrimPage(path: path)),
+      MaterialPageRoute(
+          builder: (_) => VideoTrimPage(path: path, startSec: startSec)),
     );
   }
 
@@ -42,7 +47,7 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
   int _totalMs = 0;
   int _posMs = 0;
   bool _playing = false;
-  double _startSec = 0;
+  late double _startSec = widget.startSec;
   double _endSec = 0;
   bool _previewing = false;
   bool _busy = false;

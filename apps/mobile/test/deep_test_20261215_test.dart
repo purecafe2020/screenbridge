@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/bilibili_resolver.dart';
+import 'package:screenbridge_mobile/core/hls_playlist.dart';
 import 'package:screenbridge_mobile/core/playback_probe.dart';
 import 'package:screenbridge_mobile/core/web_page.dart';
 import 'package:screenbridge_mobile/core/web_share_resolver.dart';
@@ -102,6 +103,19 @@ void main() {
           {'Accept-Encoding': 'gzip', 'Referer': 'https://x/'});
       expect(h.containsKey('Accept-Encoding'), isFalse);
       expect(h['Referer'], 'https://x/');
+    });
+  });
+
+  group('从当前播放点截取/推流分段跳点', () {
+    final segs = [
+      for (var i = 0; i < 10; i++)
+        HlsSegment(url: 's$i.ts', sequence: 100 + i, durationSec: 6),
+    ];
+    test('偏移落在覆盖分段', () {
+      expect(hlsSequenceAtOffset(segs, 0), 100);
+      expect(hlsSequenceAtOffset(segs, 13), 102);
+      expect(hlsSequenceAtOffset(segs, 59), 109);
+      expect(hlsSequenceAtOffset(segs, 999), 109);
     });
   });
 

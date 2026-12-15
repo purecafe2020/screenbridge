@@ -197,6 +197,7 @@ class LivePushSession {
     required String sourceUrl,
     Map<String, String> sourceHeaders = const {},
     void Function()? onChanged,
+    double startOffsetSec = 0,
   }) async {
     _ensureNoActive();
     final gate = relayGate(isPro: License.isPro, consented: RelayConsent.consented);
@@ -218,7 +219,8 @@ class LivePushSession {
       session._liveSince = DateTime.now();
       onChanged?.call();
       session._relayRunning = true;
-      unawaited(session._relayLoop(sourceUrl, sourceHeaders, onChanged));
+      unawaited(session._relayLoop(sourceUrl, sourceHeaders, onChanged,
+          startOffsetSec: startOffsetSec));
       return session;
     } catch (e) {
       session.state.markError(_friendly(e));
@@ -232,8 +234,9 @@ class LivePushSession {
   Future<void> _relayLoop(
     String sourceUrl,
     Map<String, String> headers,
-    void Function()? onChanged,
-  ) async {
+    void Function()? onChanged, {
+    double startOffsetSec = 0,
+  }) async {
     final publisher = _publisher!;
     final client = http.Client();
     final demuxer = TsDemuxer();
@@ -278,10 +281,17 @@ class LivePushSession {
               S.tr('转推目前支持 TS 分段的 HLS 直播源，这个源是 fMP4 格式'));
         }
         if (nextSequence < 0) {
-          // 从直播边缘往前留 2 个分段做缓冲，不从窗口头开始追
-          nextSequence = playlist.segments.isEmpty
-              ? playlist.mediaSequence
-              : playlist.segments.last.sequence - 1;
+          if (playlist.endList && startOffsetSec > 0) {
+            // 点播从当前播放点推：按累计时长跳到覆盖该
+            // 位置的分段；直播忽略偏移走直播边缘。
+            nextSequence =
+                hlsSequenceAtOffset(playlist.segments, startOffsetSec);
+          } else {
+            // 从直播边缘往前留 2 个分段做缓冲，不从窗口头开始追
+            nextSequence = playlist.segments.isEmpty
+                ? playlist.mediaSequence
+                : playlist.segments.last.sequence - 1;
+          }
           if (nextSequence < playlist.mediaSequence) {
             nextSequence = playlist.mediaSequence;
           }

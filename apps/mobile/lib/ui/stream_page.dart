@@ -34,7 +34,6 @@ import '../core/save_location.dart';
 import '../core/stream_download.dart';
 import '../core/stream_player.dart';
 import '../core/stream_resolver.dart';
-import '../core/url_history.dart';
 import '../core/web_share_resolver.dart';
 import '../core/wechat_channels_resolver.dart';
 import '../core/video_trim.dart';
@@ -123,7 +122,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   static const double _hPad = 12;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showFavOnly = false; // 只看收藏
-  bool _historyCollapsed = false; // 地址历史 chips 行可折叠，省纵向空间
   bool _statusExpanded = false; // 状态文本默认 3 行，点一下展开看全诊断
 
   // 结果预览：截图字节（已打水印）或录像首帧
@@ -184,6 +182,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _positionAdvanced = false;
   bool _awaitingFirstFrame = false;
   double _rate = 1.0;
+  bool _hwdecOffUser = false; // 用户手动软解（持久于本页）
+  String _hwdecCurrent = ''; // mpv 回读的实际解码方式
   double? _dragValue; // 拖动进度条时的临时值（0~1）
   String _seekFlash = ''; // 双击快进/快退的瞬时提示
   Timer? _flashTimer;
@@ -372,14 +372,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         p.pause();
         _toast(S.tr('本集播完，已暂停播放'));
       }
-      // 控制层隐藏时只更新字段不重建整页（频道列表不用陪跑）；
-      // 显示时按秒刷新。重新显示控制层时会同步最新位置。
-      if (!_controlsVisible && _isPlaying) {
-        _position = pos;
-        return;
-      }
+      // 常驻进度条按秒刷新（控制层隐藏时也要走字）。
       if (pos.inSeconds != _position.inSeconds) {
         setState(() => _position = pos);
+      } else {
+        _position = pos;
       }
     }));
     _subs.add(p.durationStream.listen((dur) {
@@ -775,7 +772,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
       if (stale()) return;
       // 解析成功，地址存入历史（免费+注册都有）
-      await UrlHistory.add(url);
       if (stale()) return;
       setState(() {
         _channels = resolved.channels;
@@ -1017,7 +1013,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 播放探针：首字节分类喂选项（清单强制 demuxer、
       // MP4 明确不强制、HTML 错误页如实警告），探针失败
       // 不拖垮播放。本地合并产物/本机代理不探。
-      var overrides = _repairOverrides;
+      var overrides = _repairOverrides.merge(PlaybackOptionOverrides(
+          hwdecOff: _hwdecOffUser ? true : null));
       if (shouldProbePlaybackUrl(playUrl)) {
         // variant 必须与随后 open 的形态一致（缺陷 8）：
         // 403 换形态重试时探针也换出口，结论才对得上 mpv。
@@ -1878,6 +1875,186 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _position = _player?.position ?? _position;
     });
     _armHideTimer();
+    // 回读实际解码方式供设置菜单显示（auto-safe 落点）
+    unawaited(_player?.hwdecCurrent().then((v) {
+      if (mounted && v.isNotEmpty && v != _hwdecCurrent) {
+        setState(() => _hwdecCurrent = v);
+      }
+    }) ?? Future.value());
+  }
+
+  /// 共用进度条：已播/已缓冲双段，拖动显示目标时间，
+  /// 拖动期间不自动隐藏控制层。
+  Widget _buildSeekSlider() {
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 4,
+        activeTrackColor: Theme.of(context).colorScheme.primary,
+        secondaryActiveTrackColor: Colors.white54,
+        inactiveTrackColor: Colors.white24,
+        thumbShape:
+            const RoundSliderThumbShape(enabledThumbRadius: 7),
+        overlayShape:
+            const RoundSliderOverlayShape(overlayRadius: 14),
+      ),
+      child: Slider(
+        value: (_dragValue ??
+                (_duration.inMilliseconds == 0
+                    ? 0.0
+                    : _position.inMilliseconds / _duration.inMilliseconds))
+            .clamp(0.0, 1.0),
+        secondaryTrackValue: bufferingFraction(
+          buffered: _buffered,
+          duration: _duration,
+          percentage: 0,
+        ),
+        onChangeStart: (_) => _hideTimer?.cancel(),
+        onChanged: (v) => setState(() => _dragValue = v),
+        onChangeEnd: (v) async {
+          setState(() => _dragValue = null);
+          await _player?.seek(_duration * v);
+          _showControls();
+        },
+      ),
+    );
+  }
+
+  /// 清晰度选项：同组多档频道（qualityLabel）优先；
+  /// YouTube 源提供限高重解析档位。保留当前进度。
+  List<({String label, Future<void> Function() apply})> _qualityOptions() {
+    final selected = _selected;
+    if (selected == null) return const [];
+    final sameGroup = _channels
+        .where((c) =>
+            c.group == selected.group &&
+            c.qualityLabel.isNotEmpty &&
+            !c.isPending)
+        .toList();
+    final labels = <String>{};
+    final options = <({String label, Future<void> Function() apply})>[];
+    for (final c in sameGroup) {
+      if (!labels.add(c.qualityLabel)) continue;
+      options.add((
+        label: c.qualityLabel,
+        apply: () async {
+          final pos = _player?.position ?? _position;
+          await _selectChannel(c, startPosition: pos);
+        },
+      ));
+    }
+    if (options.length > 1) return options;
+    final source = extractFirstUrl(_urlCtrl.text);
+    if (const YoutubeResolver().canHandle(source)) {
+      return [
+        for (final h in [1080, 720, 480])
+          (
+            label: '${h}p',
+            apply: () async {
+              final pos = _player?.position ?? _position;
+              setState(() => _status = S.tr('正在切换到 {h}p…', {'h': '$h'}));
+              try {
+                final resolved =
+                    await const YoutubeResolver().resolveCapped(source, h);
+                if (!mounted || resolved.channels.isEmpty) return;
+                setState(() => _channels = resolved.channels);
+                await _selectChannel(resolved.channels.first,
+                    startPosition: pos);
+              } catch (e) {
+                if (mounted) {
+                  setState(() => _status = S.tr('清晰度切换失败：{e}', {'e': '$e'}));
+                }
+              }
+            },
+          ),
+      ];
+    }
+    return const [];
+  }
+
+  /// 硬解/软解手动切换：同频道重开保留进度。
+  Future<void> _toggleHwdec() async {
+    final channel = _selected;
+    if (channel == null) return;
+    _hwdecOffUser = !_hwdecOffUser;
+    final pos = _player?.position ?? _position;
+    _toast(_hwdecOffUser ? S.tr('已切换为软解') : S.tr('已切换为硬解（自动）'));
+    await _selectChannel(channel,
+        keepRecovery: true,
+        startPosition: isLiveDuration(_duration) ? null : pos);
+  }
+
+  /// 音轨/字幕轨选择（真实轨列表，无轨如实说明）。
+  Future<void> _showTrackMenu({required bool audio}) async {
+    final player = _player;
+    if (player == null) return;
+    _hideTimer?.cancel();
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final tiles = <Widget>[
+          ListTile(
+            title: Text(audio ? S.tr('音轨') : S.tr('字幕轨'),
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ];
+        if (audio) {
+          final tracks = player.audioTracks;
+          if (tracks.isEmpty) {
+            tiles.add(ListTile(title: Text(S.tr('当前流没有可选音轨'))));
+          }
+          for (final t in tracks) {
+            tiles.add(ListTile(
+              leading: Icon(t.id == player.currentAudioTrackId
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked),
+              title: Text(t.title?.isNotEmpty == true
+                  ? t.title!
+                  : (t.language?.isNotEmpty == true
+                      ? t.language!
+                      : S.tr('音轨 {id}', {'id': t.id}))),
+              onTap: () async {
+                await player.selectAudioTrack(t);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            ));
+          }
+        } else {
+          final tracks = player.subtitleTracks;
+          tiles.add(ListTile(
+            leading: Icon(player.currentSubtitleTrackId == 'no'
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked),
+            title: Text(S.tr('关闭字幕')),
+            onTap: () async {
+              await player.disableSubtitles();
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+          ));
+          if (tracks.isEmpty) {
+            tiles.add(ListTile(title: Text(S.tr('当前流没有字幕轨'))));
+          }
+          for (final t in tracks) {
+            tiles.add(ListTile(
+              leading: Icon(t.id == player.currentSubtitleTrackId
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked),
+              title: Text(t.title?.isNotEmpty == true
+                  ? t.title!
+                  : (t.language?.isNotEmpty == true
+                      ? t.language!
+                      : S.tr('字幕 {id}', {'id': t.id}))),
+              onTap: () async {
+                await player.selectSubtitleTrack(t);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            ));
+          }
+        }
+        return SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: tiles));
+      },
+    );
+    _showControls();
   }
 
   void _armHideTimer() {
@@ -2145,8 +2322,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       });
     }
     try {
-      final file =
-          await recorder.start(url, headers: channel.headers, onProgress: (s) {
+      final file = await recorder.start(url,
+          headers: channel.headers,
+          // 点播从当前播放点录（直播从直播边缘）
+          startOffsetSec:
+              isLiveDuration(_duration) ? 0 : _position.inSeconds.toDouble(),
+          onProgress: (s) {
         if (!mounted) return;
         setState(() => _stats = s);
       });
@@ -2200,6 +2381,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
     }
     if (!_clipBuffer.isRunning) {
+      // 点播：从当前播放点开始录制截取（HLS 按分段跳点；
+      // 非 HLS 如实说明用下载后剪辑，剪辑起始点已带入）。
+      if (!isLiveDuration(_duration)) {
+        _toast(S.tr('从 {t} 开始截取，录够后点停止',
+            {'t': formatPlaybackTime(_position)}));
+        await _startRecording();
+        return;
+      }
       _toast(S.tr('切片目前支持 HLS 直播源；这个源可用「录像」手动截取'));
       return;
     }
@@ -2249,6 +2438,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           sourceUrl: url,
           sourceHeaders: channel.headers,
           sourceName: channel.name,
+          // 点播从当前播放点推（直播忽略偏移走直播边缘）
+          startOffsetSec:
+              isLiveDuration(_duration) ? 0 : _position.inSeconds.toDouble(),
         ),
       ),
     );
@@ -3114,31 +3306,26 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   style: const TextStyle(color: Colors.white, fontSize: 18)),
             ),
           ),
-        // 控制层隐藏时的常驻细进度条：已播（主色）+ 已缓冲
-        // （浅色）双段，点播才有坐标；直播不画假进度。
+        // 常驻进度条（控制层隐藏时）：当前/总时长 + 可拖
+        // 进度（已缓冲段）——定位截取/推流点不用先唤出
+        // 控制层。直播不画假进度。
         if (!isResult && _playing && !showOverlay && !isLiveDuration(_duration))
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: Stack(
-              children: [
-                LinearProgressIndicator(
-                  value: _bufferFraction,
-                  minHeight: 3,
-                  color: Colors.white38,
-                  backgroundColor: Colors.white12,
-                ),
-                LinearProgressIndicator(
-                  value: _duration.inMilliseconds == 0
-                      ? 0
-                      : (_position.inMilliseconds / _duration.inMilliseconds)
-                          .clamp(0.0, 1.0),
-                  minHeight: 3,
-                  color: Theme.of(context).colorScheme.primary,
-                  backgroundColor: Colors.transparent,
-                ),
-              ],
+            child: Container(
+              color: Colors.black45,
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
+              child: Row(
+                children: [
+                  Text(
+                    '${formatPlaybackTime(_dragValue != null ? _duration * _dragValue! : (_position > _duration ? _duration : _position))} / ${formatPlaybackTime(_duration)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                  ),
+                  Expanded(child: _buildSeekSlider()),
+                ],
+              ),
             ),
           ),
         // 播放器控制层
@@ -3148,7 +3335,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ],
     );
 
-    if (fullscreen) return stack;
+    // Windows 鼠标悬停出控制层（移动端无 hover 不受影响）
+    final hoverStack = MouseRegion(
+      onEnter: (_) {
+        if (_playing && !_controlsVisible) _showControls();
+      },
+      onHover: (_) {
+        if (_playing && !_controlsVisible) _showControls();
+      },
+      child: stack,
+    );
+    if (fullscreen) return hoverStack;
     return Card(
       margin: const EdgeInsets.fromLTRB(_hPad, 6, _hPad, 0),
       clipBehavior: Clip.antiAlias,
@@ -3279,7 +3476,28 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             ],
           ),
         ),
-        // 底栏：进度 / 时间 / 倍速 / 全屏
+        // 拖动目标时间气泡
+        if (_dragValue != null && !live)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 56,
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  formatPlaybackTime(_duration * _dragValue!),
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                ),
+              ),
+            ),
+          ),
+        // 底栏：进度 / 时间 / 清晰度 / 设置 / 倍速 / 全屏
         Positioned(
           left: 0,
           right: 0,
@@ -3298,44 +3516,58 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 Text(
                   live
                       ? formatPlaybackTime(_position)
-                      : '${formatPlaybackTime(_dragValue != null ? _duration * _dragValue! : _position)} / ${formatPlaybackTime(_duration)}',
+                      : '${formatPlaybackTime(_dragValue != null ? _duration * _dragValue! : (_position > _duration ? _duration : _position))} / ${formatPlaybackTime(_duration)}',
                   style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
                 Expanded(
-                  child: live
-                      ? const SizedBox.shrink()
-                      : SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 4,
-                            activeTrackColor:
-                                Theme.of(context).colorScheme.primary,
-                            secondaryActiveTrackColor: Colors.white54,
-                            inactiveTrackColor: Colors.white24,
-                            thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 7),
-                            overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 14),
-                          ),
-                          child: Slider(
-                            value: (_dragValue ??
-                                    (_duration.inMilliseconds == 0
-                                        ? 0.0
-                                        : _position.inMilliseconds /
-                                            _duration.inMilliseconds))
-                                .clamp(0.0, 1.0),
-                            secondaryTrackValue: bufferingFraction(
-                              buffered: _buffered,
-                              duration: _duration,
-                              percentage: 0,
-                            ),
-                            onChanged: (v) => setState(() => _dragValue = v),
-                            onChangeEnd: (v) async {
-                              setState(() => _dragValue = null);
-                              await _player?.seek(_duration * v);
-                              _showControls();
-                            },
-                          ),
-                        ),
+                  child: live ? const SizedBox.shrink() : _buildSeekSlider(),
+                ),
+                if (_qualityOptions().isNotEmpty)
+                  PopupMenuButton<int>(
+                    tooltip: S.tr('清晰度'),
+                    onSelected: (i) => _qualityOptions()[i].apply(),
+                    itemBuilder: (_) => [
+                      for (var i = 0; i < _qualityOptions().length; i++)
+                        PopupMenuItem(
+                            value: i, child: Text(_qualityOptions()[i].label)),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                          _selected?.qualityLabel.isNotEmpty == true
+                              ? _selected!.qualityLabel
+                              : S.tr('清晰度'),
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 13)),
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: S.tr('播放设置'),
+                  onSelected: (v) {
+                    if (v == 'hwdec') _toggleHwdec();
+                    if (v == 'audio') _showTrackMenu(audio: true);
+                    if (v == 'subtitle') _showTrackMenu(audio: false);
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'hwdec',
+                      child: Text(_hwdecOffUser
+                          ? S.tr('解码：软解（点切换硬解）')
+                          : S.tr('解码：硬解 {c}（点切换软解）', {
+                              'c': _hwdecCurrent.isEmpty ||
+                                      _hwdecCurrent == 'no'
+                                  ? S.tr('自动')
+                                  : _hwdecCurrent
+                            })),
+                    ),
+                    PopupMenuItem(value: 'audio', child: Text(S.tr('音轨'))),
+                    PopupMenuItem(
+                        value: 'subtitle', child: Text(S.tr('字幕轨'))),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4),
+                    child: Icon(Icons.tune, color: Colors.white, size: 22),
+                  ),
                 ),
                 PopupMenuButton<double>(
                   tooltip: S.tr('倍速'),
@@ -3620,7 +3852,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   onDark: true,
                   onTap: () async {
                     final trimmed =
-                        await VideoTrimPage.show(context, _resultPath!);
+                        await VideoTrimPage.show(context, _resultPath!, startSec: _position.inSeconds.toDouble());
                     if (trimmed == null || !mounted) return;
                     ShareFlow.show(
                       context,
@@ -3972,98 +4204,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               ),
             ],
           ),
-          // 历史记录：横滚 chips 一行（点填回、长按删除），
-          // 左侧图标折叠/展开，右侧清空。
-          if (!compact && UrlHistory.items.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: SizedBox(
-                height: 32,
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: S.tr('历史记录'),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints.tightFor(width: 32, height: 32),
-                      icon: Icon(
-                        _historyCollapsed ? Icons.history : Icons.expand_less,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      onPressed: () => setState(
-                          () => _historyCollapsed = !_historyCollapsed),
-                    ),
-                    Expanded(
-                      child: _historyCollapsed
-                          ? Text(
-                              S.tr('历史记录'),
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
-                            )
-                          : ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: UrlHistory.items.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 6),
-                              itemBuilder: (_, i) {
-                                final u = UrlHistory.items[i];
-                                return InkWell(
-                                  onTap: () =>
-                                      setState(() => _urlCtrl.text = u),
-                                  onLongPress: () async {
-                                    await UrlHistory.remove(u);
-                                    if (mounted) setState(() {});
-                                  },
-                                  child: Chip(
-                                    label: ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 110),
-                                      child: Text(
-                                        u,
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall,
-                                      ),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 6),
-                                    visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                    if (!_historyCollapsed)
-                      TextButton(
-                        onPressed: () async {
-                          await UrlHistory.clear();
-                          if (mounted) setState(() {});
-                        },
-                        style: TextButton.styleFrom(
-                          foregroundColor: scheme.error,
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(S.tr('清空'), maxLines: 1, softWrap: false),
-                      ),
-                  ],
-                ),
-              ),
-            ),
           // 已有定时任务只提示、不给管理/新建入口：
           // 定时录制入口暂时收起，服务器版再启用（已有任务照常执行）。
           if (_schedules.any((e) => e.status == RecordScheduleStatus.pending))

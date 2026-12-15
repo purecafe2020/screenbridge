@@ -250,6 +250,7 @@ StreamChannel _channelForStream(YoutubeStream stream,
     // 格式/带声音的合成流。
     fallbackUrl: fallback?.url ?? stream.fallbackUrl,
     fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
+    qualityLabel: stream.qualityLabel,
   );
 }
 

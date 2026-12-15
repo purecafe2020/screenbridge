@@ -22,19 +22,24 @@ class LivePushPage extends StatefulWidget {
       : kind = PushSourceKind.tvScreen,
         sourceUrl = null,
         sourceHeaders = const {},
-        sourceName = '';
+        sourceName = '',
+        startOffsetSec = 0;
 
   const LivePushPage.relay({
     super.key,
     required this.sourceUrl,
     this.sourceHeaders = const {},
     this.sourceName = '',
+    this.startOffsetSec = 0,
   }) : kind = PushSourceKind.relayStream;
 
   final PushSourceKind kind;
   final String? sourceUrl;
   final Map<String, String> sourceHeaders;
   final String sourceName;
+
+  /// 点播转推起始位置（秒，当前播放点）；直播忽略。
+  final double startOffsetSec;
 
   @override
   State<LivePushPage> createState() => _LivePushPageState();
@@ -106,6 +111,7 @@ class _LivePushPageState extends State<LivePushPage> {
               target,
               sourceUrl: widget.sourceUrl!,
               sourceHeaders: widget.sourceHeaders,
+              startOffsetSec: widget.startOffsetSec,
               onChanged: () {
                 if (mounted) setState(() {});
               },

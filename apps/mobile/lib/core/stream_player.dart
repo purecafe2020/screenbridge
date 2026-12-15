@@ -836,6 +836,36 @@ class StreamPlayer {
     }
   }
 
+  /// 当前实际解码方式（mpv hwdec-current 回读）：硬解
+  /// 实际落点（如 d3d11va）或 'no'（软解）；读不到返回 ''。
+  /// 显示请求值会误导（auto-safe 落点未知），必须回读。
+  Future<String> hwdecCurrent() async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return '';
+    try {
+      return await platform.getProperty('hwdec-current');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 真实音轨/字幕轨列表（滤掉 auto/no 占位），UI 选择用。
+  List<AudioTrack> get audioTracks => player.state.tracks.audio
+      .where((t) => t.id != 'auto' && t.id != 'no')
+      .toList();
+  List<SubtitleTrack> get subtitleTracks => player.state.tracks.subtitle
+      .where((t) => t.id != 'auto' && t.id != 'no')
+      .toList();
+  String get currentAudioTrackId => player.state.track.audio.id;
+  String get currentSubtitleTrackId => player.state.track.subtitle.id;
+
+  Future<void> selectAudioTrack(AudioTrack track) =>
+      player.setAudioTrack(track);
+  Future<void> selectSubtitleTrack(SubtitleTrack track) =>
+      player.setSubtitleTrack(track);
+  Future<void> disableSubtitles() =>
+      player.setSubtitleTrack(SubtitleTrack.no());
+
   /// 跳到指定位置（点播）；直播流调用无效，UI 层应隐藏进度条。
   Future<void> seek(Duration position) => player.seek(position);
 
