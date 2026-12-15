@@ -301,6 +301,9 @@ class S {
     // —— 关于页 ——
     '应用介绍': 'About this app',
     '发展历程': 'Changelog',
+    '解析播放深度修复': 'Deep playback fixes',
+    '多平台深度测试后统一修复：点播中途断流同位置自动恢复、连播不再误跳集；探针通而播放器打不开时本地中转拉取；B站长合集全集可选、Facebook 预览流识别；播放器进度条常驻、清晰度/硬软解/音轨字幕可切；多档平台默认最高清晰度；合流双轨下载合并为带声音文件（注册版）；最近播放恢复频道列表与断点、直链过期自动重解析；YouTube 机器人检查时刷新游客身份重试并给出可执行出路。':
+        'Unified fixes after deep multi-platform testing: mid-stream interruptions recover in place, auto-next no longer skips episodes on premature EOF; local relay when the probe connects but the player cannot; full Bilibili collections, Facebook preview detection; always-visible seek bar, quality / hardware-decode / audio & subtitle track switching; highest quality tier by default; merged dual-track download to a file with sound (Pro); recent playback restores the channel list and position, expired links re-resolve automatically; YouTube bot checks refresh the guest identity once and report executable options.',
     '语言': 'Language',
     '语言 / Language': 'Language / 语言',
     '请输入 http:// 或 https:// 开头的地址': 'Enter an address starting with http:// or https://',
