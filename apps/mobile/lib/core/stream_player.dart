@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'l10n.dart';
 import 'playback_probe.dart';
+import 'range_proxy.dart';
 import 'tls_ca.dart';
 
 /// 出口（系统代理）决策与探针共用同一份实现，定义在
@@ -210,17 +212,28 @@ class StreamPlayer {
     // （画面未加载完发命令被拒，media_kit command
     // audio-add 报错真机实测 2026-12-14）。预置失败/轨
     // 没出现时仍回退 audio-add 阶梯（_attachExternalAudio）。
-    _audioFilePreset = await _applyAudioFilesProperty(audioUrl);
-    await player
-        .open(Media(url, httpHeaders: split.rest.isEmpty ? null : split.rest));
+    // googlevideo 地址只认有界 Range：走 loopback 有界代理，
+    // mpv 开放式请求不再被 403（画面与外挂音轨同路）。
+    var playUrl = url;
+    var playAudioUrl = audioUrl;
+    if (needsBoundedRangeProxy(url)) {
+      playUrl = await BoundedRangeProxy.instance.register(url, merged);
+    }
+    if (audioUrl.isNotEmpty && needsBoundedRangeProxy(audioUrl)) {
+      playAudioUrl =
+          await BoundedRangeProxy.instance.register(audioUrl, merged);
+    }
+    _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
+    await player.open(
+        Media(playUrl, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
-    if (audioUrl.isEmpty) return true;
+    if (playAudioUrl.isEmpty) return true;
     // 画面先播起来再挂音轨：挂载验证最长数秒，不能让画面
     // 等声音（合流黑屏缓冲的体感来源之一）。
     try {
       await player.play();
     } catch (_) {}
-    final ok = await _attachExternalAudio(audioUrl, gen);
+    final ok = await _attachExternalAudio(playAudioUrl, gen);
     if (!ok && gen == _openGen) {
       // 音轨挂不上也不能把画面卡住：确保画面继续播，UI 如实提示无声。
       try {
@@ -388,6 +401,9 @@ class StreamPlayer {
 
   bool _audioFilePreset = false;
 
+  /// audio-file 预置写入/回读诊断（复制诊断用，不含完整地址）。
+  String lastAudioPresetDiagnostic = '';
+
   /// 硬件解码属性（每次 open 复位）：修复阶梯要求软解时
   /// hwdec=no（EGL/dxva2 互操作失败），否则恢复 auto-safe
   /// 默认，不让一次软解污染后续频道。
@@ -406,11 +422,34 @@ class StreamPlayer {
   Future<bool> _applyAudioFilesProperty(String audioUrl) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return false;
+    final u = audioUrl.trim();
     try {
-      await platform.setProperty(
-          'audio-files', audioFilesPropertyValue(audioUrl));
-      return audioUrl.isNotEmpty;
-    } catch (_) {
+      // 每次 open 都清列表形态 + 写单数形态：audio-files 是
+      // mpv 列表选项，字符串形态的分隔/转义在不同 libmpv
+      // 版本上不一致，googlevideo 地址含逗号等字符时会被
+      // 切碎成多个不存在的文件（真机 Can not open external
+      // file，且残留到下一频道 HLS 上误报播放失败）。
+      // audio-file 是普通字符串选项，无分隔问题。
+      await platform.setProperty('audio-files', '');
+      await platform.setProperty('audio-file', u);
+      if (u.isEmpty) {
+        lastAudioPresetDiagnostic = 'audio-file cleared';
+        return false;
+      }
+      // 回读验证预置真的写进去了（写失败被 catch 吞掉时
+      // 不能假装预置成功，须落到 audio-add 阶梯）。
+      try {
+        final back = await platform.getProperty('audio-file');
+        final ok = back.trim() == u;
+        lastAudioPresetDiagnostic =
+            ok ? 'audio-file preset ok' : 'audio-file preset readback mismatch';
+        return ok;
+      } catch (_) {
+        lastAudioPresetDiagnostic = 'audio-file preset readback unavailable';
+        return true;
+      }
+    } catch (e) {
+      lastAudioPresetDiagnostic = 'audio-file preset write failed';
       return false;
     }
   }
@@ -472,6 +511,18 @@ class StreamPlayer {
           } catch (_) {}
         }
       }
+    }
+    if (!loaded) {
+      // 画面文件还没加载就发 audio-add，mpv 必拒且错误会
+      // 污染状态区（真机 YouTube 卡住时 audio-add 报错刷屏）。
+      // 如实报画面未加载，交给上层备选链，不发注定失败的命令。
+      lastAudioAttachDiagnostic = formatAudioAttachDiagnostic(
+        videoLoaded: false,
+        attachRejected: false,
+        attempts: 0,
+        mpvLog: formatMpvLogDiagnostic(_recentLogs),
+      );
+      return false;
     }
     var rejected = false;
     for (var attempt = 0; attempt < 3; attempt++) {
@@ -906,10 +957,19 @@ Map<String, String> playbackHwdecProperties(
 String audioFilesPropertyValue(String audioUrl) {
   final u = audioUrl.trim();
   if (u.isEmpty) return '';
-  return u
-      .replaceAll(r'\', r'\\')
-      .replaceAll(',', r'\,')
-      .replaceAll(';', r'\;');
+  // mpv 列表选项的官方转义是 %<字节长>%<原文> 长度前缀；
+  // 反斜杠转义 mpv 不认，含逗号的地址会被切碎。
+  return '%${utf8.encode(u).length}%$u';
+}
+
+/// 是否外挂音轨类错误（纯函数）：已在播时这类错误只说明
+/// 外挂文件没打开，不能把「正在播放」覆盖成「播放失败」。
+bool isExternalAudioError(String error) {
+  final e = error.toLowerCase();
+  return e.contains('can not open external file') ||
+      e.contains('cannot open external file') ||
+      e.contains('audio-add') ||
+      e.contains('external-audio');
 }
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。

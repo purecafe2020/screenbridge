@@ -375,14 +375,14 @@ def audit_stream_player():
     empty_resets = set(re.findall(r"'([a-z0-9-]+)':\s*(?:proxy \?\? )?''", text))
     empty_resets |= set(re.findall(r"setProperty\('([a-z0-9-]+)', [^)]*\?\? ''\)", text))
     check(
-        "stream_player: empty-string resets only referrer/http-proxy/audio-files",
-        empty_resets <= {"referrer", "http-proxy", "audio-files"},
+        "stream_player: empty-string resets only referrer/http-proxy/audio-file(s)",
+        empty_resets <= {"referrer", "http-proxy", "audio-files", "audio-file"},
         f"found={sorted(empty_resets)}",
     )
     check(
         "stream_player: playlist/cache props applied before player.open",
         text.find("_applyPlaylistAndCacheProperties(url, audioUrl")
-        < text.find(".open(Media(")
+        < text.find("player.open(")
         and text.find("_applyPlaylistAndCacheProperties(url, audioUrl") != -1,
     )
 
@@ -405,11 +405,12 @@ def audit_stream_player():
         and "youtubeCandidateBetter" in yt,
     )
     check(
-        "stream_player: external audio preset via audio-files before open",
-        "'audio-files'" in text
-        and text.find("_applyAudioFilesProperty(audioUrl)")
-        < text.find(".open(Media(")
-        and text.find("_applyAudioFilesProperty(audioUrl)") != -1,
+        "stream_player: external audio preset via audio-file before open",
+        "'audio-file'" in text
+        and "getProperty('audio-file')" in text
+        and text.find("_applyAudioFilesProperty(playAudioUrl)")
+        < text.find("player.open(")
+        and text.find("_applyAudioFilesProperty(playAudioUrl)") != -1,
     )
     probe = read(PLAYBACK_PROBE)
     check(

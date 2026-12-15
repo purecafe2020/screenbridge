@@ -26,6 +26,7 @@ import '../core/parse_diagnostics.dart';
 import '../core/channel_health.dart';
 import '../core/playback_probe.dart';
 import '../core/play_history.dart';
+import '../core/resolved_stream_cache.dart';
 import '../core/pricing.dart';
 import '../core/record_schedule.dart';
 import '../core/save_location.dart';
@@ -132,6 +133,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 播放失败恢复：本次选频道是否已真正出画/出声、备选地址与
   // 重新解析各只自动试一次，防错误流反复触发死循环。
   bool _playbackStarted = false;
+  bool _failureBannerShown = false; // 失败横幅待位置推进清除
   bool _fallbackTried = false;
   bool _reResolveTried = false;
   bool _tlsRetryTried = false;
@@ -276,6 +278,20 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }));
     _subs.add(p.positionStream.listen((pos) {
       if (pos > Duration.zero) _playbackStarted = true;
+      // 失败横幅清除：画面已在推进就不能还挂着「播放失败」
+      // （真机 GB News 正常播、横幅却报 external file 失败）。
+      if (_failureBannerShown && pos > const Duration(milliseconds: 500)) {
+        _failureBannerShown = false;
+        if (mounted) {
+          final name = _selected?.name ?? '';
+          setState(() {
+            _stage = PlaybackStage.playing;
+            _status =
+                S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': name}) +
+                    (_audioWarning.isEmpty ? '' : ' $_audioWarning');
+          });
+        }
+      }
       // 真正出画的证据是位置推进：此前状态栏只说「缓冲中」，
       // 推进后才说「正在播放」，看门狗随之解除。
       if (pos > const Duration(milliseconds: 500) && !_positionAdvanced) {
@@ -601,9 +617,29 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     try {
       _diag.clear();
       _diag.logUrl('parse', url, 'resolver=${resolver.runtimeType}');
-      final resolved = await resolver.resolve(url);
+      // 解析缓存：成功结果按规范化 URL 缓存（TTL 尊重直链
+      // 过期），重播/重试/回访不重复解析；失败/403 时失效。
+      final cached = await ResolvedStreamCache.instance.get(url);
+      final ResolvedStream resolved;
+      if (cached != null && cached.channels.isNotEmpty) {
+        _diag.log('parse-cache', 'hit channels=${cached.channels.length}');
+        resolved = ResolvedStream(
+            channels: cached.channels, sourceUrl: cached.sourceUrl);
+      } else {
+        resolved = await resolver.resolve(url);
+        if (resolved.channels.isNotEmpty) {
+          await ResolvedStreamCache.instance.put(
+              url,
+              CachedResolvedStream(
+                  channels: resolved.channels,
+                  sourceUrl: resolved.sourceUrl));
+        }
+      }
       _diag.log('parse', 'channels=${resolved.channels.length} '
           'groups=${resolved.channels.map((c) => c.group).toSet().join(",")}');
+      if (resolved.diagnostics.isNotEmpty) {
+        _diag.log('parse-diagnostics', resolved.diagnostics);
+      }
       if (!mounted) return;
       // 解析成功，地址存入历史（免费+注册都有）
       await UrlHistory.add(url);
@@ -701,6 +737,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _bufferingPct = 0;
       _status = S.tr('解析成功，正在连接播放服务器「{name}」…', {'name': c.name});
       _playbackStarted = false;
+      _failureBannerShown = false;
       _positionAdvanced = false;
       _awaitingFirstFrame = true;
       _openStartedAt = DateTime.now();
@@ -1209,10 +1246,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               const Duration(seconds: 8),
             );
         // 只看状态行：收到首块即断开，不整包下载
-        await res.stream.first.timeout(
-          const Duration(seconds: 2),
-          onTimeout: () => const <int>[],
-        );
+        // 空响应体时 stream.first 抛 Bad state: No element，
+        // 必须守卫（真机开放 Range 探针崩成 Bad state）。
+        await res.stream
+            .take(1)
+            .timeout(const Duration(seconds: 2), onTimeout: (sink) {
+          sink.close();
+        }).drain<void>()
+            .catchError((_) {});
         return 'HTTP ${res.statusCode}';
       } catch (e) {
         final s = '$e';
@@ -1236,6 +1277,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     if (channel == null || !_playing) return;
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
     if (_playbackStarted) {
+      _diag.log('player-error-while-playing', error);
+      // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
+      // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
+      // 位置继续推进时自动清除（见位置监听）。
+      if (isExternalAudioError(error)) return;
+      _failureBannerShown = true;
       setState(() => _status = formatPlaybackError(error,
           url: url,
           separateAudio: channel.hasSeparateAudio,
@@ -1326,6 +1373,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       return;
     }
     final source = extractFirstUrl(_urlCtrl.text);
+    if (source.startsWith('http')) {
+      // 播放失败/403：缓存直链可能已失效，先失效再重解析
+      unawaited(ResolvedStreamCache.instance.invalidate(source));
+    }
     if (!_reResolveTried && source.startsWith('http')) {
       _reResolveTried = true;
       _recovering = true;

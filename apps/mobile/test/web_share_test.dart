@@ -285,6 +285,27 @@ void main() {
       expect(isPlayableMediaUrl('https://a.com/watch?v=1'), isFalse);
     });
 
+    test('facebook share canonical + attempts', () {
+      expect(
+          facebookCanonicalFromLocation(
+              'https://www.facebook.com/reel/123456/?s=share'),
+          'https://www.facebook.com/reel/123456/');
+      expect(
+          facebookCanonicalFromLocation(
+              'https://www.facebook.com/watch/?v=42&ref=share'),
+          'https://www.facebook.com/watch/?v=42');
+      expect(facebookCanonicalFromLocation('https://www.facebook.com/login/'),
+          isNull);
+      final attempts = facebookAttemptUrls(
+          'https://www.facebook.com/share/v/1J3fZhmKst/',
+          'https://www.facebook.com/reel/123456/');
+      expect(attempts.length, 3);
+      expect(attempts.first.url, contains('/reel/'));
+      expect(attempts[1].url, contains('m.facebook.com'));
+      expect(isPlayableMediaUrl(
+          'https://video-hkg4-1.xx.fbcdn.net/v/t42.1790-2/abc'), isTrue);
+    });
+
     test('unescapeWebUrl restores encoding only', () {
       expect(unescapeWebUrl(r'https:\/\/a.com\/v.mp4?a=1\u0026b=2'),
           'https://a.com/v.mp4?a=1&b=2');

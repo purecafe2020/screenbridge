@@ -195,9 +195,14 @@ void main() {
       expect(playbackHwdecProperties(const PlaybackOptionOverrides())['hwdec'],
           'auto-safe');
       expect(audioFilesPropertyValue(''), '');
+      // mpv 列表转义是 %<字节长>% 长度前缀，反斜杠不认
       expect(audioFilesPropertyValue('https://e/a.m4a?x=1'),
-          'https://e/a.m4a?x=1');
-      expect(audioFilesPropertyValue('https://e/a,b;c'), r'https://e/a\,b\;c');
+          '%19%https://e/a.m4a?x=1');
+      expect(audioFilesPropertyValue('https://e/a,b;c'),
+          '%15%https://e/a,b;c');
+      expect(isExternalAudioError('Can not open external file.'), isTrue);
+      expect(isExternalAudioError('error running command audio-add'), isTrue);
+      expect(isExternalAudioError('HTTP error 403'), isFalse);
     });
     test('playbackCacheProperties 有目录才开磁盘缓存', () {
       final withDir = playbackCacheProperties(r'C:\Users\x\mpv-cache');

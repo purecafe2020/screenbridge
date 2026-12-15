@@ -364,7 +364,7 @@ test('client profiles cover the no-PO-token fallbacks in order', () {
 // VISIONOS 首选（无 n 限速、地址认 open-ended 请求）；
 // ANDROID_VR 垫底（地址只认有界 Range，播放器拉流易黑屏缓冲）
 expect(youtubeClientProfiles.map((c) => c.clientName).toList(),
-['VISIONOS', 'ANDROID', 'IOS', 'WEB_EMBEDDED_PLAYER', 'ANDROID_VR']);
+['VISIONOS', 'ANDROID', 'IOS', 'TVHTML5', 'MWEB', 'WEB_EMBEDDED_PLAYER', 'ANDROID_VR']);
 expect(youtubeClientProfiles.first.clientId, '101');
 });
 

@@ -19,10 +19,13 @@ import 'youtube_resolver.dart';
 /// - IPTV 列表：channels 是解析出的多条频道。
 /// - 平台/网盘直链：channels 里一条带真实直链的频道。
 class ResolvedStream {
-  const ResolvedStream({required this.channels, this.sourceUrl = ''});
+  const ResolvedStream({required this.channels, this.sourceUrl = '', this.diagnostics = ''});
 
   final List<StreamChannel> channels;
   final String sourceUrl;
+
+  /// 解析过程诊断（如 YouTube 逐客户端收集结果），供复制诊断。
+  final String diagnostics;
 }
 
 /// 来源解析器接口。新增来源只需加一个实现，不动 UI。

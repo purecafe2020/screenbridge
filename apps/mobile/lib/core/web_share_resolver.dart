@@ -74,12 +74,24 @@ class WebShareResolver implements StreamResolver {
     final uas = platform.preferDesktopUa
         ? const [desktopUa, mobileUa]
         : const [mobileUa, desktopUa];
+    // Facebook share/v/<code> 先解重定向到 canonical
+    // watch/reel 地址，再依次试桌面/m 移动版页面：分享页
+    // 本身常是登录墙中间页，html 很大却无任何播放键
+    // （真机 2026-12-15，37 秒全失败）。
+    var attempts = <({String url, String ua})>[
+      for (final ua in uas) (url: target, ua: ua),
+    ];
+    if (platform.id == 'facebook') {
+      final canonical = await resolveFacebookShareUrl(target);
+      attempts = facebookAttemptUrls(target, canonical);
+    }
     WebPageData? lastPage;
     Object? lastLoadError;
-    for (final ua in uas) {
+    for (final attempt in attempts) {
+      final ua = attempt.ua;
       final WebPageData page;
       try {
-        page = await fetchWebPage(target, ua, const Duration(seconds: 20));
+        page = await fetchWebPage(attempt.url, ua, const Duration(seconds: 15));
       } on PlatformException catch (e) {
         if (e.code == 'WEBVIEW2_MISSING') {
           throw StreamSourceException(S.tr(
@@ -487,6 +499,64 @@ enum WebSharePageKind {
 }
 
 /// 页面分类（纯函数）：提取失败时给诚实原因。
+/// Facebook 分享链尝试序列（纯函数）：canonical 桌面 →
+/// m.facebook 移动 → 原链桌面，去重封顶 3 次防耗时失控。
+List<({String url, String ua})> facebookAttemptUrls(
+    String target, String? canonical) {
+  final out = <({String url, String ua})>[];
+  void add(String? url, String ua) {
+    if (url == null || url.isEmpty) return;
+    if (out.any((a) => a.url == url && a.ua == ua)) return;
+    out.add((url: url, ua: ua));
+  }
+
+  add(canonical, WebShareResolver.desktopUa);
+  final mobileBase = canonical ?? target;
+  add(mobileBase.replaceFirst('www.facebook.com', 'm.facebook.com'),
+      WebShareResolver.mobileUa);
+  add(target, WebShareResolver.desktopUa);
+  return out.take(3).toList();
+}
+
+/// 从重定向 Location 提取 canonical 视频地址（纯函数）：
+/// 只认 watch/reel/videos 形态，其余返回 null。
+String? facebookCanonicalFromLocation(String? location) {
+  if (location == null || location.isEmpty) return null;
+  final uri = Uri.tryParse(location);
+  if (uri == null || !uri.host.contains('facebook.com')) return null;
+  final path = uri.path;
+  if (path.contains('/watch') ||
+      path.contains('/reel/') ||
+      path.contains('/videos/')) {
+    final v = uri.queryParameters['v'];
+    return v == null
+        ? uri.replace(query: '').toString().replaceAll(RegExp(r'\?$'), '')
+        : uri.replace(queryParameters: {'v': v}).toString();
+  }
+  return null;
+}
+
+/// 解 Facebook 分享链重定向（不跟随，只读 Location）。
+/// 失败返回 null，调用方按原链继续，不拖垮解析。
+Future<String?> resolveFacebookShareUrl(String url) async {
+  if (!url.contains('/share/') && !url.contains('fb.watch')) return null;
+  final client = HttpClient();
+  try {
+    final req = await client.getUrl(Uri.parse(url))
+        .timeout(const Duration(seconds: 8));
+    req.followRedirects = false;
+    req.headers.set('User-Agent', WebShareResolver.desktopUa);
+    final res = await req.close().timeout(const Duration(seconds: 8));
+    await res.drain<void>().catchError((_) {});
+    return facebookCanonicalFromLocation(
+        res.headers.value('location'));
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
 WebSharePageKind classifyWebSharePage(WebPageData page) {
   final html = page.html;
   final lower = html.toLowerCase();
@@ -527,7 +597,10 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
       html.contains('登录后观看') ||
       html.contains('请先登录') ||
       lower.contains('log in to') ||
-      lower.contains('sign in to')) {
+      lower.contains('sign in to') ||
+      lower.contains('login_form') ||
+      lower.contains('you must log in') ||
+      page.finalUrl.contains('facebook.com/login')) {
     return WebSharePageKind.loginWall;
   }
   return WebSharePageKind.unknown;
@@ -537,9 +610,13 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
 /// 键值，不构造、不猜测地址（Reddit HLS 派生是唯一例外且需验证）。
 const webShareVideoKeys = <String>[
   'playable_url_quality_hd',
+  'hd_src_no_ratelimit',
+  'hd_src',
   'browser_native_hd_url',
   'playable_url',
   'browser_native_sd_url',
+  'sd_src_no_ratelimit',
+  'sd_src',
   'playAddr',
   'video_url',
   'masterUrl',
@@ -692,7 +769,8 @@ bool isPlayableMediaUrl(String url) {
   // 无扩展名的已知媒体地址形态
   return u.contains('video.twimg.com/') ||
       u.contains('v.redd.it/') ||
-      u.contains('/aweme/v1/play');
+      u.contains('/aweme/v1/play') ||
+      (u.contains('fbcdn.net') && u.contains('/v/'));
 }
 
 /// 媒体地址画质分（纯函数）：URL 里带的码率/高度数字

@@ -98,6 +98,7 @@ class YoutubeResolver implements StreamResolver {
     // 的合成流，而不是只剩一条死路静默无声（2026-12-13）。
     final candidates = <YoutubeStream>[];
     final clientFailures = <({String client, String message})>[];
+    final clientNotes = <String>[];
     for (final client in youtubeClientProfiles) {
       if (excludeClients.contains(client.clientName)) continue;
       final Map<String, dynamic> json;
@@ -105,6 +106,7 @@ class YoutubeResolver implements StreamResolver {
         json = await api.player(id, client);
       } on StreamSourceException catch (e) {
         clientFailures.add((client: client.clientName, message: e.message));
+        clientNotes.add('${client.clientName}: error ${e.message}');
         continue;
       }
       final outcome = tryParseYoutubePlayerResponse(json,
@@ -114,6 +116,9 @@ class YoutubeResolver implements StreamResolver {
       final stream = outcome.stream;
       if (stream != null) {
         candidates.add(stream);
+        clientNotes.add('${client.clientName}: '
+            '${stream.isPair ? 'pair' : stream.isHlsManifest ? 'hls' : 'muxed'} '
+            '${stream.height}p');
         // 收集完整性（纯函数 youtubeCollectionComplete）：
         // 合成流与合流配对互为备选，缺任何一类都不停——
         // 旧逻辑拿到 ≥720p 合成流就停、或拿到可下载客户端
@@ -128,6 +133,8 @@ class YoutubeResolver implements StreamResolver {
       }
       clientFailures
           .add((client: client.clientName, message: outcome.failureMessage));
+      clientNotes
+          .add('${client.clientName}: ${outcome.failureMessage}');
       // ERROR/unavailable 也继续换客户端：该状态是客户端相关
       // 的（VM 实测 WEB_EMBEDDED 对可播视频报 unavailable，
       // VISIONOS/ANDROID 正常），首个客户端报 ERROR 就停会
@@ -148,6 +155,10 @@ class YoutubeResolver implements StreamResolver {
           _channelForStream(selection.primary, fallback: selection.fallback)
         ],
         sourceUrl: url,
+        diagnostics: 'youtube clients: ${clientNotes.join(' | ')}; '
+            'primary=${selection.primary.clientName} '
+            '${selection.primary.isPair ? 'pair' : 'muxed'} '
+            '${selection.primary.height}p',
       );
     }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
@@ -317,9 +328,11 @@ int youtubeClientDownloadRank(String clientName) => switch (clientName) {
       'VISIONOS' => 0,
       'IOS' => 1,
       'WEB_EMBEDDED_PLAYER' => 2,
-      'ANDROID' => 3,
-      'ANDROID_VR' => 4,
-      _ => 5,
+      'TVHTML5' => 2,
+      'MWEB' => 3,
+      'ANDROID' => 4,
+      'ANDROID_VR' => 5,
+      _ => 6,
     };
 
 /// 候选优劣比较（纯函数）：≥360p 档位内先比客户端
@@ -1042,6 +1055,23 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     },
   ),
   YoutubeClientProfile(
+    clientName: 'TVHTML5',
+    clientId: '7',
+    clientVersion: '7.20250219.14.00',
+    userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36',
+    clientFields: {'deviceMake': 'Samsung', 'osName': 'Tizen', 'osVersion': '6.5'},
+  ),
+  YoutubeClientProfile(
+    clientName: 'MWEB',
+    clientId: '2',
+    clientVersion: '2.20250219.01.00',
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) '
+        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 '
+        'Mobile/15E148 Safari/604.1',
+    clientFields: {'deviceMake': 'Apple', 'osName': 'iPhone', 'osVersion': '18.2'},
+  ),
+  YoutubeClientProfile(
     clientName: 'WEB_EMBEDDED_PLAYER',
     clientId: '56',
     clientVersion: '1.20250219.01.00',
@@ -1065,14 +1095,43 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
   ),
 ];
 
+/// 从 youtube.com 首页 HTML 提取 visitorData（纯函数）。
+/// 无 visitorData 时 VISIONOS 等客户端常被 LOGIN_REQUIRED
+/// （Sign in to confirm you're not a bot）整类拦下，真机
+/// 2026-12-15 只剩 ANDROID 一家。带上游客 visitorData
+/// 是 yt-dlp 同款做法，不涉及登录态。
+String? extractVisitorData(String html) {
+  final m = RegExp(r'"visitorData"\s*:\s*"([^"]+)"').firstMatch(html);
+  return m?.group(1);
+}
+
 /// Innertube player 接口的薄封装：游客身份，不带 API key、
 /// 不带任何登录态。
 class _YoutubeApi {
+  String? _visitorData;
+  bool _visitorTried = false;
+
+  Future<String?> _fetchVisitorData(String userAgent) async {
+    if (_visitorTried) return _visitorData;
+    _visitorTried = true;
+    try {
+      final res = await http.get(Uri.parse('https://www.youtube.com/'),
+          headers: {'User-Agent': userAgent}).timeout(
+          const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        _visitorData = extractVisitorData(res.body);
+      }
+    } catch (_) {
+      // 拿不到就无 visitorData 继续，不拖垮解析
+    }
+    return _visitorData;
+  }
   static const String _playerUrl =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 
   Future<Map<String, dynamic>> player(
       String videoId, YoutubeClientProfile client) async {
+    final visitorData = await _fetchVisitorData(client.userAgent);
     final body = <String, dynamic>{
       'context': {
         'client': {
@@ -1082,6 +1141,7 @@ class _YoutubeApi {
           'hl': 'en',
           'timeZone': 'UTC',
           'utcOffsetMinutes': 0,
+          if (visitorData != null) 'visitorData': visitorData,
           ...client.clientFields,
         },
         if (client.embedUrl != null)
@@ -1103,6 +1163,7 @@ class _YoutubeApi {
               'X-Youtube-Client-Version': client.clientVersion,
               'Origin': 'https://www.youtube.com',
               'Sec-Fetch-Mode': 'navigate',
+              if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
             },
             body: jsonEncode(body),
           )
