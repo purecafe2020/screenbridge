@@ -116,10 +116,17 @@ class WebShareResolver implements StreamResolver {
         // 带高度数字的低清候选挤掉等）。
         final ordered = video.candidates;
         var chosen = ordered.first;
-        final fallback = ordered.firstWhere(
+        // 备选保留次选候选：优先 HLS（完整档常以清单暴露），
+        // 没有 HLS 时保留下一个单文件——首选若是预览流
+        // （Facebook 只抓到 10 秒预览教训），播放层可自动
+        // 换备选，而不是其余候选全部丢弃无路可退。
+        var fallback = ordered.firstWhere(
           (u) => u != chosen && isHlsUrl(u),
           orElse: () => '',
         );
+        if (fallback.isEmpty) {
+          fallback = ordered.firstWhere((u) => u != chosen, orElse: () => '');
+        }
         // Reddit 的 og:video 是无声的 DASH 分离画面流；同 id 的
         // HLSPlaylist 是音画合一清单，验证可达才用，否则回退原地址。
         final hls = deriveRedditHlsUrl(chosen);
@@ -139,6 +146,7 @@ class WebShareResolver implements StreamResolver {
                 'User-Agent': ua,
               },
               fallbackUrl: chosen == ordered.first ? fallback : '',
+              durationSec: video.durationSec,
             ),
           ],
           sourceUrl: target,
@@ -483,12 +491,50 @@ String? guideOnlyPlatformFor(String url) {
 }
 
 class WebShareVideo {
-  const WebShareVideo({required this.candidates, this.title = ''});
+  const WebShareVideo(
+      {required this.candidates, this.title = '', this.durationSec = 0});
 
   /// 按偏好排序的候选播放地址（高清键在前）。
   final List<String> candidates;
   final String title;
+
+  /// 页面声明的目标时长（秒，0=未知）：预览流识别用——
+  /// 实际可播时长远小于目标即疑似只抓到预览片段。
+  final int durationSec;
 }
+
+/// 页面声明时长提取（纯函数）：og:video:duration 优先，
+/// 其次 JSON duration/playable_duration/video_duration
+/// 字段（取最大值，推荐位短视频时长不会压过目标长视频；
+/// 封顶 12 小时防脏数据）。
+int extractWebShareDurationSec(WebPageData page) {
+  final texts = [page.html, ...page.globals.values];
+  for (final text in texts) {
+    final og = _metaContent(text, 'og:video:duration');
+    final v = int.tryParse(og ?? '');
+    if (v != null && v > 0 && v <= 43200) return v;
+  }
+  var best = 0;
+  final re = RegExp(
+      r'"(?:playable_duration|video_duration|duration)"\s*:\s*(\d{1,6})');
+  for (final text in texts) {
+    for (final m in re.allMatches(text)) {
+      final v = int.tryParse(m.group(1) ?? '') ?? 0;
+      if (v > best && v <= 43200) best = v;
+    }
+  }
+  return best;
+}
+
+/// 是否疑似预览流（纯函数）：目标时长已知且较长，实际
+/// 可播时长不足目标 40% —— 只抓到预览片段的典型形态。
+bool isPreviewSuspect({
+  required int expectedSec,
+  required Duration actual,
+}) =>
+    expectedSec >= 30 &&
+    actual > Duration.zero &&
+    actual.inSeconds < expectedSec * 0.4;
 
 enum WebSharePageKind {
   loginWall,
@@ -725,6 +771,7 @@ WebShareVideo? extractWebShareVideo(
   return WebShareVideo(
     candidates: [for (final e in entries) e.key],
     title: extractWebShareTitle(page),
+    durationSec: extractWebShareDurationSec(page),
   );
 }
 

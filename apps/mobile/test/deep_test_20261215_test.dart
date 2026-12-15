@@ -1,9 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/bilibili_resolver.dart';
 import 'package:screenbridge_mobile/core/playback_probe.dart';
+import 'package:screenbridge_mobile/core/web_page.dart';
+import 'package:screenbridge_mobile/core/web_share_resolver.dart';
 import 'package:screenbridge_mobile/core/range_proxy.dart';
 import 'package:screenbridge_mobile/core/stream_player.dart';
 
 void main() {
+  deepTestBiliFb();
   group('completedDecision 连播守卫（B站提前 EOF 跳集）', () {
     test('位置接近总时长才连播', () {
       expect(
@@ -104,5 +108,59 @@ void main() {
   test('默认 UA 不是 mpv 字面量', () {
     expect(defaultPlaybackUserAgent, isNot('mpv'));
     expect(defaultPlaybackUserAgent, contains('Mozilla/5.0'));
+  });
+}
+
+
+void deepTestBiliFb() {
+  group('B站长合集占位（140集不截断）', () {
+    test('占位频道带 ?p=N 与时长', () {
+      final c = biliPendingChannel(
+        title: '二十四史',
+        bvid: 'BV1xx411c7mD',
+        page: const BiliPage(cid: 9, part: '史记6-10', page: 140, durationSec: 1800),
+      );
+      expect(c.isPending, isTrue);
+      expect(c.pendingSourceUrl, contains('?p=140'));
+      expect(c.durationSec, 1800);
+      expect(c.name, contains('史记6-10'));
+    });
+    test('view 解析保留 page 与 duration', () {
+      final view = parseBiliView({
+        'code': 0,
+        'data': {
+          'title': '合集',
+          'pages': [
+            {'cid': 1, 'part': '一', 'page': 1, 'duration': 600},
+            {'cid': 2, 'part': '二', 'page': 2, 'duration': 700},
+          ],
+        },
+      });
+      expect(view.pages[1].page, 2);
+      expect(view.pages[1].durationSec, 700);
+    });
+  });
+
+  group('Facebook 预览流识别', () {
+    test('og 时长提取与预览判定', () {
+      const page = WebPageData(
+        html: '<meta property="og:video:duration" content="600">',
+        title: '',
+        finalUrl: 'https://www.facebook.com/watch',
+      );
+      expect(extractWebShareDurationSec(page), 600);
+      expect(
+          isPreviewSuspect(
+              expectedSec: 600, actual: const Duration(seconds: 10)),
+          isTrue);
+      expect(
+          isPreviewSuspect(
+              expectedSec: 600, actual: const Duration(seconds: 590)),
+          isFalse);
+      expect(
+          isPreviewSuspect(
+              expectedSec: 0, actual: const Duration(seconds: 10)),
+          isFalse);
+    });
   });
 }

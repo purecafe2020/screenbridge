@@ -94,7 +94,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     if (_healthChecking || _channels.isEmpty) return;
     setState(() { _healthChecking = true; _status = S.tr('正在检查频道健康…'); });
     try {
-      final results = await ChannelHealthChecker().checkAll(_channels);
+      final results = await ChannelHealthChecker()
+          .checkAll(_channels.where((c) => !c.isPending).toList());
       if (!mounted) return;
       setState(() {
         for (final r in results) { _health[r.url] = r.status; }
@@ -141,6 +142,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _playbackStarted = false;
   bool _failureBannerShown = false; // 失败横幅待位置推进清除
   bool _fallbackTried = false;
+  bool _previewChecked = false; // 本频道预览流判定只做一次
+  bool _overrunNoted = false; // 进度超过总时长提示只报一次
   bool _reResolveTried = false;
   bool _tlsRetryTried = false;
   bool _audioVariantTried = false;
@@ -348,6 +351,18 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _awaitingFirstFrame = false;
         }
       }
+      // 进度超过总时长：容器时长与实际可播不一致，如实
+      // 提示一次，时间显示钳制（见控制层），不假装在播。
+      if (!_overrunNoted &&
+          _duration > Duration.zero &&
+          pos > _duration + const Duration(seconds: 3)) {
+        _overrunNoted = true;
+        _diag.log('position-overrun', 'pos=$pos dur=$_duration');
+        if (mounted) {
+          setState(() => _status =
+              '$_status ${S.tr('播放进度已超过标注时长，流可能不完整。')}');
+        }
+      }
       if (!mounted) return;
       // 睡眠定时「播完本集」：接近结尾自动暂停
       if (_sleepAtEnd &&
@@ -371,6 +386,35 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (dur > Duration.zero) _playbackStarted = true;
       if (!mounted) return;
       setState(() => _duration = dur);
+      // 预览流识别：目标时长已知、实际可播远短于目标，
+      // 有备选候选就自动换备选，没有就如实提示疑似预览
+      // （Facebook 只抓到 10 秒预览、进度跑过时长教训）。
+      final channel = _selected;
+      if (!_previewChecked &&
+          channel != null &&
+          _playing &&
+          isPreviewSuspect(expectedSec: channel.durationSec, actual: dur)) {
+        _previewChecked = true;
+        _diag.log('preview-suspect',
+            'expected=${channel.durationSec}s actual=$dur fallback=${channel.fallbackUrl.isNotEmpty}');
+        if (!_fallbackTried && channel.fallbackUrl.isNotEmpty) {
+          unawaited(_tryFallbackChannel(channel,
+              status: S.tr('当前流疑似只有预览片段（{a}，目标约 {e}），正在改播备选地址…', {
+                'a': formatPlaybackTime(dur),
+                'e': formatPlaybackTime(
+                    Duration(seconds: channel.durationSec)),
+              })));
+        } else {
+          _audioWarning = S.tr(
+              '当前流可能只是预览片段（可播 {a}，目标约 {e}），完整内容可能需要登录或换一条链接。',
+              {
+                'a': formatPlaybackTime(dur),
+                'e': formatPlaybackTime(
+                    Duration(seconds: channel.durationSec)),
+              });
+          setState(() => _status = '$_status $_audioWarning');
+        }
+      }
     }));
     // 播放器错误：不再黑屏沉默。未开始播放时先自动回退备选地址，
     // 再不行重新解析一次拿新地址；都失败把诊断写进状态栏。
@@ -797,11 +841,64 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   }
 
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
+  /// 占位频道（B站长合集）点选按需解析：解析该集后原地
+  /// 替换占位（保持列表位置），再播放；失败保留占位可重试。
+  Future<void> _resolvePendingChannel(StreamChannel c) async {
+    if (_parsing) return;
+    setState(() {
+      _parsing = true;
+      _stage = PlaybackStage.parsing;
+      _status = S.tr('正在解析「{name}」…', {'name': c.name});
+    });
+    try {
+      final resolver = StreamResolvers.detect(c.pendingSourceUrl);
+      if (resolver == null) throw StateError('no resolver');
+      final resolved = await ResolvedStreamCache.instance
+          .dedupe(c.pendingSourceUrl, () => resolver.resolve(c.pendingSourceUrl));
+      if (!mounted) return;
+      if (resolved.channels.isEmpty) {
+        setState(() => _status = S.tr('这一集没有解析到可播放地址，可稍后重试'));
+        return;
+      }
+      unawaited(ResolvedStreamCache.instance.put(
+          c.pendingSourceUrl,
+          CachedResolvedStream(
+              channels: resolved.channels,
+              sourceUrl: resolved.sourceUrl,
+              diagnostics: resolved.diagnostics)));
+      final idx = _channels.indexOf(c);
+      setState(() {
+        if (idx >= 0) {
+          _channels = [
+            ..._channels.sublist(0, idx),
+            ...resolved.channels,
+            ..._channels.sublist(idx + 1),
+          ];
+        }
+      });
+      await _selectChannel(resolved.channels.first);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _stage = PlaybackStage.failed;
+          _status = S.tr('这一集解析失败：{e}。占位保留，可重试或换一集。', {'e': '$e'});
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _parsing = false);
+    }
+  }
+
   Future<void> _selectChannel(StreamChannel c,
       {bool keepRecovery = false,
       bool tlsVerify = true,
       PlaybackVariant variant = PlaybackVariant.normal,
-      PlaybackFallbackStage? stage}) async {
+      PlaybackFallbackStage? stage,
+      Duration? startPosition}) async {
+    if (c.isPending) {
+      await _resolvePendingChannel(c);
+      return;
+    }
     if (_recording) {
       _toast(S.tr('录制中请先停止'));
       return;
@@ -844,6 +941,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _stallStatus = ''; // 换频道/重试：旧频道的重连状态不带过来
       if (!keepRecovery) {
         _fallbackTried = false;
+        _previewChecked = false;
+        _overrunNoted = false;
         _reResolveTried = false;
         _tlsRetryTried = false;
         _audioVariantTried = false;
@@ -1113,8 +1212,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       } else {
         unawaited(_clipBuffer.stop());
       }
-      // 断点续播：这个地址之前看过一半，直接跳回去
-      final resume = PlayHistory.resumePosition(url);
+      // 断点续播：这个地址之前看过一半，直接跳回去；
+      // 显式起始位置（清晰度切换/硬解切换保留进度）优先。
+      final resume = startPosition != null
+          ? startPosition.inSeconds
+          : PlayHistory.resumePosition(url);
       if (resume > 0) {
         await player.seek(Duration(seconds: resume));
         if (mounted) {
@@ -2476,6 +2578,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 解析结果整文件下载：直链文件直接完整下载到本机（不截图不录屏）；
   /// HLS 播放列表不是文件，如实引导走录像（同一条完整保存管线）。
   Future<void> _downloadChannel(StreamChannel c) async {
+    if (c.isPending) {
+      _toast(S.tr('先点选播放解析这一集，再下载'));
+      return;
+    }
     if (_downloading || _recording) return;
     final block = channelFeatureBlockReason(c, ChannelFeature.download);
     if (block != null) {
@@ -3629,7 +3735,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       : _health[c.url] == ChannelHealthStatus.slow
                           ? '${S.tr('较慢')} · '
                           : '') +
-                  (c.group.isEmpty ? S.tr('点一下播放，再用画面里的按钮控制') : c.group),
+                  (c.isPending
+                      ? '${S.tr('点选解析播放')}${c.durationSec > 0 ? ' · ${formatPlaybackTime(Duration(seconds: c.durationSec))}' : ''} · ${c.group}'
+                      : c.group.isEmpty
+                          ? S.tr('点一下播放，再用画面里的按钮控制')
+                          : c.group),
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,

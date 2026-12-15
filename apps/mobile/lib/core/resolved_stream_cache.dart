@@ -532,6 +532,9 @@ class ResolvedStreamCache {
         audioHeaders: first.audioHeaders,
         fallbackUrl: alt.url,
         fallbackAudioUrl: alt.audioUrl,
+        durationSec: first.durationSec,
+        pendingSourceUrl: first.pendingSourceUrl,
+        qualityLabel: first.qualityLabel,
       ),
       ...base.skip(1),
     ]);
@@ -739,6 +742,9 @@ StreamChannel _sanitizedChannel(StreamChannel channel) {
     audioHeaders: clean(channel.audioHeaders),
     fallbackUrl: channel.fallbackUrl,
     fallbackAudioUrl: channel.fallbackAudioUrl,
+    durationSec: channel.durationSec,
+    pendingSourceUrl: channel.pendingSourceUrl,
+    qualityLabel: channel.qualityLabel,
   );
 }
 
@@ -860,6 +866,11 @@ Map<String, dynamic> _channelToJson(StreamChannel channel) => {
       if (channel.fallbackUrl.isNotEmpty) 'fallbackUrl': channel.fallbackUrl,
       if (channel.fallbackAudioUrl.isNotEmpty)
         'fallbackAudioUrl': channel.fallbackAudioUrl,
+      if (channel.durationSec > 0) 'durationSec': channel.durationSec,
+      if (channel.pendingSourceUrl.isNotEmpty)
+        'pendingSourceUrl': channel.pendingSourceUrl,
+      if (channel.qualityLabel.isNotEmpty)
+        'qualityLabel': channel.qualityLabel,
     };
 
 StreamChannel? _channelFromJson(Object? raw) {
@@ -882,5 +893,10 @@ StreamChannel? _channelFromJson(Object? raw) {
     audioHeaders: headers('audioHeaders'),
     fallbackUrl: str('fallbackUrl'),
     fallbackAudioUrl: str('fallbackAudioUrl'),
+    durationSec: raw['durationSec'] is num
+        ? (raw['durationSec'] as num).toInt()
+        : 0,
+    pendingSourceUrl: str('pendingSourceUrl'),
+    qualityLabel: str('qualityLabel'),
   );
 }

@@ -21,6 +21,9 @@ class StreamChannel {
     this.audioHeaders = const {},
     this.fallbackUrl = '',
     this.fallbackAudioUrl = '',
+    this.durationSec = 0,
+    this.pendingSourceUrl = '',
+    this.qualityLabel = '',
   });
 
   final String name;
@@ -57,6 +60,21 @@ class StreamChannel {
   /// EPG 关联 id（EXTINF 的 tvg-id），可空。
   final String tvgId;
 
+  /// 解析器已知的目标时长（秒，0=未知）：预览流识别
+  /// （实际可播时长远小于目标）与列表展示用。
+  final int durationSec;
+
+  /// 未解析占位频道的源链接（B站长合集全集占位、点选
+  /// 时按需解析该集）：非空表示 url 尚不可播，UI 点击
+  /// 必须先解析替换，绝不能直接播占位。
+  final String pendingSourceUrl;
+
+  bool get isPending => pendingSourceUrl.isNotEmpty;
+
+  /// 清晰度标签（如 1080p，空=未知）：播放器内清晰度
+  /// 切换与列表展示用，不再只拼进 name。
+  final String qualityLabel;
+
   StreamChannel copyWith({String? url, String? audioUrl}) => StreamChannel(
         name: name,
         url: url ?? this.url,
@@ -68,6 +86,9 @@ class StreamChannel {
         audioHeaders: audioHeaders,
         fallbackUrl: fallbackUrl,
         fallbackAudioUrl: fallbackAudioUrl,
+        durationSec: durationSec,
+        pendingSourceUrl: pendingSourceUrl,
+        qualityLabel: qualityLabel,
       );
 }
 

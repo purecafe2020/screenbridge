@@ -66,6 +66,48 @@ class BilibiliResolver implements StreamResolver {
     final api = _BiliApi();
     final targetBvid = bvid;
     final view = await api.view(targetBvid);
+    // 长合集（>20 集）：全集占位、点选按需解析，不再截断
+    // 前 20 集（真机 140 集只解析前 20）。只预解析第 1 集
+    // 保证即点即播，其余集名+时长占位，UI 点击时走
+    // ?p=N 单集路径解析替换。显式 p= 仍只解该集。
+    if (biliExplicitPart(url) == null && view.pages.length > 20) {
+      final channels = <StreamChannel>[];
+      try {
+        final first = await collectBiliPartChannels(
+          title: view.title,
+          pages: [view.pages.first],
+          totalParts: view.pages.length,
+          fetch: (page) => api.playStream(targetBvid, page.cid),
+          explicitPart: true,
+        );
+        channels.addAll(first.channels);
+      } catch (_) {
+        channels.add(biliPendingChannel(
+            title: view.title, bvid: targetBvid, page: view.pages.first));
+      }
+      for (final page in view.pages.skip(1)) {
+        channels.add(
+            biliPendingChannel(title: view.title, bvid: targetBvid, page: page));
+      }
+      final note = S.tr('共 {total} 集，点选任意集解析播放',
+          {'total': '${view.pages.length}'});
+      final first = channels.first;
+      channels[0] = StreamChannel(
+        name: first.name,
+        url: first.url,
+        group: '哔哩哔哩 · $note',
+        headers: first.headers,
+        audioUrl: first.audioUrl,
+        audioHeaders: first.audioHeaders,
+        fallbackUrl: first.fallbackUrl,
+        fallbackAudioUrl: first.fallbackAudioUrl,
+        logo: first.logo,
+        tvgId: first.tvgId,
+        durationSec: first.durationSec,
+        pendingSourceUrl: first.pendingSourceUrl,
+      );
+      return ResolvedStream(channels: channels, sourceUrl: url);
+    }
     // 多 P 部分成功：单集失败跳过并注明，不再一集失败
     // 整单全灭；全部失败才抛错（转交解析服务）。
     final selected = selectBiliPages(view.pages, explicitPart: biliExplicitPart(url));
@@ -168,9 +210,16 @@ class BiliView {
 }
 
 class BiliPage {
-  const BiliPage({required this.cid, required this.part});
+  const BiliPage(
+      {required this.cid, required this.part, this.page = 0, this.durationSec = 0});
   final int cid;
   final String part;
+
+  /// 集序号（1 起，接口 page 字段；0=未知按列表序）。
+  final int page;
+
+  /// 该集时长（秒，接口 duration；0=未知）。
+  final int durationSec;
 }
 
 /// 解析 view 接口 JSON（纯函数，可单测）。
@@ -199,6 +248,9 @@ BiliView parseBiliView(Map<String, dynamic> json) {
     pages.add(BiliPage(
       cid: cid.toInt(),
       part: (m['part'] is String ? m['part'] as String : '').trim(),
+      page: m['page'] is num ? (m['page'] as num).toInt() : pages.length + 1,
+      durationSec:
+          m['duration'] is num ? (m['duration'] as num).toInt() : 0,
     ));
   }
   if (pages.isEmpty) {
@@ -408,6 +460,7 @@ Future<BiliMultiPartResult> collectBiliPartChannels({
         group: '哔哩哔哩',
         headers: biliPlaybackHeaders,
         fallbackUrl: segment.backupUrls.isEmpty ? '' : segment.backupUrls.first,
+        durationSec: page.durationSec,
       ));
     }
   }
@@ -439,10 +492,29 @@ Future<BiliMultiPartResult> collectBiliPartChannels({
       fallbackAudioUrl: first.fallbackAudioUrl,
       logo: first.logo,
       tvgId: first.tvgId,
+      durationSec: first.durationSec,
     );
   }
   return BiliMultiPartResult(
       channels: channels, skippedParts: skipped, note: note);
+}
+
+/// 长合集占位频道（纯函数）：集名+时长先行，源链接带
+/// ?p=N，UI 点选时按需解析该集替换占位。
+StreamChannel biliPendingChannel({
+  required String title,
+  required String bvid,
+  required BiliPage page,
+}) {
+  final partNo = page.page > 0 ? page.page : 1;
+  return StreamChannel(
+    name: page.part.isEmpty ? '$title · 第 $partNo 集' : '$title · ${page.part}',
+    url: '',
+    group: '哔哩哔哩',
+    headers: biliPlaybackHeaders,
+    durationSec: page.durationSec,
+    pendingSourceUrl: 'https://www.bilibili.com/video/$bvid?p=$partNo',
+  );
 }
 
 /// B 站公开接口的薄封装：游客指纹与 WBI 密钥只存内存、按需刷新。
