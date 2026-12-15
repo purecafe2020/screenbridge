@@ -78,6 +78,24 @@ const _darkTokens = _Tokens(
 class AppTheme {
   AppTheme._();
 
+  /// 全局字体回退链：中文字形必须整串落到同一款 CJK
+  /// 字体。旧主题没指定字体，拉丁字走默认字体、中文逐字
+  /// 回退到系统不同字体，频道列表标题出现有的字粗有的
+  /// 字细（真机 2026-12-15）。顺序按平台：Windows 微软
+  /// 雅黑、macOS/iOS 苹方、Android Noto Sans CJK/SC，
+  /// 都用系统自带字体，不内嵌大字体文件（包体积精简）。
+  static const String fontFamily = 'Microsoft YaHei UI';
+  static const List<String> fontFamilyFallback = [
+    'Microsoft YaHei',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Noto Sans CJK SC',
+    'Noto Sans SC',
+    'Source Han Sans SC',
+    'WenQuanYi Micro Hei',
+    'sans-serif',
+  ];
+
   // 只构建一次，语言/主题切换时不重复计算。
   static final ThemeData _light = _build(_lightTokens);
   static final ThemeData _dark = _build(_darkTokens);
@@ -127,7 +145,12 @@ class AppTheme {
     TextStyle style(double size, Color color,
             {FontWeight weight = FontWeight.w400, double height = 1.45}) =>
         TextStyle(
-            fontSize: size, color: color, fontWeight: weight, height: height);
+            fontSize: size,
+            color: color,
+            fontWeight: weight,
+            height: height,
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFamilyFallback);
 
     final textTheme = TextTheme(
       displaySmall: style(20, t.txt, weight: FontWeight.w600, height: 1.35),
@@ -173,6 +196,8 @@ class AppTheme {
     // Material 3 为当前 Flutter 默认（useMaterial3 已弃用，不再显式传）。
     return ThemeData(
       colorScheme: scheme,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
       textTheme: textTheme,
       scaffoldBackgroundColor: t.bg,
       canvasColor: t.bg,
