@@ -80,6 +80,7 @@ class S {
     '切换外观': 'Toggle appearance',
     '更多': 'More',
     '收起': 'Less',
+    '展开全部': 'Show all',
     '文案': 'Caption',
     '可选': 'Optional',
     '已保存到相册': 'Saved to album',

@@ -122,6 +122,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   static const double _hPad = 12;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showFavOnly = false; // 只看收藏
+  bool _recentExpanded = false; // 最近播放展开全部（默认横滚一行）
   bool _statusExpanded = false; // 状态文本默认 3 行，点一下展开看全诊断
 
   // 结果预览：截图字节（已打水印）或录像首帧
@@ -4349,83 +4350,130 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 最近播放横排 chips：点一下直接播（带断点续播），长按删除。
-  /// 单行 32 高，不再占标题行。
+  /// 最近播放：默认横滚一行（全部条目可滚到，不再只露
+  /// 前 3 条），点展开换行显示全部；每条带小 × 单条删除
+  /// （右键/长按同样删除，Windows 与安卓都可用），
+  /// 清空全部保留。点条目带断点续播。
+  Widget _recentChip(PlayHistoryEntry e) {
+    final label = e.positionSec > 0
+        ? '${e.name} · ${formatPlaybackTime(Duration(seconds: e.positionSec))}'
+        : e.name;
+    Future<void> remove() async {
+      await PlayHistory.remove(e.url);
+      if (mounted) setState(() {});
+    }
+
+    return InkWell(
+      onTap: () => _selectChannel(StreamChannel(
+        name: e.name,
+        url: e.url,
+        logo: e.logo,
+        headers: e.headers,
+        audioUrl: e.audioUrl,
+        audioHeaders: e.audioHeaders,
+        fallbackUrl: e.fallbackUrl,
+        durationSec: e.durationSec,
+      )),
+      onLongPress: remove,
+      onSecondaryTap: remove,
+      child: Chip(
+        avatar: const Icon(Icons.play_arrow, size: 14),
+        label: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 110),
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ),
+        deleteIcon: const Icon(Icons.close, size: 14),
+        deleteIconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+        onDeleted: remove,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+  }
+
   Widget _buildRecentRow() {
     final scheme = Theme.of(context).colorScheme;
+    final items = PlayHistory.items;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
-      child: SizedBox(
-        height: 32,
-        child: Row(
-          children: [
-            Tooltip(
-              message: S.tr('最近播放'),
-              child:
-                  Icon(Icons.history, size: 16, color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: PlayHistory.items.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 6),
-                itemBuilder: (_, i) {
-                  final e = PlayHistory.items[i];
-                  final label = e.positionSec > 0
-                      ? '${e.name} · ${formatPlaybackTime(Duration(seconds: e.positionSec))}'
-                      : e.name;
-                  return InkWell(
-                    onTap: () => _selectChannel(StreamChannel(
-                      name: e.name,
-                      url: e.url,
-                      logo: e.logo,
-                      headers: e.headers,
-                      audioUrl: e.audioUrl,
-                      audioHeaders: e.audioHeaders,
-                      fallbackUrl: e.fallbackUrl,
-                      durationSec: e.durationSec,
-                    )),
-                    onLongPress: () async {
-                      await PlayHistory.remove(e.url);
-                      if (mounted) setState(() {});
-                    },
-                    child: Chip(
-                      avatar: const Icon(Icons.play_arrow, size: 14),
-                      label: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 120),
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 32,
+            child: Row(
+              children: [
+                Tooltip(
+                  message: S.tr('最近播放'),
+                  child: Icon(Icons.history,
+                      size: 16, color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(width: 4),
+                Text('${items.length}',
+                    style: Theme.of(context).textTheme.labelSmall),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _recentExpanded
+                      ? const SizedBox.shrink()
+                      : ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 6),
+                          itemBuilder: (_, i) => _recentChip(items[i]),
                         ),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                if (items.length > 3)
+                  TextButton(
+                    onPressed: () =>
+                        setState(() => _recentExpanded = !_recentExpanded),
+                    style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                  );
-                },
+                    child: Text(
+                        S.tr(_recentExpanded ? '收起' : '展开全部'),
+                        maxLines: 1,
+                        softWrap: false),
+                  ),
+                TextButton(
+                  onPressed: () async {
+                    await PlayHistory.clear();
+                    if (mounted) {
+                      setState(() => _recentExpanded = false);
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: scheme.error,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(S.tr('清空'), maxLines: 1, softWrap: false),
+                ),
+              ],
+            ),
+          ),
+          if (_recentExpanded)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 2),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [for (final e in items) _recentChip(e)],
               ),
             ),
-            TextButton(
-              onPressed: () async {
-                await PlayHistory.clear();
-                if (mounted) setState(() {});
-              },
-              style: TextButton.styleFrom(
-                foregroundColor: scheme.error,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(S.tr('清空'), maxLines: 1, softWrap: false),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }
