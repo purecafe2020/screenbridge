@@ -590,6 +590,18 @@ def audit_features_20261215():
           has("stream_player.dart", "audioFilesPropertyValue(u)")
           and has("stream_player.dart", "shouldRecoverAudioDecode")
           and "setProperty('audio-file'" not in read(STREAM_PLAYER))
+    # Local Windows build on VS18/MSVC 14.52 (2026-12-15):
+    # webview_windows includes <experimental/coroutine>, which
+    # STL1011 makes a hard error unless silenced. The define
+    # must sit at directory scope before the plugin subdirs so
+    # it reaches plugin targets, not just the runner.
+    win_cmake = read(ROOT / "apps/mobile/windows/CMakeLists.txt")
+    check("windows: VS18 coroutine deprecation silenced for plugins",
+          "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
+          in win_cmake
+          and win_cmake.index(
+              "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
+          < win_cmake.index("generated_plugins.cmake"))
 
 
 def main():
