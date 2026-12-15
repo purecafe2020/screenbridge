@@ -1361,6 +1361,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         '$error\n${(_player?.recentLogLines ?? const []).join('\n')}');
     final repair = nextRepairAction(failureKind,
         tried: _repairTried, attempts: _repairAttempts);
+    // 格式识别失败：换请求形态（极简头/直连）只试一次，
+    // 试不动落到备选/重解析，不无效循环。
+    if (repair == RepairAction.variantRetry) {
+      _repairTried.add(repair!);
+      _repairAttempts++;
+      if (await _try403VariantRetry(channel)) return;
+    }
     if (repair != null &&
         repair != RepairAction.tlsRetry &&
         repair != RepairAction.variantRetry &&

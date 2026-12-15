@@ -237,11 +237,14 @@ MpvFailureKind classifyMpvFailure(String text) {
       e.contains('error 403')) {
     return MpvFailureKind.http403;
   }
-  if (e.contains('avformat_open_input')) return MpvFailureKind.avformatOpen;
+  // format 具体原因先于 avformat_open_input 包装：真机抖音
+  // 日志两者同现，旧顺序误判 avformatOpen，阶梯去强制 HLS
+  // demuxer 开 MP4，无效重试一轮又一轮。
   if (e.contains('failed to recognize file format') ||
       e.contains('error reading header')) {
     return MpvFailureKind.formatUnrecognized;
   }
+  if (e.contains('avformat_open_input')) return MpvFailureKind.avformatOpen;
   return MpvFailureKind.other;
 }
 
@@ -308,9 +311,11 @@ RepairAction? nextRepairAction(
         RepairAction.variantRetry,
         RepairAction.reResolve,
       ],
+    // 格式识别失败多为落点拒发/头形态问题（探针 MP4、
+    // mpv 打不开）：换请求形态一次就够，强制 HLS 开 MP4
+    // 是无效重试，不再进阶梯。
     MpvFailureKind.formatUnrecognized => const [
-        RepairAction.forceHlsDemuxer,
-        RepairAction.clearDemuxer,
+        RepairAction.variantRetry,
         RepairAction.reResolve,
       ],
     MpvFailureKind.eglSurface => const [

@@ -118,10 +118,21 @@ class DouyinResolver implements StreamResolver {
           douyinVideoIdFromUrl(target) ?? douyinVideoIdFromUrl(page.finalUrl);
       final video = extractDouyinVideoFromPage(page, targetAwemeId: targetId);
       if (video != null && douyinVideoMatchesTarget(video, targetId)) {
-        final chosen = await selectDouyinCandidate(
+        final chosenRaw = await selectDouyinCandidate(
           video,
           (u) => _isReachable(u),
         );
+        // aweme.snssdk.com 是跳转型播放接口：探针手动跟跳转
+        // 逐跳带 UA/Referer 能拿到 MP4，mpv/ffmpeg 跟跳转时
+        // 丢自定义头，落点 CDN 拒发（真机：探针 MP4 206、
+        // mpv Failed to recognize file format 反复重试）。
+        // 解析阶段先用 Dart 带头跟到最终 CDN 地址再交给
+        // 播放器；跟不动就原样交回，不拖垮播放。
+        final chosen = await resolveDouyinPlaybackUrl(chosenRaw);
+        final fallbackRaw = douyinFallbackCandidate(video, chosenRaw);
+        final fallback = fallbackRaw.isEmpty
+            ? ''
+            : await resolveDouyinPlaybackUrl(fallbackRaw);
         return ResolvedStream(
           channels: [
             StreamChannel(
@@ -133,7 +144,7 @@ class DouyinResolver implements StreamResolver {
               headers: douyinPlaybackHeaders,
               // 派生无水印变体 HEAD 可达 ≠ 播放器 GET 可播；
               // 播放失败时自动回退页面原样暴露的地址再试。
-              fallbackUrl: douyinFallbackCandidate(video, chosen),
+              fallbackUrl: fallback == chosen ? '' : fallback,
             ),
           ],
           sourceUrl: target,
@@ -280,6 +291,63 @@ bool isDouyinShareUrl(String url) {
       u.contains('douyin.com/video/') ||
       u.contains('douyin.com/note/') ||
       u.contains('iesdouyin.com/share/');
+}
+
+
+/// 是否跳转型抖音播放接口地址（纯函数）：aweme.snssdk.com
+/// 的 /aweme/v1/play[wm] 接口 302 到 CDN，mpv 跟跳转丢头
+/// 被拒（见 resolveDouyinPlaybackUrl）。已是 CDN 直链
+/// （douyinvod 等）不预解析。
+bool needsDouyinRedirectResolve(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  return host == 'aweme.snssdk.com' ||
+      host.endsWith('.snssdk.com') ||
+      uri.path.contains('/aweme/v1/play');
+}
+
+/// 带播放头跟随跳转到最终地址（Range 单字节、逐跳带头，
+/// 与探针同形态）。最终 200/206 才采用；任何失败/非跳转
+/// 原样返回，绝不因预解析拖垮播放。[client] 仅供测试注入。
+Future<String> resolveDouyinPlaybackUrl(String url,
+    {http.Client? client}) async {
+  if (!needsDouyinRedirectResolve(url)) return url;
+  final own = client == null;
+  final c = client ?? http.Client();
+  try {
+    var current = Uri.parse(url);
+    for (var hop = 0; hop <= 5; hop++) {
+      final req = http.Request('GET', current)
+        ..followRedirects = false
+        ..headers.addAll(
+            {...DouyinResolver.douyinPlaybackHeaders, 'Range': 'bytes=0-0'});
+      final res = await c.send(req).timeout(const Duration(seconds: 6));
+      final loc = res.headers['location'];
+      // 只读首块即断，不整包下载
+      try {
+        await res.stream.first.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      if (res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          loc != null &&
+          loc.isNotEmpty &&
+          hop < 5) {
+        current = current.resolve(loc);
+        continue;
+      }
+      if ((res.statusCode == 200 || res.statusCode == 206) &&
+          current.toString() != url) {
+        return current.toString();
+      }
+      return url;
+    }
+    return url;
+  } catch (_) {
+    return url;
+  } finally {
+    if (own) c.close();
+  }
 }
 
 class DouyinVideo {
