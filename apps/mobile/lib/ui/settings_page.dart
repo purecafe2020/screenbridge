@@ -10,6 +10,8 @@ import '../core/background_audio.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
 import '../core/parse_backend.dart';
+import '../core/self_host.dart';
+import '../core/web_page.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/growth.dart';
@@ -348,6 +350,93 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+
+  /// 自建零门槛：粘贴配对码（网关 /pair/start 生成，可做
+  /// 二维码内容）一键配置解析服务，并拿到 Cookie 上传 token。
+  String _uploadToken = '';
+  Future<void> _pairSelfHost() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('配对自建网关')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(S.tr('在你的网关上生成配对码后粘贴到这里，自动配置解析服务。配对码一次性、10 分钟有效。')),
+          TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'screenbridge://pair?url=...&token=...')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('配对'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final payload = PairingPayload.parse(ctrl.text);
+    if (payload == null) { _snack(S.tr('配对码格式不对')); return; }
+    try {
+      _uploadToken = await SelfHostClient().claimPairing(payload);
+      await ParseBackend.save(payload.gatewayUrl);
+      if (mounted) setState(() {});
+      _snack(S.tr('配对成功，解析服务已配置'));
+    } catch (e) {
+      _snack(S.tr('配对失败：{e}', {'e': '$e'}));
+    }
+  }
+
+  /// App 内登录取 Cookie → 用户显式同意后只发自己的网关。
+  Future<void> _cookieLogin(CookieLoginTarget target) async {
+    if (!ParseBackend.configured) {
+      _snack(S.tr('先配对或填写解析服务地址'));
+      return;
+    }
+    if (_uploadToken.isEmpty) {
+      _snack(S.tr('先完成配对，拿到上传凭证'));
+      return;
+    }
+    final consent = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('发送 Cookie 到你的网关？')),
+        content: Text(S.tr('将打开 {name} 官方页面登录你自己的账号。登录后，该站 Cookie 只发送到你配置的网关 {url}，不发往任何第三方。', {'name': target.name, 'url': ParseBackend.url})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('同意并登录'))),
+        ],
+      ),
+    );
+    if (consent != true || !mounted) return;
+    final header = await openCookieLoginPage(target.loginUrl,
+        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36');
+    if (!mounted) return;
+    if (header.isEmpty) { _snack(S.tr('未取到 Cookie（未登录或已取消）')); return; }
+    try {
+      final n = await SelfHostClient().uploadCookies(
+        gatewayUrl: ParseBackend.url,
+        uploadToken: _uploadToken,
+        netscape: cookiesToNetscape(header, target.cookieDomain),
+        consent: true,
+      );
+      _uploadToken = '';
+      _snack(S.tr('已发送 {n} 条 Cookie 到你的网关', {'n': '$n'}));
+    } catch (e) {
+      _snack(S.tr('发送失败：{e}', {'e': '$e'}));
+    }
+  }
+
+  Future<void> _pickCookieTarget() async {
+    final target = await showDialog<CookieLoginTarget>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(S.tr('登录取 Cookie')),
+        children: [
+          for (final t in cookieLoginTargets)
+            SimpleDialogOption(onPressed: () => Navigator.pop(ctx, t), child: Text(t.name)),
+        ],
+      ),
+    );
+    if (target != null && mounted) await _cookieLogin(target);
+  }
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -540,6 +629,22 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: const Icon(Icons.chevron_right),
               onTap: _enterParseBackend,
             ),
+          ),
+          Card(
+            child: Column(children: [
+              ListTile(
+                leading: const Icon(Icons.qr_code_2_outlined),
+                title: Text(S.tr('配对自建网关')),
+                subtitle: Text(S.tr('粘贴配对码一键配置，免手填地址')),
+                onTap: _pairSelfHost,
+              ),
+              ListTile(
+                leading: const Icon(Icons.cookie_outlined),
+                title: Text(S.tr('登录取 Cookie')),
+                subtitle: Text(S.tr('登录自己的账号，Cookie 只发往你的网关')),
+                onTap: _pickCookieTarget,
+              ),
+            ]),
           ),
           const SizedBox(height: 16),
           // 更新包保存位置：显示当前目录，点开可改（Windows 任意文件夹；

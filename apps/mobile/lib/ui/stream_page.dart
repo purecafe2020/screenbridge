@@ -22,6 +22,8 @@ import '../core/magnet_client.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
+import '../core/parse_diagnostics.dart';
+import '../core/channel_health.dart';
 import '../core/playback_probe.dart';
 import '../core/play_history.dart';
 import '../core/pricing.dart';
@@ -77,6 +79,27 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   StreamChannel? _selected;
   StreamSegmentStats? _stats;
   String _status = '';
+  final ParseDiagnostics _diag = ParseDiagnostics();
+  final Map<String, ChannelHealthStatus> _health = {};
+  bool _healthChecking = false;
+
+  Future<void> _checkChannelHealth() async {
+    if (_healthChecking || _channels.isEmpty) return;
+    setState(() { _healthChecking = true; _status = S.tr('正在检查频道健康…'); });
+    try {
+      final results = await ChannelHealthChecker().checkAll(_channels);
+      if (!mounted) return;
+      setState(() {
+        for (final r in results) { _health[r.url] = r.status; }
+        final dead = results.where((r) => r.status == ChannelHealthStatus.dead).length;
+        final slow = results.where((r) => r.status == ChannelHealthStatus.slow).length;
+        _status = S.tr('健康检查完成：{n} 个频道，失效 {d}，慢 {s}',
+            {'n': '${results.length}', 'd': '$dead', 's': '$slow'});
+      });
+    } finally {
+      if (mounted) setState(() => _healthChecking = false);
+    }
+  }
   bool _parsing = false;
   bool _playing = false; // 已打开频道、有画面可截图
   bool _isPlaying = false; // 播放器当前是否在播放（决定播放/暂停图标）
@@ -117,6 +140,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实报错。
   bool _audioAltClientTried = false;
   bool _audioBackendTried = false;
+  bool _mergeTried = false;
   // 声音警告常驻状态区：位置推进改写「正在播放」时也要带上，
   // 不能警告一闪而过又变回静默无声。
   String _audioWarning = '';
@@ -575,7 +599,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _variantsTried.clear();
     });
     try {
+      _diag.clear();
+      _diag.logUrl('parse', url, 'resolver=${resolver.runtimeType}');
       final resolved = await resolver.resolve(url);
+      _diag.log('parse', 'channels=${resolved.channels.length} '
+          'groups=${resolved.channels.map((c) => c.group).toSet().join(",")}');
       if (!mounted) return;
       // 解析成功，地址存入历史（免费+注册都有）
       await UrlHistory.add(url);
@@ -612,12 +640,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _stage = PlaybackStage.failed;
         _status = S.tr('解析失败：{m}', {'m': e.message});
       });
+      _diag.log('parse-failed', e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _parsing = false;
         _stage = PlaybackStage.failed;
         _status = S.tr('解析失败：{e}', {'e': '$e'});
+      _diag.log('parse-failed', '$e');
       });
     }
   }
@@ -688,6 +718,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _audioVariantTried = false;
         _audioAltClientTried = false;
         _audioBackendTried = false;
+        _mergeTried = false;
         _variantsTried.clear();
         _repairTried.clear();
         _repairAttempts = 0;
@@ -738,23 +769,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           c.fallbackAudioUrl != playAudioUrl) {
         alternateAudioUrl = c.fallbackAudioUrl;
       }
-      // 合并后播放（分离音视频源的可靠主路）：Dart 下载双轨
-      // 本地合并成单文件再播，声音必然在；外挂音轨只作
-      // 合并失败/直播/超限时的回退。合并失败的阶段/HTTP
-      // 诊断留着，挂载也失败时一并如实呈现，绝不静默无声。
+      // 双轨流式播放（2026-12-15）：分离音视频直接双轨
+      // 同播（mpv audio-files 预置），不再先整文件下载
+      // 合并——下载 403 曾让合流根本执行不了、黑屏等待。
+      // 下载合并降为双轨挂载失败后的兜底一级（见下方
+      // 备选链），下载/录像功能仍走合并。
       var mergeDiagnostic = '';
-      if (playAudioUrl.isNotEmpty) {
-        final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl,
-            alternateAudioUrl: alternateAudioUrl);
-        if (!mounted) return;
-        if (merged.path != null) {
-          playUrl = merged.path!;
-          playAudioUrl = '';
-          _openStartedAt = DateTime.now();
-        } else {
-          mergeDiagnostic = merged.diagnostic;
-        }
-      }
       // 播放探针：首字节分类喂选项（清单强制 demuxer、
       // MP4 明确不强制、HTML 错误页如实警告），探针失败
       // 不拖垮播放。本地合并产物/本机代理不探。
@@ -849,6 +869,25 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             _recovering = false;
           }
           if (!mounted) return;
+        }
+        if (!_mergeTried) {
+          // 双轨流式挂载失败兜底：下载双轨本地合并再播
+          // （高清有声，不降清）；失败带诊断落到下一级。
+          _mergeTried = true;
+          setState(() {
+            _stage = PlaybackStage.buffering;
+            _status = S.tr('双轨声音加载失败，正在下载合并后播放…');
+          });
+          final merged = await _prepareMergedPlayback(c, playUrl, playAudioUrl,
+              alternateAudioUrl: alternateAudioUrl);
+          if (!mounted) return;
+          if (merged.path != null) {
+            await _selectChannel(
+                c.copyWith(url: merged.path!, audioUrl: ''),
+                keepRecovery: true);
+            return;
+          }
+          mergeDiagnostic = merged.diagnostic;
         }
         if (!_audioBackendTried &&
             ParseBackend.configured &&
@@ -3264,7 +3303,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               style: const TextStyle(fontSize: 14),
             ),
             subtitle: Text(
-              c.group.isEmpty ? S.tr('点一下播放，再用画面里的按钮控制') : c.group,
+              (_health[c.url] == ChannelHealthStatus.dead
+                      ? '${S.tr('已失效')} · '
+                      : _health[c.url] == ChannelHealthStatus.slow
+                          ? '${S.tr('较慢')} · '
+                          : '') +
+                  (c.group.isEmpty ? S.tr('点一下播放，再用画面里的按钮控制') : c.group),
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,
@@ -3327,6 +3371,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   ),
                   onChanged: (_) => setState(() => _page = 0),
                 ),
+              ),
+              IconButton(
+                tooltip: S.tr('频道健康检查'),
+                visualDensity: VisualDensity.compact,
+                icon: _healthChecking
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.monitor_heart_outlined, size: 20),
+                onPressed: _healthChecking ? null : _checkChannelHealth,
               ),
               IconButton(
                 tooltip: S.tr('只看收藏'),
@@ -3625,6 +3677,25 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       : TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+              ),
+            ),
+          if (_status.isNotEmpty && !_diag.isEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.copy_all_outlined, size: 14),
+                label: Text(S.tr('复制诊断日志')),
+                onPressed: () async {
+                  _diag.log('player',
+                      'variant=${_player?.lastVariant} proxy=${_player?.lastProxyDescription} headers=${_player?.lastHeaderNames} audio=${_player?.lastAudioAttachDiagnostic}');
+                  await Clipboard.setData(ClipboardData(
+                      text: _diag.format(
+                    platform: Platform.operatingSystem,
+                    sourceUrl: extractFirstUrl(_urlCtrl.text),
+                    status: _status,
+                  )));
+                  _toast(S.tr('诊断日志已复制（不含 Cookie/签名）'));
+                },
               ),
             ),
           if (_stallStatus.isNotEmpty)

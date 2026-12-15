@@ -32,10 +32,12 @@ class DouyinWebBridge(private val activity: Activity) : MethodChannel.MethodCall
 
     private val context: Context get() = activity.applicationContext
     private var loginResult: MethodChannel.Result? = null
+    private var cookieLoginResult: MethodChannel.Result? = null
 
     companion object {
         const val CHANNEL = "screenbridge/douyin_web"
         private const val LOGIN_REQUEST_CODE = 0x5B17
+        private const val COOKIE_LOGIN_REQUEST_CODE = 0x5B18
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
@@ -114,11 +116,38 @@ resources:res.slice(0,30),playable:playable});})()
                     .putExtra(WebLoginActivity.EXTRA_UA, userAgent)
                 activity.startActivityForResult(intent, LOGIN_REQUEST_CODE)
             }
+            "openCookieLoginPage" -> {
+                // 自建零门槛：用户在官方页登录自己的账号，点
+                // 完成回传该站 Cookie 头；Dart 侧经用户显式
+                // 同意后只发往用户自己的网关。
+                val url = call.argument<String>("url") ?: ""
+                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_UA
+                if (!url.startsWith("http")) {
+                    result.error("BAD_URL", "url must be http(s)", null)
+                    return
+                }
+                cookieLoginResult?.success("")
+                cookieLoginResult = result
+                val intent = Intent(activity, WebLoginActivity::class.java)
+                    .putExtra(WebLoginActivity.EXTRA_URL, url)
+                    .putExtra(WebLoginActivity.EXTRA_UA, userAgent)
+                    .putExtra(WebLoginActivity.EXTRA_EXPORT_COOKIES, true)
+                activity.startActivityForResult(intent, COOKIE_LOGIN_REQUEST_CODE)
+            }
             else -> result.notImplemented()
         }
     }
 
-    fun onActivityResult(requestCode: Int, resultCode: Int) {
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent? = null) {
+        if (requestCode == COOKIE_LOGIN_REQUEST_CODE) {
+            val r = cookieLoginResult ?: return
+            cookieLoginResult = null
+            val cookie = if (resultCode == Activity.RESULT_OK) {
+                data?.getStringExtra(WebLoginActivity.EXTRA_COOKIE_HEADER) ?: ""
+            } else ""
+            r.success(cookie)
+            return
+        }
         if (requestCode != LOGIN_REQUEST_CODE) return
         val r = loginResult ?: return
         loginResult = null

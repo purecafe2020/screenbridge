@@ -2,6 +2,7 @@ package io.screenbridge.screenbridge_mobile.web
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -55,7 +56,16 @@ class WebLoginActivity : Activity() {
             setOnClickListener {
                 // 确保登录 Cookie 落盘，隐藏解析桥随后能带上同一会话。
                 CookieManager.getInstance().flush()
-                setResult(RESULT_OK)
+                val data = Intent()
+                // 自建零门槛：仅当调用方显式要求导出（用户已在
+                // App 内同意把 Cookie 发往自己的网关）才回传
+                // 该站点 Cookie；默认不读取、不导出。
+                if (intent.getBooleanExtra(EXTRA_EXPORT_COOKIES, false)) {
+                    val cookie = CookieManager.getInstance()
+                        .getCookie(url) ?: ""
+                    data.putExtra(EXTRA_COOKIE_HEADER, cookie)
+                }
+                setResult(RESULT_OK, data)
                 finish()
             }
         }
@@ -88,5 +98,7 @@ class WebLoginActivity : Activity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_UA = "userAgent"
+        const val EXTRA_EXPORT_COOKIES = "exportCookies"
+        const val EXTRA_COOKIE_HEADER = "cookieHeader"
     }
 }

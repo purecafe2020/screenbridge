@@ -456,6 +456,11 @@ class YoutubeAlternateCache {
   }
 }
 
+/// 双轨流式是否值得首选（纯函数）：高清配对且声音轨
+/// 存在。低清配对双轨收益不及合成流稳定性，不首选。
+bool dualTrackViable(YoutubeStream s) =>
+    s.isPair && s.height >= 720 && s.audioUrl.isNotEmpty;
+
 /// 首选 + 备选的播放候选（纯决策结果）。
 class YoutubeCandidateSelection {
   const YoutubeCandidateSelection(this.primary, this.fallback,
@@ -498,16 +503,18 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
       bestMuxed = s;
     }
   }
-  // 外科回退 v0.21 稳定管线（2026-12-14 用户反馈此前版本
-  // 解析播放更稳定）：播放首选合成流（音画一体、管线最
-  // 简单、不走整文件下载合并），高清配对作备选。v0.23 的
-  // 配对优先把播放绑在 googlevideo 整文件下载上，403 即
-  // 黑屏，是不稳定主因。下载/录像仍可用高清配对。
-  final primary = (bestMuxed != null && bestMuxed.height >= 360)
-      ? bestMuxed
-      : (bestPair != null && bestPair.height >= 360)
-          ? bestPair
-          : (bestMuxed ?? bestPair ?? bestHls)!;
+  // 双轨流式高清（2026-12-15）：≥720p 配对首选，mpv
+  // audio-files 预置双轨同播、不整文件下载合并——v0.23
+  // 不稳定是把播放绑在下载合并上（403 即黑屏），不是配对
+  // 本身。双轨挂载失败由播放层备选链降到合成流并如实
+  // 提示；下载/录像仍走合并。低清配对不压过合成流。
+  final primary = (bestPair != null && dualTrackViable(bestPair))
+      ? bestPair
+      : (bestMuxed != null && bestMuxed.height >= 360)
+          ? bestMuxed
+          : (bestPair != null && bestPair.height >= 360)
+              ? bestPair
+              : (bestMuxed ?? bestPair ?? bestHls)!;
   YoutubeStream? fallback;
   if (primary.fallbackUrl.isNotEmpty &&
       (primary.fallbackUrl != primary.url ||

@@ -218,15 +218,15 @@ void main() {
       final muxed = ytMuxed(height: 720); // ANDROID / ua-android
       final pair = ytPair(height: 1080); // VISIONOS / ua-visionos
       final sel = selectYoutubePlaybackCandidates([pair, muxed])!;
-      expect(sel.primary, muxed);
+      expect(sel.primary, pair); // 双轨高清首选
       // 跨 UA 备选不能塞频道 fallbackUrl（无备选头字段，必 403）
       expect(sel.fallback, isNull);
       expect(sel.alternates, hasLength(1));
       final alt = sel.alternates.single;
-      expect(alt.stream, pair);
-      expect(alt.clientName, 'VISIONOS');
-      expect(alt.headers, {'User-Agent': 'ua-visionos'});
-      expect(alt.audioHeaders, {'User-Agent': 'ua-visionos'});
+      expect(alt.stream, muxed);
+      expect(alt.clientName, 'ANDROID');
+      expect(alt.headers, {'User-Agent': 'ua-android'});
+      expect(alt.audioHeaders, {'User-Agent': 'ua-android'});
     });
 
     test('内嵌备选与跨客户端备选都在 alternates，异类优先', () {

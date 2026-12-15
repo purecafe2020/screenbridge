@@ -408,12 +408,12 @@ expect(stream.height, 480);
 });
 
 group('selectYoutubePlaybackCandidates 候选排序', () {
-test('v0.21 回退：合成流首选，HLS 名义720 不压过配对', () {
+test('双轨流式：720 配对首选，HLS 名义720 不压过配对', () {
   const hls = YoutubeStream(title: 'x', url: 'https://manifest.googlevideo.com/api/manifest/hls/y', qualityLabel: 'auto', height: 720, userAgent: 'ua');
   const pair = YoutubeStream(title: 'x', url: 'https://e/v.mp4', audioUrl: 'https://e/a.m4a', qualityLabel: '720p', height: 720, userAgent: 'ua');
   const muxed = YoutubeStream(title: 'x', url: 'https://e/m.mp4', qualityLabel: '360p', height: 360, userAgent: 'ua');
   expect(selectYoutubePlaybackCandidates([hls, pair])!.primary, pair);
-  expect(selectYoutubePlaybackCandidates([pair, muxed])!.primary, muxed);
+  expect(selectYoutubePlaybackCandidates([pair, muxed])!.primary, pair);
   expect(selectYoutubePlaybackCandidates([hls])!.primary, hls);
 });
 test('可下载客户端 720 配对压过 ANDROID 1080 配对（整下 403）', () {

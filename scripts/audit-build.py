@@ -435,6 +435,24 @@ def audit_version():
     )
 
 
+def audit_features_20261215():
+    core = ROOT / "apps/mobile/lib/core"
+    def has(name, needle):
+        f = core / name
+        return f.exists() and needle in read(f)
+    check("features: dual-track viable gate present",
+          has("youtube_resolver.dart", "dualTrackViable"))
+    check("features: diagnostics redaction present",
+          has("parse_diagnostics.dart", "redactUrlForDiagnostics"))
+    check("features: cookie upload consent gate present",
+          has("self_host.dart", "explicit user consent"))
+    check("features: channel health checker present",
+          has("channel_health.dart", "ChannelHealth"))
+    gw = ROOT / "backend/gateway/gateway.py"
+    check("features: gateway pair/cookies endpoints present",
+          gw.exists() and "/pair/claim" in read(gw) and "/cookies" in read(gw))
+
+
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
                  PUBSPEC, CHANGELOG, STREAM_PLAYER, MERGED_PLAYBACK,
@@ -450,6 +468,7 @@ def main():
     audit_native()
     audit_scripts()
     audit_stream_player()
+    audit_features_20261215()
     audit_version()
 
     failed = [name for name, ok, _ in results if not ok]

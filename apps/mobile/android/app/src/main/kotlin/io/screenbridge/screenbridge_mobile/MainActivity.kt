@@ -54,6 +54,6 @@ class MainActivity : AudioServiceActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         storageBridge?.onActivityResult(requestCode, resultCode, data)
-        webBridge?.onActivityResult(requestCode, resultCode)
+        webBridge?.onActivityResult(requestCode, resultCode, data)
     }
 }

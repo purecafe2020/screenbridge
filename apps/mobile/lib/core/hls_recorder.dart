@@ -56,6 +56,19 @@ class StreamChannel {
 
   /// EPG 关联 id（EXTINF 的 tvg-id），可空。
   final String tvgId;
+
+  StreamChannel copyWith({String? url, String? audioUrl}) => StreamChannel(
+        name: name,
+        url: url ?? this.url,
+        group: group,
+        logo: logo,
+        tvgId: tvgId,
+        headers: headers,
+        audioUrl: audioUrl ?? this.audioUrl,
+        audioHeaders: audioHeaders,
+        fallbackUrl: fallbackUrl,
+        fallbackAudioUrl: fallbackAudioUrl,
+      );
 }
 
 /// parseM3uFull 的结果：频道列表 + 列表头声明的 EPG 地址（x-tvg-url）。

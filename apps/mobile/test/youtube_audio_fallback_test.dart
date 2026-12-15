@@ -406,8 +406,8 @@ void main() {
         clientName: 'ANDROID',
       );
       final sel = selectYoutubePlaybackCandidates([pairA, muxedB])!;
-      // v0.21 回退：合成流首选（稳定管线），高清配对作备选
-      expect(sel.primary.url, 'https://e/muxed.mp4');
+      // 双轨流式：高清配对首选，合成流作备选
+      expect(sel.primary.url, 'https://e/v1.mp4');
 
       final sel2 = selectYoutubePlaybackCandidates([pairA])!;
       expect(sel2.primary.url, 'https://e/v1.mp4');
