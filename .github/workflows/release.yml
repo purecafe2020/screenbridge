@@ -311,9 +311,26 @@ jobs:
         # cause is visible on the public run page (no screenshots needed).
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 2>&1 | tee build-android.log; then
+          build_apk() {
+            flutter build apk --release --target-platform android-arm64 2>&1 | tee build-android.log
+          }
+          if ! build_apk; then
+            # Transient infra failures (Maven 429, connection resets) have
+            # bitten this job before with zero code changes; retry once.
+            if grep -qiE "429|Could not resolve|Could not GET|Could not HEAD|Connection reset|Connection timed out|502 Bad Gateway|503 Service|Read timed out" build-android.log; then
+              echo "transient network failure suspected; retrying once after 60s"
+              sleep 60
+              build_apk || true
+            fi
+          fi
+          if [ ! -f build/app/outputs/flutter-apk/app-release.apk ]; then
             echo "=== android build errors (grep) ==="
-            grep -E "FAILURE|undefined|error:|Error:" build-android.log | head -40 | while IFS= read -r line; do
+            grep -E "FAILURE|What went wrong|Could not|429|undefined|error:|Error:|Exception|Caused by" build-android.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            # Gradle puts the real cause after "What went wrong:"; the
+            # one-line grep above misses it, so emit that block too.
+            awk '/What went wrong/{flag=1} flag{print} /Try:/{flag=0}' build-android.log | head -20 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1

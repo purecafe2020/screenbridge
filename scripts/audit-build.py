@@ -164,6 +164,18 @@ def audit_workflow(gradle_ndk):
         "release.yml: Android build step has tee + grep + ::error:: diagnostics",
         "tee" in step_text and "grep" in step_text and "::error::" in step_text,
     )
+    # Regression (v0.24.2): Android job failed in Gradle with zero
+    # Android/native/pubspec changes vs the green v0.24.1 (transient
+    # Maven/network class), and the old one-line grep only surfaced
+    # "FAILURE: Build failed" — the real cause after "What went wrong:"
+    # never reached the public annotations. Keep the cause-block
+    # extraction and the one-shot transient retry.
+    check(
+        "release.yml: Android failure emits What-went-wrong block + transient retry",
+        "What went wrong" in step_text
+        and "Could not resolve" in step_text
+        and "retrying once" in step_text,
+    )
 
     # The audit itself must run fail-fast in both jobs.
     audit_steps = text.count("scripts/audit-build.py")
