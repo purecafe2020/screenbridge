@@ -551,6 +551,13 @@ def audit_features_20261215():
           has("playback_probe.dart", "parseWindowsProxyEnable")
           and has("playback_probe.dart", "parsePacProxy")
           and has("playback_probe.dart", "isPrivateOrLocalHost"))
+    # Manual proxy (2026-12-15): user-set proxy overrides
+    # detection for resolver+mpv+probe; validated, masked in
+    # UI/diagnostics, and never port-scanned.
+    check("egress: manual proxy override present",
+          has("playback_probe.dart", "parseManualProxy")
+          and has("playback_probe.dart", "'manual'")
+          and "ManualProxy" in read(ROOT / "apps/mobile/lib/ui/settings_page.dart"))
 
 
 def main():
