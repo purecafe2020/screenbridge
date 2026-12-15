@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/adb_bridge.dart';
 import '../core/app_theme.dart';
 import '../core/disclaimer.dart';
-import '../core/hls_recorder.dart';
+
 import '../core/parse_backend.dart';
 import '../core/play_history.dart';
 import '../core/stream_player.dart';
@@ -335,17 +335,7 @@ class _HomePageState extends State<HomePage> {
   /// 首页最近播放直达源流页并自动续播；回来刷新列表（可能已删除/更新断点）。
   Future<void> _openRecent(PlayHistoryEntry e) async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => StreamPage(
-        initialChannel: StreamChannel(
-          name: e.name,
-          url: e.url,
-          logo: e.logo,
-          headers: e.headers,
-          audioUrl: e.audioUrl,
-          audioHeaders: e.audioHeaders,
-          fallbackUrl: e.fallbackUrl,
-        ),
-      ),
+      builder: (_) => StreamPage(initialEntry: e),
     ));
     if (mounted) setState(() {});
   }

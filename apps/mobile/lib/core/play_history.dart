@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'hls_recorder.dart' show StreamChannel;
+
 /// 断点续播 + 最近播放（v0.17）。
 ///
 /// 只记点播的位置（直播没有断点概念）；位置太靠前（<10 秒）或太靠后
@@ -20,6 +22,8 @@ class PlayHistoryEntry {
     this.positionSec = 0,
     this.durationSec = 0,
     this.updatedAt = 0,
+    this.sourceUrl = '',
+    this.channels = const [],
   });
 
   final String url;
@@ -38,6 +42,16 @@ class PlayHistoryEntry {
   final int durationSec;
   final int updatedAt; // epoch ms
 
+  /// 原始分享/播放列表链接（用户贴的那条）：直链过期
+  /// （YouTube googlevideo 403）时靠它自动重新解析，
+  /// 旧记录没有此字段按空处理（只能播缓存直链）。
+  final String sourceUrl;
+
+  /// 当时频道列表快照（集数/档位）：点最近播放恢复整个
+  /// 列表，不只播单条。超大列表不存快照、靠 sourceUrl
+  /// 重解析恢复。旧记录按空处理。
+  final List<StreamChannel> channels;
+
   Map<String, dynamic> toJson() => {
         'url': url,
         'name': name,
@@ -49,6 +63,9 @@ class PlayHistoryEntry {
         'pos': positionSec,
         'dur': durationSec,
         'at': updatedAt,
+        if (sourceUrl.isNotEmpty) 'sourceUrl': sourceUrl,
+        if (channels.isNotEmpty)
+          'channels': channels.map((c) => c.toJson()).toList(),
       };
 
   factory PlayHistoryEntry.fromJson(Map<String, dynamic> j) =>
@@ -65,6 +82,11 @@ class PlayHistoryEntry {
         positionSec: (j['pos'] as num?)?.toInt() ?? 0,
         durationSec: (j['dur'] as num?)?.toInt() ?? 0,
         updatedAt: (j['at'] as num?)?.toInt() ?? 0,
+        sourceUrl: j['sourceUrl'] as String? ?? '',
+        channels: ((j['channels'] as List?) ?? const [])
+            .map(StreamChannel.fromJson)
+            .whereType<StreamChannel>()
+            .toList(),
       );
 }
 
@@ -82,7 +104,15 @@ List<PlayHistoryEntry> upsertHistory(
   PlayHistoryEntry entry, {
   int cap = 30,
 }) {
-  final rest = list.where((e) => e.url != entry.url).toList();
+  // 去重：同直链，或同原始链接+同名（重解析后直链变了
+  // 仍是同一集，不在最近播放里堆两条）。
+  final rest = list
+      .where((e) =>
+          e.url != entry.url &&
+          !(entry.sourceUrl.isNotEmpty &&
+              e.sourceUrl == entry.sourceUrl &&
+              e.name == entry.name))
+      .toList();
   return [entry, ...rest].take(cap).toList();
 }
 
@@ -130,6 +160,8 @@ class PlayHistory {
     String fallbackUrl = '',
     required int positionSec,
     required int durationSec,
+    String sourceUrl = '',
+    List<StreamChannel> channels = const [],
   }) async {
     if (url.isEmpty) return;
     final keep = shouldSavePosition(positionSec, durationSec);
@@ -146,6 +178,9 @@ class PlayHistory {
         positionSec: keep ? positionSec : 0,
         durationSec: durationSec,
         updatedAt: DateTime.now().millisecondsSinceEpoch,
+        sourceUrl: sourceUrl,
+        // 快照封顶：IPTV 超大列表不落盘，靠 sourceUrl 重解析。
+        channels: channels.length <= 300 ? channels : const [],
       ),
     );
     await _save();
@@ -168,4 +203,26 @@ class PlayHistory {
     items = const [];
     await _save();
   }
+}
+
+/// 在恢复/重解析出的频道列表里找原来那一集/那一档（纯函数）：
+/// 先按直链，再按名字+清晰度，最后按名字；都找不到返回
+/// 第一条（列表为空返回 null）。重解析后直链必变，靠名字
+/// 匹配才能不跳回第一集/默认档。
+StreamChannel? matchRestoredChannel(
+    List<StreamChannel> channels, String url, String name,
+    {String qualityLabel = ''}) {
+  if (channels.isEmpty) return null;
+  for (final c in channels) {
+    if (url.isNotEmpty && c.url == url) return c;
+  }
+  if (qualityLabel.isNotEmpty) {
+    for (final c in channels) {
+      if (c.name == name && c.qualityLabel == qualityLabel) return c;
+    }
+  }
+  for (final c in channels) {
+    if (c.name == name) return c;
+  }
+  return channels.first;
 }

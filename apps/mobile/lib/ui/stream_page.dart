@@ -54,10 +54,14 @@ enum _MediaState { player, result }
 
 /// 源流：内嵌开源播放器真正播放 IPTV/HLS，看着画面决定截图还是录像。
 class StreamPage extends StatefulWidget {
-  const StreamPage({super.key, this.initialChannel});
+  const StreamPage({super.key, this.initialChannel, this.initialEntry});
 
   /// 从首页「最近播放」直达时带入的频道：进页即播（带断点续播）。
   final StreamChannel? initialChannel;
+
+  /// 从首页「最近播放」直达的完整记录：恢复频道列表 +
+  /// 原始链接（直链过期可自动重解析）+ 断点。
+  final PlayHistoryEntry? initialEntry;
 
   @override
   State<StreamPage> createState() => _StreamPageState();
@@ -77,6 +81,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   String? _activeScheduleId; // 正在执行的定时任务
 
   List<StreamChannel> _channels = const [];
+  // 当前列表的原始链接：记最近播放与直链过期重解析都靠它，
+  // 不能只靠地址栏（最近播放直达时地址栏曾为空、重解析走不到）。
+  String _currentSourceUrl = '';
   StreamChannel? _selected;
   StreamSegmentStats? _stats;
   String _status = '';
@@ -212,7 +219,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _initSchedules();
     _showHelpIfFirstTime();
     final initial = widget.initialChannel;
-    if (initial != null) {
+    final entry = widget.initialEntry;
+    if (entry != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openRecentEntry(entry);
+      });
+    } else if (initial != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _selectChannel(initial);
       });
@@ -776,6 +788,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (stale()) return;
       setState(() {
         _channels = resolved.channels;
+        _currentSourceUrl =
+            resolved.sourceUrl.isNotEmpty ? resolved.sourceUrl : url;
         _parsing = false;
         _page = 0;
         _stage = resolved.channels.isEmpty
@@ -834,7 +848,46 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       fallbackUrl: channel.fallbackUrl,
       positionSec: _position.inSeconds,
       durationSec: _duration.inSeconds,
+      sourceUrl: _currentSourceUrl.isNotEmpty
+          ? _currentSourceUrl
+          : extractFirstUrl(_urlCtrl.text),
+      channels: _channels,
     );
+  }
+
+  /// 点最近播放：恢复频道列表（集数/档位）+ 原始链接回填
+  /// 地址栏，再播当时那一集并带断点。旧记录无快照/原始
+  /// 链接时退回单条播放（直链过期则无从重解析，如实失败）。
+  Future<void> _openRecentEntry(PlayHistoryEntry e) async {
+    final restored = e.channels.isNotEmpty
+        ? e.channels
+        : [
+            StreamChannel(
+              name: e.name,
+              url: e.url,
+              logo: e.logo,
+              headers: e.headers,
+              audioUrl: e.audioUrl,
+              audioHeaders: e.audioHeaders,
+              fallbackUrl: e.fallbackUrl,
+              durationSec: e.durationSec,
+            )
+          ];
+    final target = matchRestoredChannel(restored, e.url, e.name) ??
+        restored.first;
+    setState(() {
+      _channels = restored;
+      _currentSourceUrl = e.sourceUrl;
+      if (e.sourceUrl.isNotEmpty) _urlCtrl.text = e.sourceUrl;
+      final idx = restored.indexOf(target);
+      _page = idx < 0 ? 0 : idx ~/ _pageSize;
+    });
+    _diag.log('recent-restore',
+        'channels=${restored.length} source=${e.sourceUrl.isNotEmpty} '
+        'resume=${e.positionSec}s name=${e.name}');
+    await _selectChannel(target,
+        startPosition:
+            e.positionSec > 0 ? Duration(seconds: e.positionSec) : null);
   }
 
   /// 点频道：让播放器真正播放这个流，画面显示在播放区。
@@ -1755,8 +1808,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   channels: resolved.channels,
                   sourceUrl: resolved.sourceUrl,
                   diagnostics: resolved.diagnostics)));
-          setState(() => _channels = resolved.channels);
-          await _selectChannel(resolved.channels.first, keepRecovery: true);
+          setState(() {
+            _channels = resolved.channels;
+            _currentSourceUrl = source;
+          });
+          // 重解析后直链已变：按名字/档位匹配回原来那一集，
+          // 断点用出错前位置（或历史断点），不跳回第一集重播。
+          final matched = matchRestoredChannel(
+              resolved.channels, channel.url, channel.name,
+              qualityLabel: channel.qualityLabel);
+          final resumeSec = _position.inSeconds > 0
+              ? _position.inSeconds
+              : PlayHistory.resumePosition(channel.url);
+          await _selectChannel(matched ?? resolved.channels.first,
+              keepRecovery: true,
+              startPosition:
+                  resumeSec > 0 ? Duration(seconds: resumeSec) : null);
           return;
         }
       } catch (_) {
@@ -4396,16 +4463,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
 
     return InkWell(
-      onTap: () => _selectChannel(StreamChannel(
-        name: e.name,
-        url: e.url,
-        logo: e.logo,
-        headers: e.headers,
-        audioUrl: e.audioUrl,
-        audioHeaders: e.audioHeaders,
-        fallbackUrl: e.fallbackUrl,
-        durationSec: e.durationSec,
-      )),
+      onTap: () => _openRecentEntry(e),
       onLongPress: remove,
       onSecondaryTap: remove,
       child: Chip(

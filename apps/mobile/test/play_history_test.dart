@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:screenbridge_mobile/core/play_history.dart';
 
 void main() {
@@ -38,6 +39,54 @@ void main() {
       }
       expect(list.length, 30);
       expect(list.first.url, 'u34');
+    });
+  });
+
+  group('最近播放恢复列表与重解析匹配', () {
+    test('sourceUrl 与频道快照 JSON 往返，旧记录兼容', () {
+      const e = PlayHistoryEntry(
+        url: 'https://cdn/old.mp4',
+        name: '第2集',
+        sourceUrl: 'https://youtu.be/abc',
+        channels: [
+          StreamChannel(name: '第1集', url: 'https://cdn/1.mp4'),
+          StreamChannel(
+              name: '第2集', url: 'https://cdn/old.mp4', qualityLabel: '1080p'),
+        ],
+      );
+      final back = PlayHistoryEntry.fromJson(e.toJson());
+      expect(back.sourceUrl, 'https://youtu.be/abc');
+      expect(back.channels.length, 2);
+      expect(back.channels[1].qualityLabel, '1080p');
+      final old = PlayHistoryEntry.fromJson({'url': 'u', 'name': 'n'});
+      expect(old.sourceUrl, '');
+      expect(old.channels, isEmpty);
+    });
+    test('同原始链接同名去重（重解析直链变了不堆两条）', () {
+      const a = PlayHistoryEntry(
+          url: 'https://cdn/old', name: '第2集', sourceUrl: 'https://y/v');
+      const b = PlayHistoryEntry(
+          url: 'https://cdn/new', name: '第2集', sourceUrl: 'https://y/v');
+      final list = upsertHistory([a], b);
+      expect(list.length, 1);
+      expect(list.first.url, 'https://cdn/new');
+    });
+    test('重解析后按名字/档位匹配回原集，不跳第一集', () {
+      const channels = [
+        StreamChannel(name: '第1集', url: 'https://cdn/new1'),
+        StreamChannel(
+            name: '第2集', url: 'https://cdn/new2-720', qualityLabel: '720p'),
+        StreamChannel(
+            name: '第2集', url: 'https://cdn/new2-1080', qualityLabel: '1080p'),
+      ];
+      expect(
+          matchRestoredChannel(channels, 'https://cdn/expired', '第2集',
+                  qualityLabel: '1080p')
+              ?.url,
+          'https://cdn/new2-1080');
+      expect(matchRestoredChannel(channels, 'https://cdn/new1', 'x')?.name,
+          '第1集');
+      expect(matchRestoredChannel(const [], 'u', 'n'), isNull);
     });
   });
 }

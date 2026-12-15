@@ -75,6 +75,53 @@ class StreamChannel {
   /// 切换与列表展示用，不再只拼进 name。
   final String qualityLabel;
 
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'url': url,
+        if (group.isNotEmpty) 'group': group,
+        if (logo.isNotEmpty) 'logo': logo,
+        if (tvgId.isNotEmpty) 'tvgId': tvgId,
+        if (headers.isNotEmpty) 'headers': headers,
+        if (audioUrl.isNotEmpty) 'audioUrl': audioUrl,
+        if (audioHeaders.isNotEmpty) 'audioHeaders': audioHeaders,
+        if (fallbackUrl.isNotEmpty) 'fallbackUrl': fallbackUrl,
+        if (fallbackAudioUrl.isNotEmpty)
+          'fallbackAudioUrl': fallbackAudioUrl,
+        if (durationSec > 0) 'durationSec': durationSec,
+        if (pendingSourceUrl.isNotEmpty)
+          'pendingSourceUrl': pendingSourceUrl,
+        if (qualityLabel.isNotEmpty) 'qualityLabel': qualityLabel,
+      };
+
+  /// 容错反序列化（最近播放列表快照用）：形状不对返回 null。
+  static StreamChannel? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    String str(String k) => raw[k] is String ? raw[k] as String : '';
+    Map<String, String> hdrs(String k) {
+      final v = raw[k];
+      if (v is! Map) return const {};
+      return v.map((a, b) => MapEntry('$a', '$b'));
+    }
+
+    if (str('name').isEmpty && str('url').isEmpty) return null;
+    return StreamChannel(
+      name: str('name'),
+      url: str('url'),
+      group: str('group'),
+      logo: str('logo'),
+      tvgId: str('tvgId'),
+      headers: hdrs('headers'),
+      audioUrl: str('audioUrl'),
+      audioHeaders: hdrs('audioHeaders'),
+      fallbackUrl: str('fallbackUrl'),
+      fallbackAudioUrl: str('fallbackAudioUrl'),
+      durationSec:
+          raw['durationSec'] is num ? (raw['durationSec'] as num).toInt() : 0,
+      pendingSourceUrl: str('pendingSourceUrl'),
+      qualityLabel: str('qualityLabel'),
+    );
+  }
+
   StreamChannel copyWith({String? url, String? audioUrl}) => StreamChannel(
         name: name,
         url: url ?? this.url,
