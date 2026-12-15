@@ -416,9 +416,9 @@ void main() {
 
     test('逐客户端失败诊断合并相同原因', () {
       final msg = formatYoutubeClientFailures([
-        (client: 'VISIONOS', message: 'HTTP 403'),
-        (client: 'ANDROID', message: 'HTTP 403'),
-        (client: 'IOS', message: '需要登录'),
+        (client: 'VISIONOS', message: 'HTTP 403', kind: null),
+        (client: 'ANDROID', message: 'HTTP 403', kind: null),
+        (client: 'IOS', message: '需要登录', kind: null),
       ]);
       expect(msg, contains('VISIONOS/ANDROID: HTTP 403'));
       expect(msg, contains('IOS: 需要登录'));

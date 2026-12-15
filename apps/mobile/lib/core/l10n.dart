@@ -863,6 +863,10 @@ class S {
         'Cannot reach the YouTube API: {e}. Check your network (overseas sites often need a proxy).',
     '{m}（已自动转交你的解析服务，同样没有解析成功。）':
         '{m} (Also handed off to your parser service automatically; it could not resolve it either.)',
+    '{m}（已自动转交你的解析服务，同样没有解析成功：{d}。若解析服务与本机走同一网络出口、或服务侧没有配置你自己的该平台账号 Cookie，平台的机器人检查/登录墙同样会拦它。）':
+        '{m} (Also handed off to your parser service automatically; it failed too: {d}. If the service shares this device\'s network exit, or has no cookie from your own account for that platform configured on the server side, the platform bot check / sign-in wall will block it the same way.)',
+    '出路：换一个网络/代理出口或稍后重试；或在设置里配置你自己的解析服务并在服务侧登录你自己的 YouTube 账号（Cookie 只留在你的服务器），之后这类链接会自动转交处理。':
+        'Options: switch network/proxy exit or retry later; or configure your own parser service in Settings and sign in with your own YouTube account on the server side (cookies stay on your server), after which links like this are handed off automatically.',
     'YouTube（App 内直解）': 'YouTube (in-app)',
     '贴视频链接（watch / youtu.be / Shorts 都行），App 直接解析出可播放的画面。':
         'Paste a video link (watch / youtu.be / Shorts); the app resolves a playable stream in-app.',

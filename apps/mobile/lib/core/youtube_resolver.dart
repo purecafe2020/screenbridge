@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
 import 'l10n.dart';
+import 'parse_backend.dart';
 import 'playback_probe.dart';
 import 'stream_resolver.dart';
 
@@ -100,7 +101,9 @@ class YoutubeResolver implements StreamResolver {
     // 备选链要能换另一客户端的配对、另一声音格式或带声音
     // 的合成流，而不是只剩一条死路静默无声（2026-12-13）。
     final candidates = <YoutubeStream>[];
-    final clientFailures = <({String client, String message})>[];
+    final clientFailures =
+        <({String client, String message, YoutubeFailureKind? kind})>[];
+    var visitorRefreshed = false;
     final clientNotes = <String>[];
     // 总时限：7 客户端串行各 15s 最坏 >100s，用户等到放弃。
     // 30s 封顶，已有候选时超时就用已有候选收工；一个都
@@ -108,7 +111,10 @@ class YoutubeResolver implements StreamResolver {
     // 时间收窄（下限 4s，免得最后一家一发就超时）。
     final startedAt = DateTime.now();
     const totalBudget = Duration(seconds: 30);
-    for (final client in youtubeClientProfiles) {
+    for (var clientIndex = 0;
+        clientIndex < youtubeClientProfiles.length;
+        clientIndex++) {
+      final client = youtubeClientProfiles[clientIndex];
       if (excludeClients.contains(client.clientName)) continue;
       final elapsed = DateTime.now().difference(startedAt);
       if (elapsed > totalBudget) {
@@ -125,13 +131,14 @@ class YoutubeResolver implements StreamResolver {
       try {
         json = await api.player(id, client, timeout: perClient);
       } on StreamSourceException catch (e) {
-        clientFailures.add((client: client.clientName, message: e.message));
+        clientFailures.add(
+            (client: client.clientName, message: e.message, kind: null));
         clientNotes.add('${client.clientName}: error ${e.message}');
         continue;
       } catch (e) {
         // 单客户端畸形响应不拖垮整轮收集（P1）
-        clientFailures
-            .add((client: client.clientName, message: 'malformed: $e'));
+        clientFailures.add(
+            (client: client.clientName, message: 'malformed: $e', kind: null));
         clientNotes.add('${client.clientName}: malformed $e');
         continue;
       }
@@ -144,8 +151,8 @@ class YoutubeResolver implements StreamResolver {
       } catch (e) {
         // 字段类型畸形（cast 失败）：记为该客户端失败，
         // 继续下一家，不整轮崩掉。
-        clientFailures
-            .add((client: client.clientName, message: 'malformed: $e'));
+        clientFailures.add(
+            (client: client.clientName, message: 'malformed: $e', kind: null));
         clientNotes.add('${client.clientName}: malformed $e');
         continue;
       }
@@ -167,15 +174,34 @@ class YoutubeResolver implements StreamResolver {
         }
         continue;
       }
-      clientFailures
-          .add((client: client.clientName, message: outcome.failureMessage));
+      // 机器人检查先怀疑 visitorData 已被标记/过期：清缓存
+      // 换一份新的游客 visitorData、同客户端只重试一次。
+      // 这是游客身份刷新，不带任何登录态、不绕检查；新
+      // visitorData 仍被拦就如实走熔断与转交出路。
+      if (outcome.failureKind == YoutubeFailureKind.botCheck &&
+          !visitorRefreshed &&
+          candidates.isEmpty) {
+        visitorRefreshed = true;
+        clientNotes.add('${client.clientName}: bot-check, '
+            'refreshing visitorData and retrying once');
+        await api.refreshVisitorData(client.userAgent);
+        clientIndex--; // 同客户端重试一次（visitorRefreshed 限一次）
+        continue;
+      }
+      clientFailures.add((
+        client: client.clientName,
+        message: outcome.failureMessage,
+        kind: outcome.failureKind
+      ));
       clientNotes
           .add('${client.clientName}: ${outcome.failureMessage}');
       // 机器人检查熔断：同一出口连续 3 家被 bot-check，
       // 再试其余客户端只是同 IP 连发 player 请求，
       // 只会加重标记。停收集，如实报错。
+      // 按分类熔断，不按文案子串：英文界面文案不含中文
+      // 「机器人检查」，旧判定在英文下永不熔断、连发加重标记。
       if (clientFailures
-              .where((f) => f.message.contains('机器人检查'))
+              .where((f) => f.kind == YoutubeFailureKind.botCheck)
               .length >=
           3) {
         clientNotes.add('bot-check circuit breaker');
@@ -214,9 +240,12 @@ class YoutubeResolver implements StreamResolver {
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
     // 由播放看门狗决定何时转交解析服务。报错带逐客户端
     // 诊断（哪个客户端、什么原因），不只报最后一个。
+    final botChecked =
+        clientFailures.any((f) => f.kind == YoutubeFailureKind.botCheck);
     final failure = StreamSourceException(
         '${formatYoutubeClientFailures(clientFailures)}'
-        '（proxy=${describeEgressFor('https://www.youtube.com/')}）');
+        '（proxy=${describeEgressFor('https://www.youtube.com/')}）'
+        '${botChecked && !ParseBackend.configured ? S.tr('出路：换一个网络/代理出口或稍后重试；或在设置里配置你自己的解析服务并在服务侧登录你自己的 YouTube 账号（Cookie 只留在你的服务器），之后这类链接会自动转交处理。') : ''}');
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
   }
@@ -677,7 +706,8 @@ YoutubeCandidateSelection? selectYoutubePlaybackCandidates(
 /// 报错要逐个报客户端与原因，而不是只报最后一个让用户
 /// 以为只有一种失败。相同原因合并计数，防状态区刷屏。
 String formatYoutubeClientFailures(
-    List<({String client, String message})> failures) {
+    List<({String client, String message, YoutubeFailureKind? kind})>
+        failures) {
   if (failures.isEmpty) {
     return S.tr('YouTube 接口没有返回播放信息，解析停止。');
   }
@@ -696,6 +726,11 @@ String formatYoutubeClientFailures(
 }
 
 enum YoutubeFailureKind {
+  /// 出口被机器人检查（Sign in to confirm you're not a bot）：
+  /// 与真需登录区分——换出口/刷新游客身份/自建带自己
+  /// Cookie 的解析服务可能恢复，真权限问题不会。
+  botCheck,
+
   /// 需要登录/会员/年龄验证。
   loginRequired,
 
@@ -746,7 +781,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     if (status == 'LOGIN_REQUIRED') {
       if (isYoutubeBotCheck(ps?['reason'] as String?)) {
         return YoutubeParseOutcome.fail(
-          YoutubeFailureKind.loginRequired,
+          YoutubeFailureKind.botCheck,
           S.tr('YouTube 对当前网络出口做了机器人检查（Sign in to confirm），游客解析被拦；换网络/代理出口或稍后重试可能恢复。'),
         );
       }
@@ -1302,6 +1337,16 @@ class _YoutubeApi {
     _visitorCachedAt = DateTime.now();
     return _visitorData;
   }
+  /// 清掉缓存的 visitorData 并重新拉一份（机器人检查时
+  /// 调用一次）：旧 visitorData 可能已被标记，换新游客
+  /// 身份同客户端重试；仍失败由调用方熔断/转交。
+  Future<void> refreshVisitorData(String userAgent) async {
+    _cachedVisitorData = null;
+    _visitorCachedAt = null;
+    _visitorData = null;
+    await _fetchVisitorData(userAgent);
+  }
+
   static const String _playerUrl =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 

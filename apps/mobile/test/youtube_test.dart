@@ -337,6 +337,24 @@ tryParseYoutubePlayerResponse({
 'playabilityStatus': {'status': 'ERROR', 'reason': 'Video unavailable'},
 }).failureKind,
 YoutubeFailureKind.unavailable);
+// 机器人检查独立分类（熔断按分类不按中文文案子串，
+// 英文界面同样生效）；年龄验证不能误判为机器人检查。
+expect(
+tryParseYoutubePlayerResponse({
+'playabilityStatus': {
+'status': 'LOGIN_REQUIRED',
+'reason': "Sign in to confirm you're not a bot"
+},
+}).failureKind,
+YoutubeFailureKind.botCheck);
+expect(
+tryParseYoutubePlayerResponse({
+'playabilityStatus': {
+'status': 'LOGIN_REQUIRED',
+'reason': 'Sign in to confirm your age'
+},
+}).failureKind,
+YoutubeFailureKind.loginRequired);
 });
 
 test('client user agent travels with muxed and pair streams', () {

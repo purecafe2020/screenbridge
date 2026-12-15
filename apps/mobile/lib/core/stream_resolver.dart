@@ -508,19 +508,23 @@ Future<ResolvedStream> resolveViaBackendOrThrow(
   // 超时去打后端，直接抛原始错误。未传时后端自带 30s 总限。
   final budget = deadline ?? ParseDeadline(const Duration(seconds: 30));
   var attempted = false;
+  String? backendFailure;
   if (ParseBackend.configured && looksLikeSocialShare(url) && !budget.expired) {
     attempted = true;
     try {
       return await const RemoteParserResolver().resolve(url, deadline: budget);
-    } catch (_) {
-      // 落到下面抛原始错误
+    } catch (e) {
+      // 不再吞掉转交失败原因：连不上服务、服务返回错误、
+      // 服务同出口被拦，用户要能区分才知道改哪里。
+      backendFailure =
+          e is StreamSourceException ? e.message : '$e';
     }
   }
   if (primaryError is StreamSourceException) {
     if (attempted) {
       throw StreamSourceException(S.tr(
-        '{m}（已自动转交你的解析服务，同样没有解析成功。）',
-        {'m': primaryError.message},
+        '{m}（已自动转交你的解析服务，同样没有解析成功：{d}。若解析服务与本机走同一网络出口、或服务侧没有配置你自己的该平台账号 Cookie，平台的机器人检查/登录墙同样会拦它。）',
+        {'m': primaryError.message, 'd': backendFailure ?? ''},
       ));
     }
     throw primaryError;
