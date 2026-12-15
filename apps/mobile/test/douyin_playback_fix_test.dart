@@ -69,7 +69,12 @@ void main() {
       expect(first, RepairAction.variantRetry);
       final second = nextRepairAction(MpvFailureKind.formatUnrecognized,
           tried: {RepairAction.variantRetry}, attempts: 1);
-      expect(second, RepairAction.reResolve);
+      // 探针通播放器不通：本地中转兜底在重解析之前
+      expect(second, RepairAction.rangeProxyRetry);
+      final third = nextRepairAction(MpvFailureKind.formatUnrecognized,
+          tried: {RepairAction.variantRetry, RepairAction.rangeProxyRetry},
+          attempts: 2);
+      expect(third, RepairAction.reResolve);
     });
   });
 }

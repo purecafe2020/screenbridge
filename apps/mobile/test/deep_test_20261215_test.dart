@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/playback_probe.dart';
+import 'package:screenbridge_mobile/core/range_proxy.dart';
 import 'package:screenbridge_mobile/core/stream_player.dart';
 
 void main() {
@@ -72,6 +74,30 @@ void main() {
           shouldClearTransientAudioWarning(
               errorPosition: null, position: const Duration(minutes: 5)),
           isFalse);
+    });
+  });
+
+  group('range-proxy 中转门控（IG/Reddit/微博）', () {
+    PlaybackProbeResult probe(ProbeContentKind k, int code) =>
+        PlaybackProbeResult(kind: k, statusCode: code, finalHost: 'x');
+    test('单文件 206 可中转，HLS/非206 不可', () {
+      expect(probeSupportsRangeProxyFallback(probe(ProbeContentKind.mp4, 206)),
+          isTrue);
+      expect(probeSupportsRangeProxyFallback(probe(ProbeContentKind.ts, 206)),
+          isTrue);
+      expect(
+          probeSupportsRangeProxyFallback(
+              probe(ProbeContentKind.hlsPlaylist, 206)),
+          isFalse);
+      expect(probeSupportsRangeProxyFallback(probe(ProbeContentKind.mp4, 200)),
+          isFalse);
+      expect(probeSupportsRangeProxyFallback(null), isFalse);
+    });
+    test('中转头清洗剔除 Accept-Encoding', () {
+      final h = sanitizedProxyHeaders(
+          {'Accept-Encoding': 'gzip', 'Referer': 'https://x/'});
+      expect(h.containsKey('Accept-Encoding'), isFalse);
+      expect(h['Referer'], 'https://x/');
     });
   });
 

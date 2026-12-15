@@ -88,9 +88,9 @@ void main() {
               tried: {RepairAction.clearDemuxer}, attempts: 1),
           RepairAction.forceHlsDemuxer);
     });
-    test('最多 3 次', () {
+    test('最多 4 次（含中转兜底一级）', () {
       expect(
-          nextRepairAction(MpvFailureKind.avformatOpen, tried: {}, attempts: 3),
+          nextRepairAction(MpvFailureKind.avformatOpen, tried: {}, attempts: 4),
           isNull);
     });
     test('选项覆盖合并', () {

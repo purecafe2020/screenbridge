@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 /// 有界 Range 本地代理：googlevideo（尤其 ANDROID 客户端签发）
 /// 地址只认有界 Range，mpv/ffmpeg 的开放式 bytes=0- 请求被
@@ -122,6 +123,9 @@ Map<String, String> sanitizedProxyHeaders(Map<String, String> headers) {
     'proxy-connection',
     'keep-alive',
     'transfer-encoding',
+    // 上游 client autoUncompress=false：转发 gzip 字节而
+    // 下游无 Content-Encoding 会把垃圾喂给 mpv。
+    'accept-encoding',
     'te',
     'trailer',
     'upgrade',
@@ -330,7 +334,9 @@ class BoundedRangeProxy {
         _server!.listen(_handle, onError: (_) {});
       }
       final seq = ++_seq;
-      final token = '${DateTime.now().microsecondsSinceEpoch}-$seq';
+      final rand = Random.secure();
+      final token =
+          '$seq-${List.generate(4, (_) => rand.nextInt(1 << 32).toRadixString(16)).join()}';
       final entry = _Entry(seq, url, sanitizedProxyHeaders(headers), proxyUrl);
       _entries[token] = entry;
       _recent.add(entry);
@@ -457,7 +463,11 @@ class BoundedRangeProxy {
       stats.requests++;
       stats.cursor = start;
       try {
-        final useParam = paramFirst ? attempt == 0 : attempt == 1;
+        // &range= 参数形态是 googlevideo 专属形状：签名覆盖
+        // 全部 query 的 CDN（IG/微博类）加参数必挂，通用
+        // 中转时只对 googlevideo 换形态，其余同形态重试。
+        final useParam = needsBoundedRangeProxy(entry.url) &&
+            (paramFirst ? attempt == 0 : attempt == 1);
         final url =
             useParam ? rangeParamUrl(entry.url, start, chunkEnd) : entry.url;
         final up = await client.getUrl(Uri.parse(url));

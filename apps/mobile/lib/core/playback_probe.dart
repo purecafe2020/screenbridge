@@ -271,6 +271,11 @@ enum RepairAction {
   /// 关闭硬件解码（软解）重试：EGL/dxva2 互操作失败专用。
   hwdecOff,
 
+  /// 本地 range-proxy 中转重试：探针（Dart）通、mpv 打
+  /// 不开时（TLS 指纹/开放 Range 被拒），mpv 连 loopback
+  /// 代理、Dart 负责上游有界 Range 拉取。仅单文件流。
+  rangeProxyRetry,
+
   /// 重新解析/转交后端。
   reResolve,
 }
@@ -281,7 +286,7 @@ RepairAction? nextRepairAction(
   MpvFailureKind kind, {
   required Set<RepairAction> tried,
   required int attempts,
-  int maxAttempts = 3,
+  int maxAttempts = 4,
 }) {
   if (attempts >= maxAttempts) return null;
   final ladder = switch (kind) {
@@ -297,6 +302,7 @@ RepairAction? nextRepairAction(
     MpvFailureKind.avformatOpen => const [
         RepairAction.forceHlsDemuxer,
         RepairAction.cacheOff,
+        RepairAction.rangeProxyRetry,
         RepairAction.reResolve,
       ],
     MpvFailureKind.fileCache => const [
@@ -309,6 +315,7 @@ RepairAction? nextRepairAction(
       ],
     MpvFailureKind.http403 => const [
         RepairAction.variantRetry,
+        RepairAction.rangeProxyRetry,
         RepairAction.reResolve,
       ],
     // 格式识别失败多为落点拒发/头形态问题（探针 MP4、
@@ -316,13 +323,17 @@ RepairAction? nextRepairAction(
     // 是无效重试，不再进阶梯。
     MpvFailureKind.formatUnrecognized => const [
         RepairAction.variantRetry,
+        RepairAction.rangeProxyRetry,
         RepairAction.reResolve,
       ],
     MpvFailureKind.eglSurface => const [
         RepairAction.hwdecOff,
         RepairAction.reResolve,
       ],
-    MpvFailureKind.other => const [RepairAction.reResolve],
+    MpvFailureKind.other => const [
+        RepairAction.rangeProxyRetry,
+        RepairAction.reResolve,
+      ],
   };
   for (final action in ladder) {
     if (!tried.contains(action)) return action;
@@ -337,6 +348,7 @@ class PlaybackOptionOverrides {
     this.cacheOnDisk,
     this.loadUnsafePlaylists,
     this.hwdecOff,
+    this.useRangeProxy,
   });
   final bool? forceHlsDemuxer;
   final bool? cacheOnDisk;
@@ -345,12 +357,17 @@ class PlaybackOptionOverrides {
   /// true 时本次播放关硬件解码（EGL 失败修复阶梯）。
   final bool? hwdecOff;
 
+  /// true 时单文件流走本地 range-proxy 中转（探针通、
+  /// mpv 打不开的兜底）；HLS 清单不中转（清单改写未做）。
+  final bool? useRangeProxy;
+
   PlaybackOptionOverrides merge(PlaybackOptionOverrides other) =>
       PlaybackOptionOverrides(
         forceHlsDemuxer: other.forceHlsDemuxer ?? forceHlsDemuxer,
         cacheOnDisk: other.cacheOnDisk ?? cacheOnDisk,
         loadUnsafePlaylists: other.loadUnsafePlaylists ?? loadUnsafePlaylists,
         hwdecOff: other.hwdecOff ?? hwdecOff,
+        useRangeProxy: other.useRangeProxy ?? useRangeProxy,
       );
 }
 
@@ -1144,3 +1161,15 @@ Future<int> cappedRangeGetStatus(
     if (own) c.close();
   }
 }
+
+
+/// 探针结论是否支持 range-proxy 中转兜底（纯函数）：
+/// 单文件形态（MP4/TS/FLV）且上游认有界 Range（206，
+/// 总长可知、seek 可用）才中转。HLS 清单中转需清单
+/// 改写+分片子注册，未做，不假装支持；直播不适用。
+bool probeSupportsRangeProxyFallback(PlaybackProbeResult? probe) =>
+    probe != null &&
+    probe.statusCode == 206 &&
+    (probe.kind == ProbeContentKind.mp4 ||
+        probe.kind == ProbeContentKind.ts ||
+        probe.kind == ProbeContentKind.flv);

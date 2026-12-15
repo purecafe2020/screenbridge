@@ -162,6 +162,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   final Set<RepairAction> _repairTried = {};
   int _repairAttempts = 0;
   PlaybackOptionOverrides _repairOverrides = const PlaybackOptionOverrides();
+  PlaybackProbeResult? _lastProbe; // 最近探针结论：中转兜底门控
   bool _recovering = false;
   bool _buffering = false;
   Duration _buffered = Duration.zero; // 已缓冲位置（缓冲进度条）
@@ -853,6 +854,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _repairTried.clear();
         _repairAttempts = 0;
         _repairOverrides = const PlaybackOptionOverrides();
+        _lastProbe = null;
       }
     });
     _armWatchdog();
@@ -923,6 +925,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         final probe = await probePlaybackUrl(playUrl,
             headers: c.headers.isEmpty ? null : c.headers, variant: variant);
         if (stale()) return;
+        _lastProbe = probe;
         _diag.log('playback-probe',
             'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${probe.summary}');
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
@@ -957,6 +960,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           'headers=${player.lastHeaderNames} '
           'audioPreset=${player.lastAudioPresetDiagnostic} '
           'audioAttach=${player.lastAudioAttachDiagnostic} audioOk=$audioOk '
+          'rangeProxy=${player.lastRangeProxyUsed} '
           'stale=${stale()}');
       if (stale()) return;
       // 音轨挂载失败备选链（绝不静默无声）：直连重试（代理
@@ -1325,6 +1329,23 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           await _try403VariantRetry(channel)) {
         return;
       }
+      // 探针通、mpv 缓冲不出画：本地中转拉取兜底一次
+      // （IG/微博类 TLS 指纹/开放 Range 被拒形态）。
+      if (channel != null &&
+          probeSupportsRangeProxyFallback(_lastProbe) &&
+          !_repairTried.contains(RepairAction.rangeProxyRetry)) {
+        _repairTried.add(RepairAction.rangeProxyRetry);
+        _repairAttempts++;
+        _repairOverrides = _repairOverrides
+            .merge(const PlaybackOptionOverrides(useRangeProxy: true));
+        _diag.log('watchdog-range-proxy', 'probe=${_lastProbe?.summary}');
+        setState(() {
+          _stage = PlaybackStage.connecting;
+          _status = S.tr('播放器直连不出画，正在改走本地中转拉取重试…');
+        });
+        await _selectChannel(channel, keepRecovery: true);
+        return;
+      }
       // 格式识别失败且有备选合流配对：改播配对，不直接放弃
       if (channel != null &&
           isFormatError(giveUpLog) &&
@@ -1509,8 +1530,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // TLS/403/重解析已有专用路径，只处理选项类修复。
     final failureKind = classifyMpvFailure(
         '$error\n${(_player?.recentLogLines ?? const []).join('\n')}');
-    final repair = nextRepairAction(failureKind,
+    var repair = nextRepairAction(failureKind,
         tried: _repairTried, attempts: _repairAttempts);
+    // 中转兜底只在探针证明单文件 206 时放行；不合条件
+    // 跳过该级取下一动作，不无效重试。
+    if (repair == RepairAction.rangeProxyRetry &&
+        !probeSupportsRangeProxyFallback(_lastProbe)) {
+      _repairTried.add(repair!);
+      repair = nextRepairAction(failureKind,
+          tried: _repairTried, attempts: _repairAttempts);
+    }
     // 格式识别失败：换请求形态（极简头/直连）只试一次，
     // 试不动落到备选/重解析，不无效循环。
     if (repair == RepairAction.variantRetry) {
@@ -1534,12 +1563,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         RepairAction.cacheOff =>
           const PlaybackOptionOverrides(cacheOnDisk: false),
         RepairAction.hwdecOff => const PlaybackOptionOverrides(hwdecOff: true),
+        RepairAction.rangeProxyRetry =>
+          const PlaybackOptionOverrides(useRangeProxy: true),
         _ => const PlaybackOptionOverrides(),
       });
       _recovering = true;
       setState(() {
         _stage = PlaybackStage.connecting;
-        _status = S.tr('播放失败，正在自动修复重试（第 {n}/3 次：{a}）…', {
+        _status = S.tr('播放失败，正在自动修复重试（第 {n} 次：{a}）…', {
           'n': '$_repairAttempts',
           'a': switch (repair) {
             RepairAction.unsafePlaylists => S.tr('放行清单跨主机地址'),
@@ -1547,6 +1578,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             RepairAction.clearDemuxer => S.tr('清除清单格式强制'),
             RepairAction.cacheOff => S.tr('关闭磁盘缓存'),
             RepairAction.hwdecOff => S.tr('关闭硬件解码改软解'),
+            RepairAction.rangeProxyRetry => S.tr('改走本地中转拉取'),
             _ => S.tr('修正播放选项'),
           },
         });

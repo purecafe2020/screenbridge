@@ -132,6 +132,7 @@ class StreamPlayer {
   PlaybackVariant lastVariant = PlaybackVariant.normal;
   String lastProxyDescription = 'none';
   bool lastProxyUsed = false;
+  bool lastRangeProxyUsed = false; // 本次是否走本地中转（诊断）
   List<String> lastHeaderNames = const [];
 
   /// 最近一次外挂音轨挂载的诊断（成功为空）：失败阶段
@@ -233,13 +234,25 @@ class StreamPlayer {
     // 代理上游出口与 mpv 本应走的出口一致（系统代理决策
     // 结果）：需代理的网络下代理直连 googlevideo 会被拒，
     // 双轨经代理反而比 mpv 直连更差（2026-12-15 审计）。
-    if (needsBoundedRangeProxy(url)) {
+    // 中转头与 mpv 请求形态一致（split 结果重构）：极简头
+    // 形态刚排除的头不能经代理又发回去。
+    final proxyHeaders = <String, String>{
+      if (split.userAgent != null) 'User-Agent': split.userAgent!,
+      if (split.referrer != null) 'Referer': split.referrer!,
+      ...split.rest,
+    };
+    bool viaProxy(String u) =>
+        needsBoundedRangeProxy(u) ||
+        (overrides.useRangeProxy == true && !_isHlsUrl(u));
+    lastRangeProxyUsed = viaProxy(url) ||
+        (audioUrl.isNotEmpty && viaProxy(audioUrl));
+    if (viaProxy(url)) {
       playUrl = await BoundedRangeProxy.instance
-          .register(url, merged, proxyUrl: egressProxy);
+          .register(url, proxyHeaders, proxyUrl: egressProxy);
     }
-    if (audioUrl.isNotEmpty && needsBoundedRangeProxy(audioUrl)) {
+    if (audioUrl.isNotEmpty && viaProxy(audioUrl)) {
       playAudioUrl = await BoundedRangeProxy.instance
-          .register(audioUrl, merged, proxyUrl: egressProxy);
+          .register(audioUrl, proxyHeaders, proxyUrl: egressProxy);
     }
     _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
     // 代次守卫：属性/代理注册期间用户已切台，旧 open 不得
@@ -1048,6 +1061,11 @@ bool needsForcedHlsDemuxer(String url) {
 }
 
 /// 地址路径是否 .m3u8 清单（纯函数）。
+/// 是否 HLS 清单地址（纯函数）：中转兜底不适用于清单
+/// （分片改写未做），逐轨门控用。
+bool _isHlsUrl(String url) =>
+    _isM3u8Path(url) || needsForcedHlsDemuxer(url);
+
 bool _isM3u8Path(String url) =>
     (Uri.tryParse(url.trim())?.path.toLowerCase() ?? '').endsWith('.m3u8');
 
