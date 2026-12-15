@@ -55,8 +55,8 @@ void main() {
     test('非 YouTube 站点的 ?v= 不冒充、YouTube 无视频 ID 走通用规范化', () {
       expect(normalizeCacheKey('https://example.com/watch?v=dQw4w9WgXcQ'),
           'https://example.com/watch?v=dQw4w9WgXcQ');
-      expect(normalizeCacheKey('https://www.youtube.com/playlist?list=PLx'),
-          'https://www.youtube.com/playlist?list=PLx');
+      expect(normalizeCacheKey('https://youtube.com/playlist?list=PLx'),
+          'https://youtube.com/playlist?list=PLx');
     });
 
     test('不可缓存输入返回空串', () {
@@ -284,6 +284,12 @@ void main() {
       expect(await cache.get('https://example.com/one'), isNotNull);
       now = t0.add(const Duration(minutes: 31));
       expect(await cache.get('https://example.com/one'), isNull);
+      // 默认 TTL 到期不删除：stale 宽限内保留作重解析失败兜底
+      expect((await cache.lookup('https://example.com/one'))!.freshness,
+          CacheFreshness.stale);
+      expect(await cache.entryCount(), 2);
+      now = t0.add(const Duration(hours: 25));
+      expect(await cache.lookup('https://example.com/one'), isNull);
       expect(await cache.entryCount(), 0);
     });
 
@@ -351,6 +357,7 @@ void main() {
       (decoded['entries'] as List).add({
         'key': 'https://example.com/expired',
         'expiresAt': t0.millisecondsSinceEpoch - 1000,
+        'hardExpiry': true,
         'channels': [
           {'name': 'c', 'url': 'https://cdn.example.com/old'}
         ],
@@ -470,28 +477,129 @@ void main() {
       expect(await file.length(), lessThanOrEqualTo(1200));
     });
 
-    test('put 替换同键；不可缓存的新结果移除旧条目', () async {
+    test('put 替换同键；不可缓存的新结果不毁新鲜旧条目', () async {
       await cache.put('https://example.com/one',
           result('https://cdn.example.com/old', name: '旧'));
       await cache.put('https://example.com/one',
           result('https://cdn.example.com/new', name: '新'));
       expect(await cache.entryCount(), 1);
-      expect((await cache.get('https://example.com/one'))!.channels.single.name,
-          '新');
+      final replaced = await cache.get('https://example.com/one');
+      expect(replaced!.channels.single.name, '新');
+      // alternates 合并：旧主址降为备选保留
+      expect(replaced.channels.single.fallbackUrl,
+          'https://cdn.example.com/old');
 
-      // 新结果已过期 → 旧条目一并移除，不继续返回旧直链
+      // 新结果已过期/为空 → 新鲜旧条目保留（一次坏解析不毁好缓存）
       await cache.put(
           'https://example.com/one',
           result(
               'https://cdn.example.com/a?expire=${epochSec(t0.subtract(const Duration(minutes: 1)))}'));
-      expect(await cache.get('https://example.com/one'), isNull);
-
-      // 空频道同样不缓存
-      await cache.put(
-          'https://example.com/one', result('https://cdn.example.com/a'));
+      expect((await cache.get('https://example.com/one'))!.channels.single.name,
+          '新');
       await cache.put(
           'https://example.com/one', const CachedResolvedStream(channels: []));
-      expect(await cache.get('https://example.com/one'), isNull);
+      expect(await cache.get('https://example.com/one'), isNotNull);
+    });
+
+    test('proven 好条目不被更差新解析降级，新主址补为备选', () async {
+      await cache.put(
+          'https://example.com/v',
+          const CachedResolvedStream(channels: [
+            StreamChannel(
+                name: '1080p 合流',
+                url: 'https://cdn.example.com/hd',
+                audioUrl: 'https://cdn.example.com/hd.m4a'),
+          ]));
+      await cache.markProven('https://example.com/v');
+      await cache.put(
+          'https://example.com/v',
+          const CachedResolvedStream(channels: [
+            StreamChannel(name: '360p', url: 'https://cdn.example.com/sd'),
+          ]));
+      final hit = await cache.get('https://example.com/v');
+      expect(hit!.channels.single.url, 'https://cdn.example.com/hd');
+      expect(hit.channels.single.fallbackUrl, 'https://cdn.example.com/sd');
+      expect((await cache.lookup('https://example.com/v'))!.proven, isTrue);
+    });
+
+    test('瞬时播放错误不失效；直链已死未证明失效、proven 容忍一次', () async {
+      await cache.put(
+          'https://example.com/a', result('https://cdn.example.com/a'));
+      await cache.notePlaybackFailure('https://example.com/a',
+          streamDead: false);
+      expect(await cache.get('https://example.com/a'), isNotNull);
+      await cache.notePlaybackFailure('https://example.com/a',
+          streamDead: true);
+      expect(await cache.get('https://example.com/a'), isNull);
+
+      await cache.put(
+          'https://example.com/b', result('https://cdn.example.com/b'));
+      await cache.markProven('https://example.com/b');
+      await cache.notePlaybackFailure('https://example.com/b',
+          streamDead: true);
+      expect(await cache.get('https://example.com/b'), isNotNull);
+      await cache.notePlaybackFailure('https://example.com/b',
+          streamDead: true);
+      expect(await cache.get('https://example.com/b'), isNull);
+    });
+
+    test('markProven 续期默认 TTL；签名过期不续', () async {
+      await cache.put(
+          'https://example.com/a', result('https://cdn.example.com/a'));
+      now = t0.add(const Duration(minutes: 25));
+      await cache.markProven('https://example.com/a');
+      now = t0.add(const Duration(minutes: 40));
+      expect(await cache.get('https://example.com/a'), isNotNull);
+
+      final expire = t0.add(const Duration(hours: 1));
+      await cache.put('https://example.com/s',
+          result('https://cdn.example.com/s?expire=${epochSec(expire)}'));
+      await cache.markProven('https://example.com/s');
+      now = expire;
+      expect(await cache.lookup('https://example.com/s'), isNull);
+    });
+
+    test('nearExpiry 新鲜度；dedupe 并发同链接只解析一次', () async {
+      await cache.put(
+          'https://example.com/a', result('https://cdn.example.com/a'));
+      expect((await cache.lookup('https://example.com/a'))!.freshness,
+          CacheFreshness.fresh);
+      now = t0.add(const Duration(minutes: 25));
+      expect((await cache.lookup('https://example.com/a'))!.freshness,
+          CacheFreshness.nearExpiry);
+
+      var calls = 0;
+      Future<int> loader() async {
+        calls++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return calls;
+      }
+
+      final results = await Future.wait([
+        cache.dedupe('https://example.com/x?utm_source=1', loader),
+        cache.dedupe('https://EXAMPLE.com/x', loader),
+      ]);
+      expect(calls, 1);
+      expect(results, [1, 1]);
+      // 完成后可再次解析
+      expect(await cache.dedupe('https://example.com/x', loader), 2);
+    });
+
+    test('键归一化：www/X status/B站 p=1/分享参数/尾斜杠', () {
+      expect(normalizeCacheKey('https://www.bilibili.com/video/BV1xx/?p=1&vd_source=ab'),
+          normalizeCacheKey('https://bilibili.com/video/BV1xx'));
+      expect(normalizeCacheKey('https://x.com/user/status/123/video/1?s=20&t=abc'),
+          normalizeCacheKey('https://x.com/user/status/123'));
+      expect(normalizeCacheKey('https://www.bilibili.com/video/BV1xx?p=2'),
+          isNot(normalizeCacheKey('https://bilibili.com/video/BV1xx')));
+    });
+
+    test('isStreamDeadError 只认 403/404/410', () {
+      expect(isStreamDeadError('HTTP 403 Forbidden'), isTrue);
+      expect(isStreamDeadError('404 Not Found'), isTrue);
+      expect(isStreamDeadError('HandshakeException terminated'), isFalse);
+      expect(isStreamDeadError('Error decoding audio'), isFalse);
+      expect(isStreamDeadError('Connection timed out'), isFalse);
     });
 
     test('invalidate 与 clear', () async {

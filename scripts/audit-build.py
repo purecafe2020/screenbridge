@@ -575,6 +575,17 @@ def audit_features_20261215():
     check("youtube: range proxy partial-200 + resume present",
           has("range_proxy.dart", "upstreamSkipBytes")
           and has("range_proxy.dart", "consecutiveFailures"))
+    # Parse-cache stability (2026-12-15): proven entries must
+    # survive transient playback errors and worse re-parses;
+    # stale fallback + dedupe wired in stream_page; no
+    # unconditional invalidate left in the UI.
+    page = read(ROOT / "apps/mobile/lib/ui/stream_page.dart")
+    check("cache: proven/stale/dedupe stability present",
+          has("resolved_stream_cache.dart", "notePlaybackFailure")
+          and has("resolved_stream_cache.dart", "CacheFreshness.stale")
+          and "markProven" in page
+          and "dedupe" in page
+          and "ResolvedStreamCache.instance.invalidate" not in page)
     check("youtube: audio-files list preset + decode recovery",
           has("stream_player.dart", "audioFilesPropertyValue(u)")
           and has("stream_player.dart", "shouldRecoverAudioDecode")

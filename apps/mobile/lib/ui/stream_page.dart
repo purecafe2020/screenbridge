@@ -306,6 +306,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 推进后才说「正在播放」，看门狗随之解除。
       if (pos > const Duration(milliseconds: 500) && !_positionAdvanced) {
         _positionAdvanced = true;
+        // 真实出画推进 = 直链被证明可用，缓存条目受保护
+        final provenSource = extractFirstUrl(_urlCtrl.text);
+        if (provenSource.startsWith('http')) {
+          unawaited(ResolvedStreamCache.instance.markProven(provenSource));
+        }
         _watchdogTimer?.cancel();
         if (_awaitingFirstFrame && mounted) {
           _awaitingFirstFrame = false;
@@ -634,27 +639,48 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     });
     try {
       _diag.logUrl('parse', url, 'resolver=${resolver.runtimeType}');
-      // 解析缓存：成功结果按规范化 URL 缓存（TTL 尊重直链
-      // 过期），重播/重试/回访不重复解析；失败/403 时失效。
-      final cached = await ResolvedStreamCache.instance.get(url);
+      // 解析缓存：新鲜条目直接用；临近到期/stale 先重解析、
+      // 失败回退缓存（解析有波动，不让一次失败毁掉上次成功）。
+      final lookup = await ResolvedStreamCache.instance.lookup(url);
       if (stale()) return;
       final ResolvedStream resolved;
-      if (cached != null && cached.channels.isNotEmpty) {
-        _diag.log('parse-cache', 'hit channels=${cached.channels.length}');
+      if (lookup != null &&
+          lookup.freshness == CacheFreshness.fresh &&
+          lookup.result.channels.isNotEmpty) {
+        _diag.log('parse-cache',
+            'hit channels=${lookup.result.channels.length} proven=${lookup.proven}');
         resolved = ResolvedStream(
-            channels: cached.channels,
-            sourceUrl: cached.sourceUrl,
-            diagnostics: cached.diagnostics);
+            channels: lookup.result.channels,
+            sourceUrl: lookup.result.sourceUrl,
+            diagnostics: lookup.result.diagnostics);
       } else {
-        resolved = await resolver.resolve(url);
+        ResolvedStream? fresh;
+        try {
+          fresh = await ResolvedStreamCache.instance
+              .dedupe(url, () => resolver.resolve(url));
+        } catch (_) {
+          if (lookup == null) rethrow;
+          _diag.log('parse-cache',
+              'revalidate failed, fallback ${lookup.freshness.name}');
+        }
         if (stale()) return;
-        if (resolved.channels.isNotEmpty) {
+        if (fresh != null && fresh.channels.isNotEmpty) {
+          resolved = fresh;
           await ResolvedStreamCache.instance.put(
               url,
               CachedResolvedStream(
                   channels: resolved.channels,
                   sourceUrl: resolved.sourceUrl,
                   diagnostics: resolved.diagnostics));
+        } else if (lookup != null && lookup.result.channels.isNotEmpty) {
+          _diag.log('parse-cache',
+              'fallback ${lookup.freshness.name} channels=${lookup.result.channels.length}');
+          resolved = ResolvedStream(
+              channels: lookup.result.channels,
+              sourceUrl: lookup.result.sourceUrl,
+              diagnostics: lookup.result.diagnostics);
+        } else {
+          resolved = fresh ?? const ResolvedStream(channels: []);
         }
       }
       _diag.log('parse', 'channels=${resolved.channels.length} '
@@ -1190,9 +1216,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _status = S.tr('App 内流一直缓冲不出画，正在转交解析服务重试…');
         });
         try {
-          final resolved = await const RemoteParserResolver().resolve(source);
+          final resolved = await ResolvedStreamCache.instance.dedupe(
+              source, () => const RemoteParserResolver().resolve(source));
           if (!mounted) return;
           if (resolved.channels.isNotEmpty) {
+            // 恢复路径的成功也要入缓存，否则下次又从零撞运气
+            unawaited(ResolvedStreamCache.instance.put(
+                source,
+                CachedResolvedStream(
+                    channels: resolved.channels,
+                    sourceUrl: resolved.sourceUrl,
+                    diagnostics: resolved.diagnostics)));
             setState(() => _channels = resolved.channels);
             await _selectChannel(resolved.channels.first,
                 keepRecovery: true, stage: stage);
@@ -1224,12 +1258,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             status: S.tr('HLS 清单播放失败，正在改用合流配对重试…'));
         return;
       }
-      // 播放最终失败：缓存直链可能已失效/被拒，失效掉，
-      // 下次解析不重复命中同一条死地址（2026-12-15 审计：
-      // 此前只有播放器报错路径失效缓存，看门狗放弃不失效，
-      // 同一坏结果会被缓存反复命中）。
+      // 播放最终失败：只有日志证明直链已死（403/404/410）
+      // 才动缓存；缓冲不出画多为网络/出口瞬时问题，失效
+      // 好缓存只会让下次被迫重解析、放大不稳定。
       if (source.startsWith('http')) {
-        unawaited(ResolvedStreamCache.instance.invalidate(source));
+        unawaited(ResolvedStreamCache.instance.notePlaybackFailure(source,
+            streamDead: isStreamDeadError(giveUpLog)));
       }
       // giveUp：停转圈，如实报诊断（频道类型/主机/已试阶段
       // + mpv 真实日志 + Dart 直连探测，截图即可定位是
@@ -1447,8 +1481,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
     final source = extractFirstUrl(_urlCtrl.text);
     if (source.startsWith('http')) {
-      // 播放失败/403：缓存直链可能已失效，先失效再重解析
-      unawaited(ResolvedStreamCache.instance.invalidate(source));
+      // 只有直链明确已死才动缓存（proven 还容忍一次）；
+      // 解码/网络类瞬时错误保留好条目。
+      unawaited(ResolvedStreamCache.instance.notePlaybackFailure(source,
+          streamDead: isStreamDeadError(error)));
     }
     if (!_reResolveTried && source.startsWith('http')) {
       _reResolveTried = true;
@@ -1459,9 +1495,18 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       });
       try {
         final resolver = StreamResolvers.detect(source);
-        final resolved = await resolver?.resolve(source);
+        final resolved = resolver == null
+            ? null
+            : await ResolvedStreamCache.instance
+                .dedupe(source, () => resolver.resolve(source));
         if (!mounted) return;
         if (resolved != null && resolved.channels.isNotEmpty) {
+          unawaited(ResolvedStreamCache.instance.put(
+              source,
+              CachedResolvedStream(
+                  channels: resolved.channels,
+                  sourceUrl: resolved.sourceUrl,
+                  diagnostics: resolved.diagnostics)));
           setState(() => _channels = resolved.channels);
           await _selectChannel(resolved.channels.first, keepRecovery: true);
           return;

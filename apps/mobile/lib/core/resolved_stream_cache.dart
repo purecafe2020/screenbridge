@@ -20,9 +20,20 @@ import 'hls_recorder.dart' show StreamChannel;
 /// `ResolvedStream(channels: c.channels, sourceUrl: c.sourceUrl)`。
 ///
 /// 边界与取舍：
-/// - 只缓存成功结果：空频道列表不缓存；put 是「替换」语义，
-///   新结果不可缓存（已过期/超大/为空）时旧条目一并移除，
-///   不让旧直链在新解析之后继续被返回。
+/// - 只缓存成功结果：空频道列表不缓存。put 不降级：旧条目
+///   仍新鲜时，新结果不可缓存（已过期/为空）或质量明显更差
+///   （如这次只拿到 360p、上次是已验证可播的 1080p）都不
+///   覆盖旧条目——解析本身有波动，缓存的意义就是不让一次
+///   坏运气毁掉已证明可用的结果（2026-12-15 真机反馈：
+///   这次成功下次失败、感觉不稳定，根因之一即此）。
+/// - 已证明可播（proven，位置真实推进过）的条目受保护：
+///   瞬时播放错误（网络/代理/解码）不失效它；只有直链
+///   明确已死（403/404/410）且连续两次才失效。
+/// - 无过期信息的默认 TTL 到期不直接删除：保留一段宽限期
+///   作 stale 兜底——重新解析失败时宁可用可能仍活的旧
+///   直链，也不要直接报错。带签名过期的条目到期即真死，
+///   不作兜底。临近到期（nearExpiry）同样先重解析、失败
+///   回退缓存。
 /// - TTL 跟随直链自身过期时间（见 [cacheTtlFor]）：签名直链
 ///   过期后缓存绝不返回；无过期信息的默认 30 分钟、IPTV
 ///   播单（多频道）10 分钟；最长 6 小时。
@@ -60,6 +71,68 @@ const Duration kResolvedCacheMaxTtl = Duration(hours: 6);
 /// 刚打开就过期、播放中途断流。
 const Duration kResolvedCacheExpirySafety = Duration(seconds: 60);
 
+/// 临近到期窗口：剩余有效期短于此值时先尝试重新解析，
+/// 失败再回退用缓存（stale-while-revalidate）。
+const Duration kResolvedCacheNearExpiryWindow = Duration(minutes: 10);
+
+/// 默认 TTL（无签名过期信息）到期后的 stale 宽限期：
+/// 期间条目保留作重解析失败时的兜底，之后才真正删除。
+const Duration kResolvedCacheStaleGrace = Duration(hours: 24);
+
+/// 缓存条目新鲜度。
+enum CacheFreshness {
+  /// 新鲜，直接用。
+  fresh,
+
+  /// 临近到期：先重解析，失败回退用它。
+  nearExpiry,
+
+  /// 默认 TTL 已到期但在宽限期内：先重解析，失败回退用它。
+  stale,
+}
+
+/// [ResolvedStreamCache.lookup] 的结果。
+class CacheLookup {
+  const CacheLookup(this.result, this.freshness, {this.proven = false});
+  final CachedResolvedStream result;
+  final CacheFreshness freshness;
+
+  /// 该条目是否已被真实播放证明可用。
+  final bool proven;
+}
+
+/// 播放错误是否证明直链已死（纯函数）：只有明确的
+/// 403/404/410 才算；超时/握手/解码/缓冲类瞬时错误
+/// 不算——那些多是网络或出口问题，直链本身可能完好，
+/// 据此失效缓存只会让下次被迫重新解析、放大不稳定。
+bool isStreamDeadError(String error) {
+  final e = error.toLowerCase();
+  return e.contains('403') ||
+      e.contains('forbidden') ||
+      e.contains('404') ||
+      e.contains('not found') ||
+      e.contains('410') ||
+      e.contains('gone');
+}
+
+/// 频道列表质量分（纯函数，越大越好）：最高清晰度为主，
+/// 频道数/合流/备选为辅。put 防降级与备选合并用。
+int channelQualityScore(List<StreamChannel> channels) {
+  var bestHeight = 0;
+  var bonus = 0;
+  for (final c in channels) {
+    for (final m in RegExp(r'(\d{3,4})\s*p', caseSensitive: false)
+        .allMatches(c.name)) {
+      final h = int.tryParse(m.group(1)!) ?? 0;
+      if (h > bestHeight) bestHeight = h;
+    }
+    if (c.hasSeparateAudio) bonus += 2;
+    if (c.fallbackUrl.isNotEmpty) bonus += 2;
+  }
+  final countBonus = channels.length > 20 ? 20 : channels.length;
+  return bestHeight * 100 + countBonus + bonus;
+}
+
 /// 一次成功解析的结果（与 ResolvedStream 同形，见文件头说明）。
 class CachedResolvedStream {
   const CachedResolvedStream(
@@ -75,7 +148,12 @@ class CachedResolvedStream {
 
 final RegExp _youtubeIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
-const Set<String> _trackingParams = {'fbclid', 'gclid', 'spm'};
+const Set<String> _trackingParams = {
+  'fbclid', 'gclid', 'spm', 'igsh', 'igshid', 'mibextid',
+  'share_id', 'share_source', 'share_medium', 'share_plat',
+  'share_session_id', 'share_tag', 'vd_source', 'unique_k',
+  'ref_src', 'ref_url', 'si', 'feature',
+};
 const Set<String> _expiryParams = {'expire', 'expires', 'exp', 'deadline'};
 const Set<String> _sensitiveHeaders = {
   'cookie',
@@ -102,16 +180,38 @@ String normalizeCacheKey(String url) {
   if (uri == null) return '';
   final scheme = uri.scheme.toLowerCase();
   if (!_cacheableSchemes.contains(scheme)) return '';
-  final host = uri.host.toLowerCase();
+  var host = uri.host.toLowerCase();
   if (host.isEmpty) return '';
+  if (host.startsWith('www.')) host = host.substring(4);
 
   final youtubeId = _youtubeVideoId(uri, host);
   if (youtubeId != null) return 'youtube:$youtubeId';
+
+  // X/Twitter: /user/status/ID/video/1 与 /user/status/ID 同一视频
+  var path = uri.path;
+  if (host == 'x.com' || host == 'twitter.com' || host.endsWith('.x.com')) {
+    final m = RegExp(r'^(/[^/]+/status/\d+)(?:/.*)?$').firstMatch(path);
+    if (m != null) path = m.group(1)!;
+  }
+  if (path.length > 1 && path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
 
   final params = <(String, String)>[];
   uri.queryParametersAll.forEach((name, values) {
     final lower = name.toLowerCase();
     if (lower.startsWith('utm_') || _trackingParams.contains(lower)) return;
+    // B 站默认分 P p=1 与不带 p 同一视频；p>1 是不同内容保留
+    if (host.endsWith('bilibili.com') &&
+        lower == 'p' &&
+        values.every((v) => v == '1')) {
+      return;
+    }
+    // X 分享参数 s/t 不改变视频身份
+    if ((host == 'x.com' || host == 'twitter.com') &&
+        (lower == 's' || lower == 't')) {
+      return;
+    }
     for (final value in values) {
       params.add((name, value));
     }
@@ -125,7 +225,7 @@ String normalizeCacheKey(String url) {
   if (uri.userInfo.isNotEmpty) buf.write('${uri.userInfo}@');
   buf.write(host.contains(':') ? '[$host]' : host);
   if (uri.hasPort) buf.write(':${uri.port}');
-  buf.write(uri.path.isEmpty ? '/' : uri.path);
+  buf.write(path.isEmpty ? '/' : path);
   if (params.isNotEmpty) {
     buf.write('?');
     buf.write(params
@@ -286,34 +386,49 @@ class ResolvedStreamCache {
   int _writeSeq = 0;
   Future<void> _tail = Future<void>.value();
 
-  /// 查缓存：命中且未过期返回结果（并刷新 LRU 新近度），
-  /// 未命中/已过期/链接不可缓存返回 null。
-  Future<CachedResolvedStream?> get(String url) {
+  /// 查缓存并报告新鲜度：fresh 直接用；nearExpiry/stale
+  /// 应先重解析、失败回退用它；未命中/真死/超宽限返回 null。
+  Future<CacheLookup?> lookup(String url) {
     return _serialized(() async {
       final key = normalizeCacheKey(url);
       if (key.isEmpty) return null;
       await _ensureLoaded();
       final entry = _entries[key];
       if (entry == null) return null;
-      if (entry.expiresAtMs <= _clock().millisecondsSinceEpoch) {
+      final nowMs = _clock().millisecondsSinceEpoch;
+      final freshness = entry.freshnessAt(nowMs);
+      if (freshness == null) {
         _entries.remove(key);
         await _persist();
         return null;
       }
-      // 刷新新近度：移到 MRU 端并落盘，重启后 LRU 顺序不丢。
       _entries.remove(key);
       _entries[key] = entry;
       await _persist();
-      return CachedResolvedStream(
-        channels: entry.channels,
-        sourceUrl: entry.sourceUrl,
-        diagnostics: entry.diagnostics,
+      return CacheLookup(
+        CachedResolvedStream(
+          channels: entry.channels,
+          sourceUrl: entry.sourceUrl,
+          diagnostics: entry.diagnostics,
+        ),
+        freshness,
+        proven: entry.proven,
       );
     });
   }
 
-  /// 存入一次成功解析（替换同键旧条目）。结果已过期、频道
-  /// 为空或单条超容量时不缓存，并移除同键旧条目。
+  /// 查缓存：只返回新鲜（含临近到期）条目；stale 兜底请用
+  /// [lookup]。未命中/已过期/不可缓存返回 null。
+  Future<CachedResolvedStream?> get(String url) async {
+    final hit = await lookup(url);
+    if (hit == null || hit.freshness == CacheFreshness.stale) return null;
+    return hit.result;
+  }
+
+  /// 存入一次成功解析。防降级：旧条目仍新鲜时，新结果
+  /// 不可缓存（已过期/为空）或质量明显更差都不覆盖旧条目；
+  /// 新旧主址不同且新结果无备选时，旧主址降为备选保留
+  /// （alternates 不丢）。旧条目已 stale/真死则正常替换。
   ///
   /// TTL 的过期扫描除频道直链外还看 [url] 与
   /// [CachedResolvedStream.sourceUrl] 本身：单流 HLS 占位
@@ -324,37 +439,177 @@ class ResolvedStreamCache {
       if (key.isEmpty) return;
       await _ensureLoaded();
       final now = _clock();
+      final nowMs = now.millisecondsSinceEpoch;
       final sourceUrl = result.sourceUrl.isNotEmpty ? result.sourceUrl : url;
       Duration? ttl;
+      var hardExpiry = false;
       if (result.channels.isNotEmpty) {
         final expiry = streamExpiryOf([
           ...result.channels,
           StreamChannel(name: '', url: url),
           if (sourceUrl != url) StreamChannel(name: '', url: sourceUrl),
         ]);
+        hardExpiry = expiry != null;
         ttl = _ttlFor(
           channelCount: result.channels.length,
           expiry: expiry,
           now: now,
         );
       }
-      final hadOld = _entries.remove(key) != null;
+      final old = _entries[key];
+      final oldFresh =
+          old != null && old.freshnessAt(nowMs) == CacheFreshness.fresh;
       if (ttl == null) {
-        if (hadOld) await _persist();
+        // 新结果不可缓存：旧条目还新鲜就留着（一次坏解析
+        // 不毁好缓存）；旧条目也已死才清掉。
+        if (old != null && !oldFresh && old.freshnessAt(nowMs) == null) {
+          _entries.remove(key);
+          await _persist();
+        }
         return;
       }
+      var channels =
+          result.channels.map(_sanitizedChannel).toList(growable: false);
+      var proven = false;
+      if (old != null && oldFresh) {
+        final oldScore = channelQualityScore(old.channels);
+        final newScore = channelQualityScore(channels);
+        if (old.proven && newScore < oldScore) {
+          // 已验证可播的好条目不被更差的新解析降级；
+          // 新主址若不同，补进旧条目备选（若备选为空）。
+          final merged = _withAlternate(old.channels, channels);
+          if (merged != null) {
+            _entries.remove(key);
+            _entries[key] = old.copyWith(channels: merged);
+            await _persist();
+          }
+          return;
+        }
+        proven = old.proven &&
+            channels.isNotEmpty &&
+            old.channels.isNotEmpty &&
+            channels.first.url == old.channels.first.url;
+        // alternates 合并：新结果无备选、旧主址不同 → 旧主址作备选
+        channels = _withAlternate(channels, old.channels) ?? channels;
+      }
+      _entries.remove(key);
       _entries[key] = _CacheEntry(
         key: key,
         sourceUrl: sourceUrl,
         diagnostics: result.diagnostics,
-        storedAtMs: now.millisecondsSinceEpoch,
+        storedAtMs: nowMs,
         expiresAtMs: now.add(ttl).millisecondsSinceEpoch,
-        channels: List<StreamChannel>.unmodifiable(
-            result.channels.map(_sanitizedChannel)),
+        hardExpiry: hardExpiry,
+        proven: proven,
+        channels: List<StreamChannel>.unmodifiable(channels),
       );
       _enforceCaps();
       await _persist();
     });
+  }
+
+  /// 把 [alternate] 的首频道主址补进 [base] 首频道的备选位
+  /// （base 备选为空且主址不同时）；无需合并返回 null。
+  List<StreamChannel>? _withAlternate(
+      List<StreamChannel> base, List<StreamChannel> alternate) {
+    if (base.isEmpty || alternate.isEmpty) return null;
+    final first = base.first;
+    final alt = alternate.first;
+    if (first.fallbackUrl.isNotEmpty ||
+        alt.url.isEmpty ||
+        alt.url == first.url) {
+      return null;
+    }
+    return List<StreamChannel>.unmodifiable([
+      StreamChannel(
+        name: first.name,
+        url: first.url,
+        group: first.group,
+        logo: first.logo,
+        tvgId: first.tvgId,
+        headers: first.headers,
+        audioUrl: first.audioUrl,
+        audioHeaders: first.audioHeaders,
+        fallbackUrl: alt.url,
+        fallbackAudioUrl: alt.audioUrl,
+      ),
+      ...base.skip(1),
+    ]);
+  }
+
+  /// 标记该链接的缓存条目已被真实播放证明可用（位置推进）。
+  /// proven 条目受失效保护；无签名过期的条目顺带续期
+  /// （播放成功证明直链此刻还活着）。
+  Future<void> markProven(String url) {
+    return _serialized(() async {
+      final key = normalizeCacheKey(url);
+      if (key.isEmpty) return;
+      await _ensureLoaded();
+      final entry = _entries[key];
+      if (entry == null) return;
+      final nowMs = _clock().millisecondsSinceEpoch;
+      var expiresAtMs = entry.expiresAtMs;
+      if (!entry.hardExpiry) {
+        final ttl = entry.channels.length >= kResolvedCachePlaylistThreshold
+            ? kResolvedCachePlaylistTtl
+            : kResolvedCacheDefaultTtl;
+        final extended = nowMs + ttl.inMilliseconds;
+        if (extended > expiresAtMs) expiresAtMs = extended;
+      }
+      if (entry.proven && entry.deadFailures == 0 &&
+          expiresAtMs == entry.expiresAtMs) {
+        return;
+      }
+      _entries.remove(key);
+      _entries[key] = entry.copyWith(
+          proven: true, deadFailures: 0, expiresAtMs: expiresAtMs);
+      await _persist();
+    });
+  }
+
+  /// 记录一次播放失败。瞬时错误（[streamDead] 为 false）
+  /// 绝不失效——网络/代理/解码问题与直链死活无关。
+  /// 直链明确已死（403/404/410）：未证明条目直接失效；
+  /// proven 条目容忍一次（403 常是出口 IP 临时被拒），
+  /// 连续第二次才失效。
+  Future<void> notePlaybackFailure(String url,
+      {required bool streamDead}) {
+    return _serialized(() async {
+      if (!streamDead) return;
+      final key = normalizeCacheKey(url);
+      if (key.isEmpty) return;
+      await _ensureLoaded();
+      final entry = _entries[key];
+      if (entry == null) return;
+      if (entry.proven && entry.deadFailures < 1) {
+        _entries.remove(key);
+        _entries[key] = entry.copyWith(deadFailures: entry.deadFailures + 1);
+        await _persist();
+        return;
+      }
+      _entries.remove(key);
+      await _persist();
+    });
+  }
+
+  final Map<String, Future<dynamic>> _inflight = {};
+
+  /// 同一链接并发解析去重：进行中的解析未完成时，后来的
+  /// 调用直接等同一结果，不重复打平台（双击/恢复路径与
+  /// 手动重试撞车时，后完成者覆盖先完成者的竞态也随之消失）。
+  Future<T> dedupe<T>(String url, Future<T> Function() loader) {
+    final key = normalizeCacheKey(url);
+    if (key.isEmpty) return loader();
+    final existing = _inflight[key];
+    if (existing != null) return existing as Future<T>;
+    final future = loader();
+    _inflight[key] = future;
+    future.then<void>((_) {
+      if (identical(_inflight[key], future)) _inflight.remove(key);
+    }, onError: (_) {
+      if (identical(_inflight[key], future)) _inflight.remove(key);
+    });
+    return future;
   }
 
   /// 移除一条（播放失败时调用，让下次重新解析）。
@@ -383,6 +638,8 @@ class ResolvedStreamCache {
   Future<int> entryCount() {
     return _serialized(() async {
       await _ensureLoaded();
+      final nowMs = _clock().millisecondsSinceEpoch;
+      _entries.removeWhere((_, e) => e.freshnessAt(nowMs) == null);
       return _entries.length;
     });
   }
@@ -411,7 +668,7 @@ class ResolvedStreamCache {
       final nowMs = _clock().millisecondsSinceEpoch;
       for (final raw in rawEntries) {
         final entry = _CacheEntry.tryFromJson(raw);
-        if (entry == null || entry.expiresAtMs <= nowMs) continue;
+        if (entry == null || entry.freshnessAt(nowMs) == null) continue;
         _entries.remove(entry.key);
         _entries[entry.key] = entry;
       }
@@ -492,6 +749,9 @@ class _CacheEntry {
     this.diagnostics = '',
     required this.storedAtMs,
     required this.expiresAtMs,
+    this.hardExpiry = false,
+    this.proven = false,
+    this.deadFailures = 0,
     required this.channels,
   });
 
@@ -500,7 +760,48 @@ class _CacheEntry {
   final String diagnostics;
   final int storedAtMs;
   final int expiresAtMs;
+
+  /// 到期时刻来自直链签名过期（真死）还是默认 TTL（可 stale 兜底）。
+  final bool hardExpiry;
+
+  /// 已被真实播放证明可用。
+  final bool proven;
+
+  /// proven 后连续「直链已死」失败次数（成功播放清零）。
+  final int deadFailures;
   final List<StreamChannel> channels;
+
+  /// 此刻新鲜度；null 表示真死/超宽限，应删除。
+  CacheFreshness? freshnessAt(int nowMs) {
+    if (nowMs < expiresAtMs) {
+      return expiresAtMs - nowMs <=
+              kResolvedCacheNearExpiryWindow.inMilliseconds
+          ? CacheFreshness.nearExpiry
+          : CacheFreshness.fresh;
+    }
+    if (hardExpiry) return null;
+    return nowMs - expiresAtMs <= kResolvedCacheStaleGrace.inMilliseconds
+        ? CacheFreshness.stale
+        : null;
+  }
+
+  _CacheEntry copyWith({
+    List<StreamChannel>? channels,
+    bool? proven,
+    int? deadFailures,
+    int? expiresAtMs,
+  }) =>
+      _CacheEntry(
+        key: key,
+        sourceUrl: sourceUrl,
+        diagnostics: diagnostics,
+        storedAtMs: storedAtMs,
+        expiresAtMs: expiresAtMs ?? this.expiresAtMs,
+        hardExpiry: hardExpiry,
+        proven: proven ?? this.proven,
+        deadFailures: deadFailures ?? this.deadFailures,
+        channels: channels ?? this.channels,
+      );
 
   Map<String, dynamic> toJson() => {
         'key': key,
@@ -508,6 +809,9 @@ class _CacheEntry {
         if (diagnostics.isNotEmpty) 'diagnostics': diagnostics,
         'storedAt': storedAtMs,
         'expiresAt': expiresAtMs,
+        if (hardExpiry) 'hardExpiry': true,
+        if (proven) 'proven': true,
+        if (deadFailures > 0) 'deadFailures': deadFailures,
         'channels': channels.map(_channelToJson).toList(),
       };
 
@@ -527,6 +831,7 @@ class _CacheEntry {
       channels.add(_sanitizedChannel(channel));
     }
     final storedAt = raw['storedAt'];
+    final dead = raw['deadFailures'];
     return _CacheEntry(
       key: key,
       diagnostics:
@@ -534,6 +839,9 @@ class _CacheEntry {
       sourceUrl: raw['sourceUrl'] is String ? raw['sourceUrl'] as String : '',
       storedAtMs: storedAt is num ? storedAt.toInt() : 0,
       expiresAtMs: expiresAt.toInt(),
+      hardExpiry: raw['hardExpiry'] == true,
+      proven: raw['proven'] == true,
+      deadFailures: dead is num ? dead.toInt() : 0,
       channels: List<StreamChannel>.unmodifiable(channels),
     );
   }
