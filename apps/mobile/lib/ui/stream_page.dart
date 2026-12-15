@@ -3973,7 +3973,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       ? '${S.tr('点选解析播放')}${c.durationSec > 0 ? ' · ${formatPlaybackTime(Duration(seconds: c.durationSec))}' : ''} · ${c.group}'
                       : c.group.isEmpty
                           ? S.tr('点一下播放，再用画面里的按钮控制')
-                          : c.group),
+                          : c.qualityLabel.isEmpty
+                              ? c.group
+                              : '${c.group} · ${c.qualityLabel}'),
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,

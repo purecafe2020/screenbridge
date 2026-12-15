@@ -311,4 +311,101 @@ void main() {
           'https://a.com/v.mp4?a=1&b=2');
     });
   });
+
+  group('quality tiers', () {
+    test('weibo mp4 height keys + stream_url_hd produce tiers high to low', () {
+      final wb = webSharePlatformFor('https://weibo.com/1/a')!;
+      final v = extractWebShareVideo(
+        page('{"stream_url":"https://f.video.weibocdn.com/low.mp4",'
+            '"mp4_720p_mp4":"https://f.video.weibocdn.com/mid.mp4",'
+            '"mp4_1080p_mp4":"https://f.video.weibocdn.com/high.mp4"}'),
+        wb,
+      );
+      expect(v!.tiers.map((t) => t.label), ['1080p', '720p']);
+      expect(v.tiers.first.url, contains('high.mp4'));
+      expect(v.candidates.first, contains('high.mp4'));
+    });
+
+    test('facebook hd/sd keys produce HD/SD tiers, hd first', () {
+      final p = webSharePlatformFor('https://www.facebook.com/watch/?v=1')!;
+      final v = extractWebShareVideo(
+        page('{"playable_url":"https://scontent.fbcdn.net/sd.mp4",'
+            '"playable_url_quality_hd":"https://scontent.fbcdn.net/hd.mp4"}'),
+        p,
+      );
+      expect(v!.tiers.map((t) => t.label), ['HD']);
+      // playable_url 无档位语义，不冒充 SD 档
+    });
+
+    test('x variants same content identity produce tiers', () {
+      final p = webSharePlatformFor('https://x.com/u/status/1')!;
+      final v = extractWebShareVideo(
+        page(
+            '"variants":[{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/632000/360.mp4"},'
+            '{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/2176000/720.mp4"}]'),
+        p,
+      );
+      expect(v!.tiers.map((t) => t.label), ['720p', '360p']);
+    });
+
+    test('recommended other video does not become a tier', () {
+      final p = webSharePlatformFor('https://x.com/u/status/1')!;
+      final v = extractWebShareVideo(
+        page(
+            '"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/2176000/720.mp4" '
+            '"https://video.twimg.com/ext_tw_video/999/pu/vid/avc1/5000000/1080.mp4"'),
+        p,
+      );
+      // 1080 是另一个视频（身份不同、非明确档位键），不收
+      expect(v!.tiers.map((t) => t.label), isNot(contains('1080p')));
+    });
+
+    test('rendition label objects produce tiers', () {
+      final p = webSharePlatformFor('https://www.ixigua.com/123')!;
+      final v = extractWebShareVideo(
+        page(
+            '{"renditions":[{"label":"720p","url":"https://cdn.example.com/a720.mp4"},'
+            '{"label":"480p","url":"https://cdn.example.com/a480.mp4"}]}'),
+        p,
+      );
+      expect(v!.tiers.map((t) => t.label), ['720p', '480p']);
+    });
+
+    test('single unlabeled candidate has no fake tiers', () {
+      final wb = webSharePlatformFor('https://weibo.com/1/a')!;
+      final v = extractWebShareVideo(
+        page('{"stream_url":"https://f.video.weibocdn.com/a.mp4"}'),
+        wb,
+      );
+      expect(v!.tiers, isEmpty);
+    });
+
+    test('reddit silent DASH heights are not tiers', () {
+      final p = webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')!;
+      final v = extractWebShareVideo(
+        page(
+            '<meta property="og:video" content="https://v.redd.it/abc/DASH_720.mp4">'
+            '"https://v.redd.it/abc/DASH_480.mp4"'),
+        p,
+      );
+      expect(v!.tiers, isEmpty);
+    });
+
+    test('qualityTierForCandidate and identity helpers', () {
+      expect(
+          qualityTierForCandidate('https://e/v.mp4', labelHint: 'mp4_720p_mp4')
+              ?.label,
+          '720p');
+      expect(
+          qualityTierForCandidate('https://e/v.mp4', labelHint: 'stream_url_hd')
+              ?.label,
+          'HD');
+      expect(qualityTierForCandidate('https://e/plain.mp4'), isNull);
+      expect(
+          webShareContentIdentity(
+              'https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/632000/360.mp4'),
+          webShareContentIdentity(
+              'https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/2176000/720.mp4'));
+    });
+  });
 }

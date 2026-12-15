@@ -133,20 +133,50 @@ class WebShareResolver implements StreamResolver {
         if (hls != null && await _isReachable(hls, platform)) {
           chosen = hls;
         }
+        final name = video.title.isNotEmpty
+            ? video.title
+            : S.tr('{p}视频', {'p': S.tr(platform.displayName)});
+        final headers = {
+          'Referer': platform.referer,
+          'User-Agent': ua,
+        };
+        // 多档清晰度：同组多频道（qualityLabel），默认最高档
+        // 在前，播放器清晰度菜单可切并保留进度。档位只收
+        // 明确绑定同一内容的候选（见 webShareQualityTiers），
+        // 推荐位候选不冒充档位；只有一档时单频道如实呈现，
+        // 不假装可选。Reddit 派生 HLS 时档位是无声 DASH，
+        // 不出档位频道。
+        final tiers = chosen == ordered.first ? video.tiers : const [];
+        if (tiers.length >= 2) {
+          return ResolvedStream(
+            channels: [
+              for (var i = 0; i < tiers.length; i++)
+                StreamChannel(
+                  name: name,
+                  url: tiers[i].url,
+                  group: S.tr(platform.displayName),
+                  headers: headers,
+                  fallbackUrl:
+                      i == 0 && fallback != tiers[i].url ? fallback : '',
+                  durationSec: video.durationSec,
+                  qualityLabel: tiers[i].label,
+                ),
+            ],
+            sourceUrl: target,
+          );
+        }
         return ResolvedStream(
           channels: [
             StreamChannel(
-              name: video.title.isNotEmpty
-                  ? video.title
-                  : S.tr('{p}视频', {'p': S.tr(platform.displayName)}),
+              name: name,
               url: chosen,
               group: S.tr(platform.displayName),
-              headers: {
-                'Referer': platform.referer,
-                'User-Agent': ua,
-              },
+              headers: headers,
               fallbackUrl: chosen == ordered.first ? fallback : '',
               durationSec: video.durationSec,
+              qualityLabel: tiers.length == 1 && tiers.first.url == chosen
+                  ? tiers.first.label
+                  : '',
             ),
           ],
           sourceUrl: target,
@@ -490,13 +520,34 @@ String? guideOnlyPlatformFor(String url) {
   return null;
 }
 
+/// 一档清晰度（纯数据）：同一内容的某个档位地址。
+class WebShareQualityTier {
+  const WebShareQualityTier(
+      {required this.url, required this.label, required this.score});
+  final String url;
+
+  /// 档位标签：1080p / 720p / HD / SD / 超清 等。
+  final String label;
+
+  /// 排序分（越大越清晰）：高度优先，HD/SD 按等效高度。
+  final int score;
+}
+
 class WebShareVideo {
   const WebShareVideo(
-      {required this.candidates, this.title = '', this.durationSec = 0});
+      {required this.candidates,
+      this.title = '',
+      this.durationSec = 0,
+      this.tiers = const []});
 
   /// 按偏好排序的候选播放地址（高清键在前）。
   final List<String> candidates;
   final String title;
+
+  /// 清晰度档位（高→低，绑定同一内容才收，见
+  /// webShareQualityTiers）；不足两档时可能只有一档或为空，
+  /// 调用方只有一档就单频道如实呈现，不假装可选。
+  final List<WebShareQualityTier> tiers;
 
   /// 页面声明的目标时长（秒，0=未知）：预览流识别用——
   /// 实际可播时长远小于目标即疑似只抓到预览片段。
@@ -589,14 +640,13 @@ Future<String?> resolveFacebookShareUrl(String url) async {
   if (!url.contains('/share/') && !url.contains('fb.watch')) return null;
   final client = HttpClient();
   try {
-    final req = await client.getUrl(Uri.parse(url))
-        .timeout(const Duration(seconds: 8));
+    final req =
+        await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 8));
     req.followRedirects = false;
     req.headers.set('User-Agent', WebShareResolver.desktopUa);
     final res = await req.close().timeout(const Duration(seconds: 8));
     await res.drain<void>().catchError((_) {});
-    return facebookCanonicalFromLocation(
-        res.headers.value('location'));
+    return facebookCanonicalFromLocation(res.headers.value('location'));
   } catch (_) {
     return null;
   } finally {
@@ -669,6 +719,7 @@ const webShareVideoKeys = <String>[
   'masterUrl',
   'mp4Url',
   'mp4_hd_url',
+  'stream_url_hd',
   'stream_url',
   'play_url',
   'video_play_url',
@@ -704,28 +755,75 @@ abstract final class WebShareSourceRank {
 WebShareVideo? extractWebShareVideo(
     WebPageData page, WebSharePlatform platform) {
   final texts = [page.html, ...page.globals.values];
-  // url -> (最高来源档位, 首次出现序号)
-  final found = <String, ({int rank, int index})>{};
+  // url -> 候选元数据（最高来源档位、首次出现序号、清晰度标签）
+  final found = <String, _WebShareCandidate>{};
   var sequence = 0;
-  void add(String? raw, int rank) {
+  void add(String? raw, int rank,
+      {String labelHint = '', bool explicitQuality = false}) {
     if (raw == null) return;
     final url = unescapeWebUrl(raw);
     if (!isPlayableMediaUrl(url)) return;
+    final tier = qualityTierForCandidate(url, labelHint: labelHint);
     final existing = found[url];
     if (existing == null) {
-      found[url] = (rank: rank, index: sequence++);
-    } else if (rank > existing.rank) {
-      found[url] = (rank: rank, index: existing.index);
+      found[url] = _WebShareCandidate(
+        url: url,
+        rank: rank,
+        index: sequence++,
+        label: tier?.label ?? '',
+        qualityScore: tier?.score ?? 0,
+        explicitQuality: explicitQuality,
+      );
+    } else {
+      if (rank > existing.rank) existing.rank = rank;
+      if (existing.label.isEmpty && tier != null) {
+        existing.label = tier.label;
+        existing.qualityScore = tier.score;
+      }
+      if (explicitQuality) existing.explicitQuality = true;
     }
   }
 
-  // 1) 平台 JSON 键（键序即高清优先，档位随键序递减）
+  // 1) 平台 JSON 键（键序即高清优先，档位随键序递减）。
+  // 键名本身带档位语义（hd/sd/stream_url_hd 等）时作为
+  // 明确档位收录；同一档位只取首次出现（目标内容通常在
+  // 页面数据靠前，推荐位同档不覆盖，防冒充）。
   for (var i = 0; i < webShareVideoKeys.length; i++) {
-    final re = RegExp('"${webShareVideoKeys[i]}"\\s*:\\s*"([^"]+)"');
+    final key = webShareVideoKeys[i];
+    final re = RegExp('"$key"\\s*:\\s*"([^"]+)"');
+    final explicit = isExplicitQualityKey(key);
     for (final text in texts) {
       for (final m in re.allMatches(text)) {
-        add(m.group(1), WebShareSourceRank.jsonKey(i));
+        add(m.group(1), WebShareSourceRank.jsonKey(i),
+            labelHint: key, explicitQuality: explicit);
       }
+    }
+  }
+  // 1b) 带高度的档位键（微博 mp4_720p_mp4 / mp4_1080p_mp4
+  // 等形态）：键名即档位，明确收录。
+  final heightKeyRe = RegExp(
+      r'"(mp4_(\d{3,4})p_mp4|(\d{3,4})p_url|url_(\d{3,4})p)"\s*:\s*"([^"]+)"');
+  for (final text in texts) {
+    for (final m in heightKeyRe.allMatches(text)) {
+      add(m.group(5), WebShareSourceRank.jsonKey(2),
+          labelHint: m.group(1) ?? '', explicitQuality: true);
+    }
+  }
+  // 1c) rendition 对象：label/quality/height 与 url 同对象
+  // （西瓜/头条/小红书等档位数组形态）。只在同一 JSON
+  // 对象窗口内配对，不跨对象乱配。
+  final renditionRe = RegExp(
+      r'"(?:label|quality|quality_label|definition|gear_name)"\s*:\s*"?([^",}]{1,12})"?[^{}]{0,240}?"url"\s*:\s*"([^"]+)"');
+  final heightObjRe =
+      RegExp(r'"height"\s*:\s*(\d{3,4})[^{}]{0,240}?"url"\s*:\s*"([^"]+)"');
+  for (final text in texts) {
+    for (final m in renditionRe.allMatches(text)) {
+      add(m.group(2), WebShareSourceRank.jsonKey(4),
+          labelHint: m.group(1) ?? '', explicitQuality: true);
+    }
+    for (final m in heightObjRe.allMatches(text)) {
+      add(m.group(2), WebShareSourceRank.jsonKey(4),
+          labelHint: '${m.group(1)}p', explicitQuality: true);
     }
   }
   // 2) og:video / twitter:player:stream meta
@@ -764,17 +862,157 @@ WebShareVideo? extractWebShareVideo(
   }
 
   if (found.isEmpty) return null;
-  final entries = found.entries.toList()
+  final entries = found.values.toList()
     ..sort((a, b) {
-      final byScore = webShareCandidateScore(b.key, sourceRank: b.value.rank)
-          .compareTo(webShareCandidateScore(a.key, sourceRank: a.value.rank));
-      return byScore != 0 ? byScore : a.value.index.compareTo(b.value.index);
+      // 单文件 > 来源档位 > 明确清晰度 > URL 画质猜测 > 先出现。
+      // 清晰度必须参与排序：微博 mp4_1080p_mp4 的地址本身
+      // 不带高度数字，只靠 URL 分会排在 720p 后面（实测低清）。
+      final fileA = isHlsUrl(a.url) ? 0 : 1;
+      final fileB = isHlsUrl(b.url) ? 0 : 1;
+      if (fileA != fileB) return fileB.compareTo(fileA);
+      if (a.rank != b.rank) return b.rank.compareTo(a.rank);
+      if (a.qualityScore != b.qualityScore) {
+        return b.qualityScore.compareTo(a.qualityScore);
+      }
+      final byMedia = mediaUrlScore(b.url).compareTo(mediaUrlScore(a.url));
+      return byMedia != 0 ? byMedia : a.index.compareTo(b.index);
     });
   return WebShareVideo(
-    candidates: [for (final e in entries) e.key],
+    candidates: [for (final e in entries) e.url],
     title: extractWebShareTitle(page),
     durationSec: extractWebShareDurationSec(page),
+    tiers: _webShareQualityTiers(entries),
   );
+}
+
+class _WebShareCandidate {
+  _WebShareCandidate({
+    required this.url,
+    required this.rank,
+    required this.index,
+    this.label = '',
+    this.qualityScore = 0,
+    this.explicitQuality = false,
+  });
+  final String url;
+  int rank;
+  final int index;
+  String label;
+  int qualityScore;
+
+  /// 来源键/对象明确声明了档位（hd 键、mp4_720p_mp4、
+  /// rendition label 等），可信度高于从 URL 猜高度。
+  bool explicitQuality;
+}
+
+/// 键名是否明确声明档位（纯函数）。
+bool isExplicitQualityKey(String key) {
+  final k = key.toLowerCase();
+  return k.contains('_hd') ||
+      k.contains('hd_') ||
+      k.contains('_sd') ||
+      k.contains('sd_') ||
+      k.contains('quality_hd') ||
+      RegExp(r'\d{3,4}p').hasMatch(k);
+}
+
+/// 从候选地址/来源键推断清晰度档位（纯函数）：高度数字
+/// 优先（720p 等），其次超清/高清/标清/流畅与 HD/SD。
+/// 推不出返回 null——只有一档或未知时如实不假装。
+WebShareQualityTier? qualityTierForCandidate(String url,
+    {String labelHint = ''}) {
+  final hint = labelHint.trim();
+  final heightRe = RegExp(r'(2160|1440|1080|720|540|480|360|270|240)');
+  // 键名/标签里的高度最可信；URL 里只认带边界的高度
+  // （/720/、_720p、DASH_720、-720. 等），防随机数字误判。
+  final hintHeight = heightRe.firstMatch(hint)?.group(1);
+  if (hintHeight != null) {
+    final h = int.parse(hintHeight);
+    return WebShareQualityTier(url: url, label: '${h}p', score: h);
+  }
+  const named = <String, (String, int)>{
+    '超清': ('超清', 1080),
+    '高清': ('高清', 720),
+    '标清': ('标清', 480),
+    '流畅': ('流畅', 360),
+    '1080': ('1080p', 1080),
+  };
+  for (final e in named.entries) {
+    if (hint.contains(e.key)) {
+      return WebShareQualityTier(
+          url: url, label: e.value.$1, score: e.value.$2);
+    }
+  }
+  final hintLower = hint.toLowerCase();
+  if (hintLower.contains('hd')) {
+    return WebShareQualityTier(url: url, label: 'HD', score: 1080);
+  }
+  if (hintLower.contains('sd')) {
+    return WebShareQualityTier(url: url, label: 'SD', score: 480);
+  }
+  final path = Uri.tryParse(url)?.path ?? url;
+  final urlHeight = RegExp(
+          r'(?:^|[/_\-.])(2160|1440|1080|720|540|480|360|270|240)(?:p)?(?:[/_\-.]|$)')
+      .firstMatch(path)
+      ?.group(1);
+  if (urlHeight != null) {
+    final h = int.parse(urlHeight);
+    return WebShareQualityTier(url: url, label: '${h}p', score: h);
+  }
+  return null;
+}
+
+/// 内容身份归一（纯函数）：抹掉路径里的高度/码率/hd/sd
+/// 档位标记，同一视频的不同档位应归一到同一身份；
+/// 不同视频（推荐位）身份不同，不会互相冒充档位。
+String webShareContentIdentity(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return url;
+  var path = uri.path.toLowerCase();
+  path = path
+      .replaceAll(RegExp(r'/(?:avc1|h264)/\d+/'), '/vid/')
+      .replaceAll(RegExp(r'(2160|1440|1080|720|540|480|360|270|240)p?'), '#')
+      .replaceAll(RegExp(r'(?<![a-z])(hd|sd)(?![a-z])'), '#');
+  return '${uri.host.toLowerCase()}$path';
+}
+
+/// 清晰度档位收录（纯函数）：只收绑定同一内容的档位——
+/// 明确声明档位的候选（hd 键/rendition，同一档位只取
+/// 首次出现，推荐位同档不覆盖）或与首选候选内容身份
+/// 相同、仅档位标记不同的候选（X 变体等）。无声分离
+/// 画面流（DASH_720 等）不收，免得档位播出无声文件。
+/// 结果高→低排序，封顶 6 档。
+List<WebShareQualityTier> _webShareQualityTiers(
+    List<_WebShareCandidate> entries) {
+  if (entries.isEmpty) return const [];
+  // 锚点身份：最高来源档位中最早出现的候选（目标内容通常
+  // 在页面数据靠前）。不能用排序后的首选作锚——推荐位
+  // 高清候选会靠画质分抢到首选，再把自己认成目标档位。
+  final anchor = entries.reduce((a, b) =>
+      b.rank > a.rank || (b.rank == a.rank && b.index < a.index) ? b : a);
+  final topIdentity = webShareContentIdentity(anchor.url);
+  final byLabel = <String, _WebShareCandidate>{};
+  for (final e in entries) {
+    if (e.label.isEmpty || e.qualityScore <= 0) continue;
+    if (isHlsUrl(e.url)) continue; // 清单自带自适应，不作固定档
+    final lower = e.url.toLowerCase();
+    if (lower.contains('dash_') || lower.contains('/dash/')) continue;
+    final bound =
+        e.explicitQuality || webShareContentIdentity(e.url) == topIdentity;
+    if (!bound) continue;
+    final existing = byLabel[e.label];
+    // 同档只取首次出现：目标内容在页面数据里靠前，
+    // 后面的同档多半是推荐位，不覆盖。
+    if (existing == null || e.index < existing.index) {
+      byLabel[e.label] = e;
+    }
+  }
+  final tiers = byLabel.values
+      .map((e) => WebShareQualityTier(
+          url: e.url, label: e.label, score: e.qualityScore))
+      .toList()
+    ..sort((a, b) => b.score.compareTo(a.score));
+  return tiers.take(6).toList();
 }
 
 String? _metaContent(String html, String key) {
@@ -814,7 +1052,9 @@ bool isPlayableMediaUrl(String url) {
     return false;
   }
   final path = u.split('?').first;
-  if (path.endsWith('.mp4') || path.endsWith('.m3u8') || path.endsWith('.mpd')) {
+  if (path.endsWith('.mp4') ||
+      path.endsWith('.m3u8') ||
+      path.endsWith('.mpd')) {
     return true;
   }
   if (u.contains('.mp4?') || u.contains('.m3u8?') || u.contains('.mpd?')) {
