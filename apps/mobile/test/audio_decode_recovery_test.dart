@@ -98,12 +98,16 @@ void main() {
     var paramPartial200 = false;
     var failFirstChunkOnce = false;
     var truncateChunkOnce = false;
+    var emptyChunkOnce = false;
+    var misalignChunkOnce = false;
 
     setUp(() async {
       data = List.generate(10000, (i) => i % 251);
       paramPartial200 = false;
       failFirstChunkOnce = false;
       truncateChunkOnce = false;
+      emptyChunkOnce = false;
+      misalignChunkOnce = false;
       upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       upstream.listen((req) async {
         final rangeParam = req.uri.queryParameters['range'];
@@ -147,6 +151,28 @@ void main() {
           req.response.statusCode = 416;
           req.response.headers
               .set('Content-Range', 'bytes */${data.length}');
+          await req.response.close();
+          return;
+        }
+        if (emptyChunkOnce && start > 0) {
+          emptyChunkOnce = false;
+          // 206 却回空体干净 EOF：旧逻辑直接截断响应
+          req.response.statusCode = 206;
+          req.response.headers
+              .set('Content-Range', 'bytes $start-$e/${data.length}');
+          req.response.headers.contentLength = 0;
+          await req.response.close();
+          return;
+        }
+        if (misalignChunkOnce && start > 0) {
+          misalignChunkOnce = false;
+          // 206 却从 0 起：错位字节拼进音轨必解码错误
+          final body0 = data.sublist(0, e - start + 1);
+          req.response.statusCode = 206;
+          req.response.headers.set(
+              'Content-Range', 'bytes 0-${body0.length - 1}/${data.length}');
+          req.response.headers.contentLength = body0.length;
+          req.response.add(body0);
           await req.response.close();
           return;
         }
@@ -211,6 +237,16 @@ void main() {
 
     test('上游中途断流续拉补齐', () async {
       truncateChunkOnce = true;
+      expect(await fetchViaProxy(range: 'bytes=0-'), data);
+    });
+
+    test('上游空块 EOF 同位置重拉不截断', () async {
+      emptyChunkOnce = true;
+      expect(await fetchViaProxy(range: 'bytes=0-'), data);
+    });
+
+    test('上游 206 错位区间丢弃重拉不拼错位字节', () async {
+      misalignChunkOnce = true;
       expect(await fetchViaProxy(range: 'bytes=0-'), data);
     });
   });

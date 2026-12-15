@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -450,15 +449,22 @@ class StreamPlayer {
     if (platform is! NativePlayer) return false;
     final u = audioUrl.trim();
     try {
-      // 用列表形态 audio-files + 长度前缀转义整表替换。
-      // 单数 audio-file 是 audio-files-append 的别名（mpv
-      // 手册 List Options）：写入是追加、回读拿不到原值，
-      // 真机恒报 readback mismatch，预置明明已挂载却判
-      // 失败，audio-add 阶梯再挂第二份同一音轨，双轨
-      // 竞争解码中途报 Error decoding audio（2026-12-15
-      // IOS 配对播 80 秒）。长度前缀转义防逗号切碎地址
-      // （旧真机 Can not open external file）。
-      await platform.setProperty('audio-files', audioFilesPropertyValue(u));
+      // 用 change-list 命令清表 + append 原始地址。mpv 手册
+      // List Options：列表选项运行时用 change-list 改，
+      // append 接受单个未转义元素（分隔符不解析、原样
+      // 入表）；audio-file/audio-files-append 是 CLI/配置
+      // 别名，不是可写属性形态。
+      // 旧做法 setProperty('audio-files', '%<字节长>%<url>')
+      // 把命令行/子选项的长度前缀转义用到了属性接口上，
+      // mpv 属性写入不走那层解析，整串被当文件名存入
+      // （回读 contains 仍命中、误报 preset ok），初始
+      // 播放靠 audio-add 阶梯挂上真音轨，解码错误自动
+      // 恢复重开时 mpv 真去打开 '%41%http://127.0.0.1…'
+      // 报 Invalid argument / Can not open external file，
+      // 恢复必败（2026-12-15 Windows 真机日志）。
+      for (final cmd in audioFilesPresetCommands(u)) {
+        await platform.command(cmd);
+      }
       if (u.isEmpty) {
         lastAudioPresetDiagnostic = 'audio-files cleared';
         return false;
@@ -467,7 +473,10 @@ class StreamPlayer {
       // 不能假装预置成功，须落到 audio-add 阶梯）。
       try {
         final back = await platform.getProperty('audio-files');
-        final ok = back.contains(u);
+        // 含原地址且不是 %<长度>% 前缀的坏文件名形态才算
+        // 预置成功（旧 bug 回读 contains 命中却存的是坏名）。
+        final ok = back.contains(u) &&
+            !RegExp(r'%\d+%' + RegExp.escape(u)).hasMatch(back);
         lastAudioPresetDiagnostic =
             ok ? 'audio-files preset ok' : 'audio-files preset readback mismatch';
         return ok;
@@ -1031,15 +1040,19 @@ Map<String, String> playbackHwdecProperties(
         PlaybackOptionOverrides overrides) =>
     {'hwdec': overrides.hwdecOff == true ? 'no' : 'auto-safe'};
 
-/// audio-files 属性值（纯函数）：mpv 列表选项的字符串形态，
-/// 元素内逗号/分号/反斜杠需转义；空地址返回空串（清除
-/// 上一频道的外挂音轨，列表选项空=无外挂，语义安全）。
-String audioFilesPropertyValue(String audioUrl) {
+/// audio-files 预置命令序列（纯函数）：先 clr 清掉上一
+/// 频道的外挂音轨，再 append 本次地址。append 是单元素
+/// 未转义追加（mpv 手册 List Options），地址里的逗号/
+/// 分号/冒号都原样入表，绝不能再加 %<字节长>% 长度
+/// 前缀——那是命令行子选项转义，属性/命令接口不解析，
+/// 整串会被当文件名（2026-12-15 真机恢复重开失败）。
+/// 空地址只清表。
+List<List<String>> audioFilesPresetCommands(String audioUrl) {
   final u = audioUrl.trim();
-  if (u.isEmpty) return '';
-  // mpv 列表选项的官方转义是 %<字节长>%<原文> 长度前缀；
-  // 反斜杠转义 mpv 不认，含逗号的地址会被切碎。
-  return '%${utf8.encode(u).length}%$u';
+  return [
+    ['change-list', 'audio-files', 'clr'],
+    if (u.isNotEmpty) ['change-list', 'audio-files', 'append', u],
+  ];
 }
 
 /// 是否外挂音轨类错误（纯函数）：已在播时这类错误只说明
@@ -1049,7 +1062,25 @@ bool isExternalAudioError(String error) {
   return e.contains('can not open external file') ||
       e.contains('cannot open external file') ||
       e.contains('audio-add') ||
-      e.contains('external-audio');
+      e.contains('external-audio') ||
+      isEmptyExternalFileError(error);
+}
+
+/// 是否空外部文件名错误（纯函数）：旧清表写法
+/// setProperty('audio-files','') 被 mpv 当一个空文件名
+/// 元素打开，报 Cannot open file '': Invalid argument /
+/// Failed to open .（2026-12-15 抖音真机：播放正常却
+/// 报播放失败）。这类错误不代表声音有问题，UI 连声音
+/// 警告都不该报。清表已改 change-list clr 不再产生
+/// 空元素，此判定作残留/旧状态兜底。
+bool isEmptyExternalFileError(String error) {
+  final e = error.trim().toLowerCase();
+  return e.contains("cannot open file ''") ||
+      e.contains('cannot open file ""') ||
+      e == 'failed to open .' ||
+      e == 'failed to open' ||
+      e.contains('can not open external file .') ||
+      e.contains('cannot open external file .');
 }
 
 /// 是否音频解码错误（纯函数）：合流音轨中途截断/坏帧时

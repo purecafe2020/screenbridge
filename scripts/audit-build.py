@@ -458,7 +458,9 @@ def audit_stream_player():
     )
     check(
         "stream_player: external audio preset via audio-files before open",
-        "setProperty('audio-files', audioFilesPropertyValue(u))" in text
+        "audioFilesPresetCommands(u)" in text
+        and "'change-list', 'audio-files', 'append', u" in text
+        and "audioFilesPropertyValue" not in text
         and "getProperty('audio-files')" in text
         and text.find("_applyAudioFilesProperty(playAudioUrl)")
         < text.find("player.open(")
@@ -569,8 +571,10 @@ def audit_features_20261215():
     # Audio decode mid-playback (2026-12-15): range proxy must
     # distinguish partial-200 (range param) from full-file 200
     # and resume after upstream truncation; audio preset must
-    # use list-form audio-files (singular is append alias, its
-    # readback mismatch caused duplicate external-audio mount);
+    # preset via change-list clr+append raw URL (length-prefix
+    # escaping via property stored a bogus %len% filename and
+    # broke decode-error recovery reopen; empty-string clear
+    # stored an empty filename element);
     # VOD decode errors recover by reopen+seek, capped.
     check("youtube: range proxy partial-200 + resume present",
           has("range_proxy.dart", "upstreamSkipBytes")
@@ -587,7 +591,8 @@ def audit_features_20261215():
           and "dedupe" in page
           and "ResolvedStreamCache.instance.invalidate" not in page)
     check("youtube: audio-files list preset + decode recovery",
-          has("stream_player.dart", "audioFilesPropertyValue(u)")
+          has("stream_player.dart", "audioFilesPresetCommands(u)")
+          and has("stream_player.dart", "isEmptyExternalFileError")
           and has("stream_player.dart", "shouldRecoverAudioDecode")
           and "setProperty('audio-file'" not in read(STREAM_PLAYER))
     # Local Windows build on VS18/MSVC 14.52 (2026-12-15):

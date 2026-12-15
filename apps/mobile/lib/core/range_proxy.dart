@@ -171,6 +171,14 @@ int upstreamSkipBytes({
   return contentLength <= chunkEnd - cursor + 1 ? 0 : cursor;
 }
 
+/// Content-Range 头的起始偏移（纯函数）：`bytes s-e/total`
+/// 返回 s，缺失/畸形/`bytes */total` 返回 null。
+int? contentRangeStart(String? header) {
+  if (header == null) return null;
+  final m = RegExp(r'^bytes (\d+)-').firstMatch(header.trim());
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
 class _Entry {
   _Entry(this.url, this.headers, this.proxyUrl);
   final String url;
@@ -226,7 +234,12 @@ class BoundedRangeProxy {
   HttpClient _upstreamClient(_Entry entry) {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..idleTimeout = upstreamIdleTimeout;
+      ..idleTimeout = upstreamIdleTimeout
+      // Range 字节数学（skip/want/Content-Length）按原始
+      // 字节算：Dart 默认自动 gzip 解压会让响应体字节数
+      // 与 Content-Length 脱钩，错位截断。媒体流本已压缩，
+      // 关掉自动解压零损失。
+      ..autoUncompress = false;
     // 显式 findProxy：决策直连时必须写 DIRECT，否则全局
     // HttpOverrides 会按自己的决策再套一层系统代理，
     // 与 mpv 出口不一致（P1）。畸形代理地址同样 DIRECT。
@@ -359,6 +372,18 @@ class BoundedRangeProxy {
         return;
       }
       if (res == null) return;
+      // 206 必须从 cursor 起：上游若回了错位区间（忽略
+      // Range 起点却报 206），照单全收会把错位字节拼进
+      // 音轨，解码器中途报 Error decoding audio。错位块
+      // 整块丢弃、同位置重拉，封顶后收尾。
+      final crStart = res.statusCode == 206
+          ? contentRangeStart(res.headers.value('content-range'))
+          : null;
+      if (crStart != null && crStart != cursor) {
+        await res.drain<void>().catchError((_) {});
+        if (++consecutiveFailures > 3) return;
+        continue;
+      }
       final total = _totalOf(res);
       // 200 形态区分（整文件 vs 参数形态部分响应）见
       // upstreamSkipBytes：误判跳读会截断音轨。
@@ -444,7 +469,6 @@ class BoundedRangeProxy {
           },
         ),
       );
-      var streamFailed = false;
       try {
         // 手动转发而非 addStream：addStream 遇上游错误会
         // 直接关闭响应，续拉补齐无从谈起；手动 add 保持
@@ -457,8 +481,8 @@ class BoundedRangeProxy {
         // 上游中途断流/空闲超时：已声明 Content-Length 的
         // 响应若就此关闭，mpv 拿到截断文件报解码错误。
         // 从已发位置续拉下一块补齐（次数封顶），而不是
-        // 把截断流交给解码器。
-        streamFailed = true;
+        // 把截断流交给解码器。sent 决定续拉位置，空块
+        // 由下面 sent==0 分支封顶重试。
       }
       final next = cursor + sent;
       if (endWanted != null && next > endWanted) return;
@@ -467,9 +491,12 @@ class BoundedRangeProxy {
         return;
       }
       if (sent == 0) {
-        // 一块都没发出去：首块失败已在上面按状态码呈现；
-        // 中途整块失败重试封顶后收尾。
-        if (!streamFailed || ++consecutiveFailures > 3) return;
+        // 一块都没发出去（断流或上游回空体干净 EOF）：
+        // 同位置重拉封顶 3 次。旧逻辑空体 EOF 直接收尾，
+        // 已声明 Content-Length 的响应被截断，mpv 拿到
+        // 半截音轨报解码错误。真 EOF 时重拉会拿到 416
+        // 走非首块状态码路径收尾，不会死循环。
+        if (++consecutiveFailures > 3) return;
       } else {
         consecutiveFailures = 0;
       }

@@ -1368,6 +1368,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
       // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
       // 位置继续推进时自动清除（见位置监听）。
+      if (isEmptyExternalFileError(error)) {
+        // 空外部文件名是清表残留的假错误，声音本身没事：
+        // 只留诊断，不报警告、不覆盖正在播放状态。
+        return;
+      }
       if (isExternalAudioError(error) || isAudioDecodeError(error)) {
         // 画面在播但声音轨报错：常驻警告，不能静默无声。
         // 解码错误由播放器自动恢复重开（stallStatus 呈现

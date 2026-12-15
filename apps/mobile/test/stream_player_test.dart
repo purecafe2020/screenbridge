@@ -194,12 +194,34 @@ void main() {
           'no');
       expect(playbackHwdecProperties(const PlaybackOptionOverrides())['hwdec'],
           'auto-safe');
-      expect(audioFilesPropertyValue(''), '');
-      // mpv 列表转义是 %<字节长>% 长度前缀，反斜杠不认
-      expect(audioFilesPropertyValue('https://e/a.m4a?x=1'),
-          '%19%https://e/a.m4a?x=1');
-      expect(audioFilesPropertyValue('https://e/a,b;c'),
-          '%15%https://e/a,b;c');
+      // 预置走 change-list clr+append 原始地址：append 单
+      // 元素不转义，绝不能加 %<字节长>% 前缀（属性/命令
+      // 接口不解析，整串变坏文件名，2026-12-15 真机回归）
+      expect(audioFilesPresetCommands(''), [
+        ['change-list', 'audio-files', 'clr'],
+      ]);
+      expect(
+          audioFilesPresetCommands('http://127.0.0.1:34512/1797312785171689-3'),
+          [
+            ['change-list', 'audio-files', 'clr'],
+            [
+              'change-list',
+              'audio-files',
+              'append',
+              'http://127.0.0.1:34512/1797312785171689-3'
+            ],
+          ]);
+      // 含逗号/分号的地址也原样单元素追加，不切碎不转义
+      expect(audioFilesPresetCommands('https://e/a,b;c').last.last,
+          'https://e/a,b;c');
+      // 空外部文件名假错误（抖音真机：播放正常报失败）
+      expect(isEmptyExternalFileError("Cannot open file '': Invalid argument"),
+          isTrue);
+      expect(isEmptyExternalFileError('Failed to open .'), isTrue);
+      expect(isEmptyExternalFileError('Can not open external file .'), isTrue);
+      expect(isEmptyExternalFileError('Failed to open https://e/a.m4a'), isFalse);
+      expect(
+          isExternalAudioError("Cannot open file '': Invalid argument"), isTrue);
       expect(isExternalAudioError('Can not open external file.'), isTrue);
       expect(isExternalAudioError('error running command audio-add'), isTrue);
       expect(isExternalAudioError('HTTP error 403'), isFalse);
