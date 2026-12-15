@@ -21,6 +21,16 @@ import re
 import sys
 from pathlib import Path
 
+# Windows CI consoles default to a legacy code page (cp1252); printing a
+# check line containing CJK text then raises UnicodeEncodeError and kills
+# the audit itself (v0.24.0 build-windows preflight). Force UTF-8 output
+# with replacement so the audit can never crash on its own report.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 ROOT = Path(__file__).resolve().parent.parent
 
 GRADLE = ROOT / "apps/mobile/android/app/build.gradle.kts"
@@ -177,6 +187,14 @@ def audit_workflow(gradle_ndk):
     check(
         "release.yml: no misleading 'Windows稍后附上' release text",
         "随后附上" not in text and "稍后附上" not in text,
+    )
+    # Regression (v0.24.0): this audit crashed on Windows CI printing the
+    # CJK check name above under a cp1252 console. The stdout/stderr
+    # UTF-8 reconfigure guard at module top must stay.
+    self_text = read(Path(__file__).resolve())
+    check(
+        "audit-build.py: stdout/stderr UTF-8 reconfigure guard (Windows cp1252)",
+        'reconfigure(encoding="utf-8", errors="replace")' in self_text,
     )
     win_cmake = read(ROOT / "apps/mobile/windows/CMakeLists.txt")
     check(

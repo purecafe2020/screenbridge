@@ -29,6 +29,8 @@ jobs:
       # Local: python3 scripts/audit-build.py
       - name: Build audit (preflight)
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: python scripts/audit-build.py
 
       - name: Stamp version from tag
