@@ -152,6 +152,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 声音警告常驻状态区：位置推进改写「正在播放」时也要带上，
   // 不能警告一闪而过又变回静默无声。
   String _audioWarning = '';
+  Duration? _audioWarningAt; // 瞬时解码警告的出错位置，推进越过后清除
   // 直播 stall 看门狗状态（重连中/已放弃/已恢复）：独立
   // 状态行常驻呈现，不被「正在播放」等文案覆盖，恢复后
   // 由播放器流清零（缺陷 1 的 UI 接线）。
@@ -287,6 +288,23 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }));
     _subs.add(p.positionStream.listen((pos) {
       if (pos > Duration.zero) _playbackStarted = true;
+      // 瞬时解码警告：位置越过出错点 20 秒即清，不挂状态区
+      // （抖音恢复后播 19 分钟仍挂「正在自动恢复」教训）。
+      if (_audioWarning.isNotEmpty &&
+          shouldClearTransientAudioWarning(
+              errorPosition: _audioWarningAt, position: pos)) {
+        _audioWarning = '';
+        _audioWarningAt = null;
+        if (mounted && _playing) {
+          final name = _selected?.name ?? '';
+          setState(() {
+            _stage = PlaybackStage.playing;
+            _status = S.tr(
+                '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
+                {'name': name});
+          });
+        }
+      }
       // 失败横幅清除：位置真实推进即清，不看其它标志
       // （真机 GB News 正常播、横幅却报 external file 失败）。
       final bannerPrev = _bannerPrevPosition;
@@ -386,13 +404,30 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _bufferingPct = pct;
       }
     }));
-    // 点播连播：播完自动下一频道（睡眠定时/录制时不连）
+    // 点播连播：真播完（位置接近总时长）才下一频道；
+    // 流提前 EOF（位置远未到结尾）是断流，同集重开续播，
+    // 不能误判播完跳集（B站第一集播 8 分钟跳第二集教训）。
     _subs.add(p.completedStream.listen((done) {
       if (!done || !mounted || !_playing) return;
-      if (_sleepAtEnd || _recording || _channels.length <= 1) return;
-      if (isLiveDuration(_duration)) return;
-      _toast(S.tr('自动播放下一频道'));
-      _switchChannel(1);
+      final pos = p.position;
+      final dur = p.duration;
+      final decision = completedDecision(position: pos, duration: dur);
+      _diag.log('completed',
+          'pos=$pos dur=$dur decision=$decision channels=${_channels.length}');
+      switch (decision) {
+        case CompletedDecision.ignore:
+          return;
+        case CompletedDecision.recoverPrematureEnd:
+          if (_recording) return;
+          if (p.recoverPrematureEnd()) {
+            _toast(S.tr('播放中断，正在从原位置自动恢复'));
+          }
+          return;
+        case CompletedDecision.advance:
+          if (_sleepAtEnd || _recording || _channels.length <= 1) return;
+          _toast(S.tr('自动播放下一频道'));
+          _switchChannel(1);
+      }
     }));
   }
 
@@ -804,6 +839,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _fallbackStage = PlaybackFallbackStage.primary;
       }
       _audioWarning = '';
+      _audioWarningAt = null;
       _stallStatus = ''; // 换频道/重试：旧频道的重连状态不带过来
       if (!keepRecovery) {
         _fallbackTried = false;
@@ -1435,6 +1471,18 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         // 只留诊断，不报警告、不覆盖正在播放状态。
         return;
       }
+      if (isNetworkReadError(error) && !isLiveDuration(_duration)) {
+        // 点播中途断流：播放器同位置自动恢复，不报播放
+        // 失败横幅（X HLS 约 100 秒 ffurl_read 整集报废教训）。
+        if (_audioWarning.isEmpty) {
+          _audioWarning = S.tr('播放中断，正在自动恢复；诊断见复制日志。');
+          _audioWarningAt = _position;
+          if (mounted) {
+            setState(() => _status = '$_status $_audioWarning');
+          }
+        }
+        return;
+      }
       if (isExternalAudioError(error) || isAudioDecodeError(error)) {
         // 画面在播但声音轨报错：常驻警告，不能静默无声。
         // 解码错误由播放器自动恢复重开（stallStatus 呈现
@@ -1443,6 +1491,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _audioWarning = isAudioDecodeError(error)
               ? S.tr('声音轨解码出错，正在自动恢复；诊断见复制日志。')
               : S.tr('声音轨加载失败，现在可能只有画面；诊断见复制日志。');
+          if (isAudioDecodeError(error)) _audioWarningAt = _position;
           if (mounted) {
             setState(() => _status = '$_status $_audioWarning');
           }

@@ -67,7 +67,7 @@ class StreamPlayer {
     _errorSub = player.stream.error.listen((e) {
       if (e.trim().isEmpty) return;
       _onStallSample(error: e);
-      _maybeRecoverAudioDecode(e);
+      _maybeRecoverVodInterruption(e);
     });
     _completedSub = player.stream.completed.listen((done) {
       if (done) _onStallSample(ended: true);
@@ -270,7 +270,8 @@ class StreamPlayer {
   /// reconnect / cache-pause-wait / demuxer-readahead-secs /
   /// cache-secs 是首要嫌疑（单个 lavf 选项不被捆绑 ffmpeg
   /// 接受时 open 静默失败、永远缓冲）；mpv 本身默认已带
-  /// reconnect=1，重复设置无收益。只留 network-timeout
+  /// reconnect=1。2026-12-15 深度测试后补全重连项
+  /// （见 playbackNetworkProperties），其余仍只留 network-timeout
   /// （media_kit 默认 5 秒对海外 CDN 太短）与
   /// cache-pause-initial=no（有首帧先出画）。
   /// 系统代理：libmpv 不读 Windows 系统代理，海外 CDN 在
@@ -319,6 +320,8 @@ class StreamPlayer {
       if (tlsVerify) {
         _caPathFuture ??= ensureCaBundlePath();
         final caPath = await _caPathFuture;
+        // 解包失败不把 null 缓存终身：下次 open 重试。
+        if (caPath == null) _caPathFuture = null;
         if (caPath != null) {
           await platform.setProperty('tls-ca-file', caPath);
         }
@@ -416,7 +419,8 @@ class StreamPlayer {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     try {
-      await platform.setProperty('user-agent', split.userAgent ?? 'mpv');
+      await platform.setProperty(
+          'user-agent', split.userAgent ?? defaultPlaybackUserAgent);
       await platform.setProperty('referrer', split.referrer ?? '');
     } catch (_) {
       // 属性写入失败不拖垮播放：http-header-fields 里已不含这两项，
@@ -627,7 +631,13 @@ class StreamPlayer {
 
   /// 采样一次播放状态喂看门狗，并执行其决策（重连/放弃）。
   void _onStallSample({String? error, bool ended = false}) {
-    if (_disposed || !_stallWatchdogEnabled || _stallRecoveryInFlight) {
+    if (_disposed ||
+        !_stallWatchdogEnabled ||
+        _stallRecoveryInFlight ||
+        _audioRecoveryInFlight) {
+      // VOD 断流恢复进行中：直播采样不得把恢复进度文案清掉
+      // （旧逻辑恢复文案只能闪现约 1 秒，状态区只剩 UI 侧
+      // 挂着不消失的 _audioWarning）。
       return;
     }
     if (_lastOpenRequest == null) return;
@@ -699,11 +709,11 @@ class StreamPlayer {
     }
   }
 
-  void _maybeRecoverAudioDecode(String error) {
+  void _maybeRecoverVodInterruption(String error) {
     final request = _lastOpenRequest;
     if (request == null || _disposed || _userPaused) return;
     final position = player.state.position;
-    if (!shouldRecoverAudioDecode(
+    if (!shouldRecoverVodInterruption(
       error: error,
       hasExternalAudio: request.audioUrl.isNotEmpty,
       // 合一流点播同样 reopen+seek 恢复（真机 2026-12-15：
@@ -711,6 +721,8 @@ class StreamPlayer {
       // 报 Error decoding audio，旧逻辑只守外挂音轨，状态区
       // 却显示「正在自动恢复」——假恢复）。直播时长未知
       // 不走这条（直播看门狗守），本地文件重开无害。
+      // X HLS 点播约 100 秒 tcp ffurl_read 断流同理：旧逻辑
+      // 只挂失败横幅、无人重开，整集报废。
       isVod: !isLiveDuration(player.state.duration),
       position: position,
       recoveries: _audioDecodeRecoveries,
@@ -719,10 +731,37 @@ class StreamPlayer {
     )) {
       return;
     }
+    _startVodRecovery(request, position,
+        reason: isAudioDecodeError(error) ? 'audio-decode' : 'network-read');
+  }
+
+  /// 流提前 EOF（completed 但位置远未到总时长）时由 UI
+  /// 调用：当断流同集重开 seek 回原位，而不是连播跳下一
+  /// 集（真机 2026-12-15：B站第一集播约 8 分钟未播完
+  /// 自动跳第二集）。返回是否已发起恢复。
+  bool recoverPrematureEnd() {
+    final request = _lastOpenRequest;
+    if (request == null || _disposed || _userPaused) return false;
+    final position = player.state.position;
+    if (_audioRecoveryInFlight ||
+        _audioDecodeRecoveries >= 3 ||
+        position < const Duration(seconds: 5) ||
+        (_audioDecodeRecoveries > 0 &&
+            position <
+                _lastAudioRecoveryPosition + const Duration(seconds: 20))) {
+      return false;
+    }
+    _startVodRecovery(request, position, reason: 'premature-eof');
+    return true;
+  }
+
+  void _startVodRecovery(_OpenRequest request, Duration position,
+      {required String reason}) {
     _audioDecodeRecoveries++;
     _lastAudioRecoveryPosition = position;
     _audioRecoveryInFlight = true;
-    _setStallStatus(S.tr('声音轨解码出错，正在从 {t} 处自动恢复（第 {n}/3 次）…', {
+    _setStallStatus(S.tr('播放中断（{r}），正在从 {t} 处自动恢复（第 {n}/3 次）…', {
+      'r': reason,
       't': formatPlaybackTime(position),
       'n': '$_audioDecodeRecoveries',
     }));
@@ -732,25 +771,52 @@ class StreamPlayer {
   Future<void> _runAudioDecodeRecovery(
       _OpenRequest request, Duration position) async {
     try {
-      await _openInternal(request);
+      final audioOk = await _openInternal(request);
       if (_disposed ||
           _userPaused ||
           !identical(_lastOpenRequest, request)) {
         return;
       }
-      // 重开后 seek 回出错位置（留 2 秒余量避开坏帧），
-      // 画面/音轨重新挂载后继续播，进度基本不丢。
+      // 重开后等文件真正加载（时长/真实轨出现）再 seek：
+      // 单流时 _openInternal 在 loadlist 后立即返回，seek
+      // 发太早会被 mpv 丢弃，恢复后从头播（旧逻辑缺陷）。
+      final loadDeadline = DateTime.now().add(const Duration(seconds: 8));
+      while (DateTime.now().isBefore(loadDeadline)) {
+        if (_disposed || !identical(_lastOpenRequest, request)) return;
+        if (player.state.duration > Duration.zero ||
+            hasRealTrackId(player.state.tracks.video.map((t) => t.id)) ||
+            hasRealTrackId(player.state.tracks.audio.map((t) => t.id))) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      // seek 回出错位置（留 2 秒余量避开坏帧），继续播。
       final target = position > const Duration(seconds: 2)
           ? position - const Duration(seconds: 2)
           : Duration.zero;
       await player.seek(target);
       await player.play();
-      _setStallStatus(S.tr('声音轨已自动恢复，从 {t} 继续播放', {
-        't': formatPlaybackTime(target),
-      }));
+      // 验证位置真推进才报恢复；推进后清状态，不挂文案。
+      final verifyDeadline = DateTime.now().add(const Duration(seconds: 6));
+      var advanced = false;
+      while (DateTime.now().isBefore(verifyDeadline)) {
+        if (_disposed || !identical(_lastOpenRequest, request)) return;
+        if (player.state.position > target + const Duration(seconds: 1)) {
+          advanced = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      if (advanced && (audioOk || request.audioUrl.isEmpty)) {
+        _setStallStatus('');
+      } else if (!audioOk && request.audioUrl.isNotEmpty) {
+        _setStallStatus(S.tr('播放已恢复画面，但声音轨没有挂上，可能只有画面'));
+      } else {
+        _setStallStatus(S.tr('自动恢复后位置没有继续推进，请手动重播或切换频道'));
+      }
     } catch (e) {
       if (!_disposed && identical(_lastOpenRequest, request)) {
-        _setStallStatus(S.tr('声音轨自动恢复失败：{e}', {'e': '$e'}));
+        _setStallStatus(S.tr('自动恢复失败：{e}', {'e': '$e'}));
       }
     } finally {
       _audioRecoveryInFlight = false;
@@ -1102,7 +1168,29 @@ bool isAudioDecodeError(String error) {
 /// 点播（外挂音轨合流与合一流都算，reopen+seek 同路）；
 /// 直播（时长未知）不走这条。次数封顶 3，两次恢复间
 /// 位置须真实推进 ≥20 秒（同一坏点反复出错不死循环）。
-bool shouldRecoverAudioDecode({
+/// 无解析器 UA 时喂 mpv 的默认 UA：字面量 'mpv' 本身是
+/// 许多 CDN/WAF 的拒绝信号（探针通、播放器打不开的差异
+/// 之一），改用通用浏览器形态。
+const String defaultPlaybackUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+/// 是否中途网络读断流错误（纯函数）：HLS 分段/渐进 MP4
+/// 连接被掐时 mpv/ffmpeg 报 tcp ffurl_read / connection
+/// reset 等，点播应同位置重开续播而非整集报废。
+bool isNetworkReadError(String error) {
+  final e = error.toLowerCase();
+  return e.contains('ffurl_read') ||
+      e.contains('connection reset') ||
+      e.contains('connection aborted') ||
+      e.contains('connection terminated') ||
+      e.contains('broken pipe') ||
+      e.contains('network is unreachable') ||
+      (e.contains('tcp:') && e.contains('returned'));
+}
+
+/// 点播中途中断（音频解码错误/网络读断流）是否自动恢复。
+bool shouldRecoverVodInterruption({
   required String error,
   required bool hasExternalAudio,
   bool isVod = false,
@@ -1111,7 +1199,7 @@ bool shouldRecoverAudioDecode({
   required Duration lastRecoveryPosition,
   required bool inFlight,
 }) {
-  if (!isAudioDecodeError(error) ||
+  if ((!isAudioDecodeError(error) && !isNetworkReadError(error)) ||
       (!hasExternalAudio && !isVod) ||
       inFlight) {
     return false;
@@ -1124,6 +1212,59 @@ bool shouldRecoverAudioDecode({
   }
   return true;
 }
+
+/// 旧名保留（既有测试/调用方）。
+bool shouldRecoverAudioDecode({
+  required String error,
+  required bool hasExternalAudio,
+  bool isVod = false,
+  required Duration position,
+  required int recoveries,
+  required Duration lastRecoveryPosition,
+  required bool inFlight,
+}) =>
+    shouldRecoverVodInterruption(
+      error: error,
+      hasExternalAudio: hasExternalAudio,
+      isVod: isVod,
+      position: position,
+      recoveries: recoveries,
+      lastRecoveryPosition: lastRecoveryPosition,
+      inFlight: inFlight,
+    );
+
+/// completed 事件处置（纯函数）：位置接近总时长才算真
+/// 播完可连播；远未到结尾是流提前 EOF（断流），应同集
+/// 恢复而不是跳下一集；时长未知（直播）忽略。
+enum CompletedDecision { advance, recoverPrematureEnd, ignore }
+
+CompletedDecision completedDecision({
+  required Duration position,
+  required Duration duration,
+}) {
+  if (duration <= Duration.zero) return CompletedDecision.ignore;
+  // 容差：结尾 3 秒内或已播 98% 以上算真播完（容器时长
+  // 与最后一帧常差一两秒）。
+  if (position >= duration - const Duration(seconds: 3) ||
+      position.inMilliseconds >= duration.inMilliseconds * 0.98) {
+    return CompletedDecision.advance;
+  }
+  if (position < const Duration(seconds: 5)) {
+    return CompletedDecision.ignore;
+  }
+  return CompletedDecision.recoverPrematureEnd;
+}
+
+/// 瞬时解码警告是否应清除（纯函数）：位置越过出错点
+/// 足够远说明播放已继续推进，警告不得挂着不消失
+/// （真机：抖音恢复后播 19 分钟状态区仍挂「正在自动
+/// 恢复」）。errorPosition 为 null 表示非瞬时警告不清。
+bool shouldClearTransientAudioWarning({
+  required Duration? errorPosition,
+  required Duration position,
+}) =>
+    errorPosition != null &&
+    position > errorPosition + const Duration(seconds: 20);
 
 /// 是否容器格式识别失败（纯函数）：HLS 清单被误探成 mp4 等。
 /// UI 据此改走合流配对等备选流，绝不能误判成证书问题去
@@ -1276,6 +1417,18 @@ PlaybackFallbackStage? watchdogNextStage({
 Map<String, String> playbackNetworkProperties({String? proxy}) => {
       'network-timeout': '15',
       'cache-pause-initial': 'no',
+      // ffmpeg http 重连补全：mpv 内部默认只有
+      // reconnect=1,reconnect_delay_max=7，HLS 分段
+      // （streamed）与 RST/TLS 层断连无人续传——X HLS
+      // 中途 tcp ffurl_read、渐进 MP4 长连接被掐后错位
+      // 字节进解码器报 Error decoding audio 都与此相关
+      // （2026-12-15 四平台约 66 秒同症，根因未完全定性，
+      // 此项为高概率修复、须真机单变量验证）。显式写全
+      // 四项避免设置 stream-lavf-o 顶掉内部默认。
+      // 不加 reconnect_at_eof（正常 EOF 重试风暴），
+      // 不加 reconnect_on_http_error（签名过期 403 重试无益）。
+      'stream-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7',
       // 每次 open 都写：无代理时写空串复位，避免上一形态/频道
       // 的 http-proxy 残留继续生效。
       'http-proxy': proxy ?? '',

@@ -1,0 +1,82 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:screenbridge_mobile/core/stream_player.dart';
+
+void main() {
+  group('completedDecision 连播守卫（B站提前 EOF 跳集）', () {
+    test('位置接近总时长才连播', () {
+      expect(
+          completedDecision(
+              position: const Duration(minutes: 29, seconds: 58),
+              duration: const Duration(minutes: 30)),
+          CompletedDecision.advance);
+    });
+    test('播 8 分钟总长 30 分钟 completed 是断流恢复', () {
+      expect(
+          completedDecision(
+              position: const Duration(minutes: 8),
+              duration: const Duration(minutes: 30)),
+          CompletedDecision.recoverPrematureEnd);
+    });
+    test('直播时长未知忽略', () {
+      expect(
+          completedDecision(
+              position: const Duration(minutes: 8), duration: Duration.zero),
+          CompletedDecision.ignore);
+    });
+    test('刚开播 completed 忽略不误恢复', () {
+      expect(
+          completedDecision(
+              position: const Duration(seconds: 2),
+              duration: const Duration(minutes: 30)),
+          CompletedDecision.ignore);
+    });
+  });
+
+  group('VOD 中途断流恢复（X ffurl_read / 四平台解码错误）', () {
+    bool should(String error, {int recoveries = 0, int posSec = 66}) =>
+        shouldRecoverVodInterruption(
+          error: error,
+          hasExternalAudio: false,
+          isVod: true,
+          position: Duration(seconds: posSec),
+          recoveries: recoveries,
+          lastRecoveryPosition: Duration.zero,
+          inFlight: false,
+        );
+    test('tcp ffurl_read 点播可恢复', () {
+      expect(should('tcp: ffurl_read returned 0xffffff76'), isTrue);
+      expect(isNetworkReadError('Connection reset by peer'), isTrue);
+    });
+    test('音频解码错误仍可恢复', () {
+      expect(should('Error decoding audio.'), isTrue);
+    });
+    test('无关错误不恢复、次数封顶', () {
+      expect(should('Failed to recognize file format'), isFalse);
+      expect(should('Error decoding audio.', recoveries: 3), isFalse);
+    });
+  });
+
+  group('瞬时警告清除（抖音挂 19 分钟）', () {
+    test('越过出错点 20 秒清除', () {
+      expect(
+          shouldClearTransientAudioWarning(
+              errorPosition: const Duration(seconds: 66),
+              position: const Duration(seconds: 90)),
+          isTrue);
+      expect(
+          shouldClearTransientAudioWarning(
+              errorPosition: const Duration(seconds: 66),
+              position: const Duration(seconds: 70)),
+          isFalse);
+      expect(
+          shouldClearTransientAudioWarning(
+              errorPosition: null, position: const Duration(minutes: 5)),
+          isFalse);
+    });
+  });
+
+  test('默认 UA 不是 mpv 字面量', () {
+    expect(defaultPlaybackUserAgent, isNot('mpv'));
+    expect(defaultPlaybackUserAgent, contains('Mozilla/5.0'));
+  });
+}

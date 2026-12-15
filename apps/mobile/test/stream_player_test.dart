@@ -337,11 +337,17 @@ void main() {
   });
 
   group('playbackNetworkProperties 最小网络属性集', () {
-    test('只含已知良好集，不含 lavf 选项', () {
+    test('已知良好集 + ffmpeg http 重连补全（2026-12-15 深度测试）', () {
       final props = playbackNetworkProperties();
       expect(
           props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
-      expect(props.containsKey('stream-lavf-o'), isFalse);
+      // HLS 分段/RST 断连重连；不含 at_eof/http_error 重试
+      expect(props['stream-lavf-o'], contains('reconnect_streamed=1'));
+      expect(props['stream-lavf-o'],
+          contains('reconnect_on_network_error=1'));
+      expect(props['stream-lavf-o'], isNot(contains('reconnect_at_eof')));
+      expect(
+          props['stream-lavf-o'], isNot(contains('reconnect_on_http_error')));
       // http-proxy 每次都写空串复位，防上一形态残留
       expect(props['http-proxy'], '');
     });
