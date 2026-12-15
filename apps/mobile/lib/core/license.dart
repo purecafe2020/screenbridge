@@ -41,6 +41,7 @@ class License {
   static bool get canBackgroundPlay => isPro; // 熄屏/后台播放 + 睡眠定时
   static bool get canRelayStream => isPro; // 解析流转推（注册版，另需合规确认）
   static bool get canMagnet => isPro; // 磁力任务创建（注册版，防滥用；查看已有任务免费）
+  static bool get canMergedDownload => isPro; // 合流双轨下载合并（注册版）
   static bool sourceNeedsPro(int sourceIndex) => sourceIndex >= 1;
 
   // —— 国内码 ——

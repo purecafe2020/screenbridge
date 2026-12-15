@@ -2778,6 +2778,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       return;
     }
     if (_downloading || _recording) return;
+    // 合流双轨下载合并是注册版（Pro）功能：免费版如实
+    // 引导，不产出无声文件冒充。普通单文件下载不受影响。
+    if (c.hasSeparateAudio && !License.canMergedDownload) {
+      _toast(S.tr('合流下载是注册版（Pro）功能：解锁后可把画面与声音合并保存为带声音的文件'));
+      return;
+    }
     final block = channelFeatureBlockReason(c, ChannelFeature.download);
     if (block != null) {
       _toast(block);
@@ -2839,6 +2845,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       return;
     }
     final progress = ValueNotifier<double>(-1);
+    final progressLabel = ValueNotifier<String>(S.tr('下载中…'));
     final client = http.Client();
     final hlsRecorder = HlsRecorder();
     _dlCancelled = false;
@@ -2856,7 +2863,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             children: [
               LinearProgressIndicator(value: value < 0 ? null : value),
               const SizedBox(height: 12),
-              Text(value < 0 ? S.tr('下载中…') : '${(value * 100).round()}%'),
+              ValueListenableBuilder<String>(
+                valueListenable: progressLabel,
+                builder: (_, label, __) => Text(value < 0
+                    ? label
+                    : '$label ${(value * 100).round()}%'),
+              ),
             ],
           ),
         ),
@@ -2876,8 +2888,25 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     );
     try {
       final dir = await StreamDownloader.downloadDir();
-      final file = StreamDownloader.routeFor(c.url) == DownloadRoute.hlsVod
-          ? await StreamDownloader.downloadHlsVod(
+      final file = c.hasSeparateAudio &&
+              !StreamDownloader.isPlaylistUrl(c.url)
+          ? await StreamDownloader.downloadMergedPair(
+              channel: c,
+              dir: dir,
+              client: client,
+              onProgress: (stage, value) {
+                progress.value = value;
+                progressLabel.value = switch (stage) {
+                  'download-video' => S.tr('正在下载画面轨…'),
+                  'download-audio' => S.tr('正在下载声音轨…'),
+                  'download-audio-alt' =>
+                    S.tr('首选声音轨失败，正在换备选声音格式下载…'),
+                  _ => S.tr('正在合并音视频…'),
+                };
+              },
+            )
+          : StreamDownloader.routeFor(c.url) == DownloadRoute.hlsVod
+              ? await StreamDownloader.downloadHlsVod(
               url: c.url,
               headers: c.headers,
               dir: dir,
@@ -2931,9 +2960,12 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         dialogOpen = false;
         Navigator.of(context).pop();
       }
-      if (!_dlCancelled) _toast(e.message);
+      if (!_dlCancelled) {
+        _toast(e is MergedPlaybackException ? e.diagnostic : e.message);
+      }
     } finally {
       progress.dispose();
+      progressLabel.dispose();
       if (mounted) setState(() => _downloading = false);
     }
   }

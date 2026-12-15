@@ -7,6 +7,7 @@ import 'hls_playlist.dart';
 import 'hls_recorder.dart'
     show HlsRecorder, StreamChannel, StreamSegmentStats, StreamSourceException;
 import 'l10n.dart';
+import 'merged_playback.dart';
 
 /// 整文件下载的安全限制（对所有用户一视同仁，不是付费墙，是防滥用）：
 /// 1. 单文件手动触发：一次只下一个，产品上不提供「全部下载/批量下载」
@@ -275,6 +276,41 @@ class StreamDownloader {
     }
   }
 
+  /// 合流双轨下载合并（Pro，门控在 UI 入口）：画面轨与
+  /// 声音轨分别下载（googlevideo 有界 Range 分块、声音
+  /// 备选链重试），本地合并为带声音的 FLV 单文件落到
+  /// 下载目录。复用已验证的 MergedPlayback 管线，不动
+  /// 合流播放链；合并产物音画俱全才交付，失败抛
+  /// MergedPlaybackException 带阶段诊断，绝不产出无声
+  /// 文件冒充成功。单轨上限 384MiB（超限如实报错）。
+  /// [client] 可由调用方 close() 取消。
+  static Future<File> downloadMergedPair({
+    required StreamChannel channel,
+    required Directory dir,
+    void Function(String stage, double progress)? onProgress,
+    http.Client? client,
+    Directory? cacheDirOverride,
+  }) async {
+    final mergedPath = await MergedPlayback.prepareMp4Pair(
+      videoUrl: channel.url,
+      audioUrl: channel.audioUrl,
+      alternateAudioUrl:
+          channel.fallbackUrl == channel.url ? channel.fallbackAudioUrl : '',
+      headers: channel.headers,
+      audioHeaders: channel.audioHeaders,
+      client: client,
+      cacheDirOverride: cacheDirOverride,
+      onProgress: (stage, fraction) =>
+          onProgress?.call(stage, mergedDownloadProgress(stage, fraction)),
+    );
+    final base = sanitizeFileName(channel.name);
+    final target = File(
+        '${dir.path}${Platform.pathSeparator}${base.isEmpty ? 'stream' : base}.flv');
+    await File(mergedPath).copy(target.path);
+    onProgress?.call('merge', 1);
+    return target;
+  }
+
   /// HLS 点播整文件下载：复用录制 v3 双路合流管线（独立
   /// 音轨 TS 包级合并，音画合一），录完整张播单后落到下载
   /// 目录。直播如实拒绝并引导录像。取消时调用方 stop
@@ -312,3 +348,14 @@ class StreamDownloader {
 
 /// 整文件下载的走法，见 [StreamDownloader.routeFor]。
 enum DownloadRoute { directFile, hlsVod, liveRecordGuide }
+
+/// 合流下载总进度（纯函数）：画面轨 0–70%、声音轨
+/// 70–95%、合并 95–100%。fraction 未知时给阶段起点。
+double mergedDownloadProgress(String stage, double? fraction) {
+  final f = (fraction ?? 0).clamp(0.0, 1.0);
+  return switch (stage) {
+    'download-video' => f * 0.7,
+    'download-audio' || 'download-audio-alt' => 0.7 + f * 0.25,
+    _ => 0.95 + f * 0.05,
+  };
+}

@@ -842,6 +842,7 @@ class S {
     '正在下载画面轨…': 'Downloading video track…',
     '正在下载声音轨…': 'Downloading audio track…',
     '正在合并音视频…': 'Merging audio and video…',
+    '合流下载是注册版（Pro）功能：解锁后可把画面与声音合并保存为带声音的文件': 'Merged download is a Pro feature: unlock to save video and audio merged into one file with sound',
     '画面轨不是可合并的 H.264 格式': 'Video track is not mergeable H.264',
     '声音轨不是可合并的 AAC 格式': 'Audio track is not mergeable AAC',
     '合并后没有可播放内容': 'Nothing playable after merging',

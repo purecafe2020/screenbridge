@@ -2,8 +2,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:screenbridge_mobile/core/stream_download.dart';
+
+import 'merged_playback_test.dart' as mp;
 
 void main() {
 group('isPlaylistUrl', () {
@@ -178,5 +181,64 @@ group('DownloadQuota 每日量上限（纯逻辑）', () {
     expect(back.bytes, 42);
     expect(QuotaState.decode('garbage').count, 0);
   });
+});
+
+group('合流下载进度映射', () {
+test('画面 0-70%、声音 70-95%、合并 95-100% 单调', () {
+expect(mergedDownloadProgress('download-video', 0), 0);
+expect(mergedDownloadProgress('download-video', 1), closeTo(0.7, 1e-9));
+expect(mergedDownloadProgress('download-audio', 0), closeTo(0.7, 1e-9));
+expect(mergedDownloadProgress('download-audio', 1), closeTo(0.95, 1e-9));
+expect(mergedDownloadProgress('merge', null), closeTo(0.95, 1e-9));
+expect(mergedDownloadProgress('merge', 1), closeTo(1.0, 1e-9));
+});
+});
+
+group('合流双轨下载合并', () {
+test('双轨下载合并为带声音 FLV 落下载目录，进度到 100%', () async {
+final dir = await Directory.systemTemp.createTemp('merged-dl');
+addTearDown(() => dir.delete(recursive: true));
+final bytes = mp.buildSyntheticMp4();
+final client = MockClient((req) async => http.Response.bytes(bytes, 200));
+final stages = <String>[];
+final file = await StreamDownloader.downloadMergedPair(
+channel: const StreamChannel(
+name: '测试合流',
+url: 'https://e/v.mp4',
+audioUrl: 'https://e/a.m4a',
+),
+dir: dir,
+client: client,
+cacheDirOverride: dir,
+onProgress: (stage, value) => stages.add('$stage:$value'),
+);
+expect(file.path, endsWith('.flv'));
+final out = await file.readAsBytes();
+expect(out.sublist(0, 3), [0x46, 0x4C, 0x56]); // FLV 头
+expect(stages.last, 'merge:1.0');
+});
+test('声音轨 403 如实失败，不产出无声文件', () async {
+final dir = await Directory.systemTemp.createTemp('merged-dl');
+addTearDown(() => dir.delete(recursive: true));
+final bytes = mp.buildSyntheticMp4();
+final client = MockClient((req) async =>
+req.url.path == '/v.mp4'
+? http.Response.bytes(bytes, 200)
+: http.Response('no', 403));
+await expectLater(
+StreamDownloader.downloadMergedPair(
+channel: const StreamChannel(
+name: '测试合流',
+url: 'https://e/v.mp4',
+audioUrl: 'https://e/a.m4a',
+),
+dir: dir,
+client: client,
+cacheDirOverride: dir,
+),
+throwsA(anything),
+);
+expect(dir.listSync().where((f) => f.path.endsWith('.flv')), isEmpty);
+});
 });
 }

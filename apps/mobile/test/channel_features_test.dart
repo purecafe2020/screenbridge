@@ -19,12 +19,19 @@ void main() {
       expect(hls.hasSeparateAudio, isFalse);
     });
 
-    test('合流源录像/切片/下载/转推全部如实拦下并说明', () {
-      for (final f in ChannelFeature.values) {
+    test('合流源录像/切片/转推如实拦下，下载走双轨合并不再拦', () {
+      for (final f in [
+        ChannelFeature.record,
+        ChannelFeature.clip,
+        ChannelFeature.relay,
+      ]) {
         final reason = channelFeatureBlockReason(pair, f);
         expect(reason, isNotNull, reason: '$f 应被拦下');
         expect(reason, contains('合流'));
       }
+      // 下载已接双轨合并管线（Pro 门控在 UI 入口），不拦截
+      expect(channelFeatureBlockReason(pair, ChannelFeature.download),
+          isNull);
     });
 
     test('普通源不受门控影响', () {
