@@ -478,5 +478,333 @@ class MagnetGatewayHttpTest(unittest.TestCase):
         self.assertIn("QBIT_URL", payload["guidance"])
 
 
+# ---------------------------------------------------------------------------
+# 配对 + Cookie 上传：状态机/校验/落盘单测（注入 now 测过期，
+# 不真等 10 分钟）+ 回环 HTTP 集成。Cookie 样本值用假值，
+# 并断言它永不出现在任何响应/错误里。
+# ---------------------------------------------------------------------------
+
+import stat as _stat
+
+_COOKIE_LINE = ".example.com\tTRUE\t/\tTRUE\t1893456000\tsession\tFAKESECRETVALUE"
+_COOKIES_TEXT = "# Netscape HTTP Cookie File\n" + _COOKIE_LINE + "\n"
+
+
+class PairingTestBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _tempfile.mkdtemp()
+        self.cookies_path = _os.path.join(self.tmp, "cookies.txt")
+        self._saved_cookies_file = _gw.COOKIES_FILE
+        _gw.COOKIES_FILE = self.cookies_path
+        _gw._reset_pairing_state()
+
+    def tearDown(self):
+        _gw.COOKIES_FILE = self._saved_cookies_file
+        _gw._reset_pairing_state()
+
+    def _upload_token(self, now=1000.0):
+        started = _gw.pair_start(now=now)
+        return _gw.pair_claim(started["token"], now=now)["upload_token"]
+
+
+class PairStartClaimTest(PairingTestBase):
+    def test_start_shape_and_claim(self):
+        started = _gw.pair_start(now=1000.0)
+        self.assertGreaterEqual(len(started["token"]), 32)
+        self.assertEqual(started["expires_in"], 600)
+        self.assertIn("<token>", started["payload_hint"])
+        claimed = _gw.pair_claim(started["token"], now=1001.0)
+        self.assertGreaterEqual(len(claimed["upload_token"]), 32)
+        self.assertEqual(claimed["expires_in"], 600)
+        self.assertNotEqual(claimed["upload_token"], started["token"])
+
+    def test_tokens_are_random(self):
+        tokens = {_gw.pair_start(now=1000.0)["token"] for _ in range(20)}
+        self.assertEqual(len(tokens), 20)
+
+    def test_single_active_pair_token(self):
+        first = _gw.pair_start(now=1000.0)["token"]
+        second = _gw.pair_start(now=1000.0)["token"]
+        with self.assertRaises(_gw.PairError) as cm:
+            _gw.pair_claim(first, now=1000.0)
+        self.assertEqual(cm.exception.status, 401)
+        self.assertIn("upload_token", _gw.pair_claim(second, now=1000.0))
+
+    def test_new_start_invalidates_upload_token(self):
+        upload_token = self._upload_token()
+        _gw.pair_start(now=1000.0)  # 重新发起配对，旧上传令牌作废
+        with self.assertRaises(_gw.PairError):
+            _gw.upload_cookies(upload_token, _COOKIES_TEXT, now=1000.0)
+        self.assertFalse(_os.path.exists(self.cookies_path))
+
+    def test_wrong_token_rejected_but_real_one_survives(self):
+        token = _gw.pair_start(now=1000.0)["token"]
+        for wrong in ("wrong", "", None, 12345, "配对码伪造", token + "x"):
+            with self.assertRaises(_gw.PairError) as cm:
+                _gw.pair_claim(wrong, now=1000.0)
+            self.assertEqual(cm.exception.code, "invalid_token")
+            self.assertEqual(cm.exception.status, 401)
+        self.assertIn("upload_token", _gw.pair_claim(token, now=1000.0))
+
+    def test_claim_consumes_pair_token(self):
+        token = _gw.pair_start(now=1000.0)["token"]
+        _gw.pair_claim(token, now=1000.0)
+        with self.assertRaises(_gw.PairError):
+            _gw.pair_claim(token, now=1000.0)  # 重用拒绝
+
+    def test_pair_token_expiry(self):
+        token = _gw.pair_start(now=1000.0)["token"]
+        with self.assertRaises(_gw.PairError):
+            _gw.pair_claim(token, now=1000.0 + 600)  # 到期即失效
+        token2 = _gw.pair_start(now=2000.0)["token"]
+        self.assertIn("upload_token",
+                      _gw.pair_claim(token2, now=2000.0 + 599))
+
+
+class CookieUploadTest(PairingTestBase):
+    def test_upload_writes_0600_and_reports_count_only(self):
+        result = _gw.upload_cookies(self._upload_token(), _COOKIES_TEXT,
+                                     now=1000.0)
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["cookie_count"], 1)
+        self.assertNotIn("FAKESECRETVALUE", _json.dumps(result))
+        with open(self.cookies_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), _COOKIES_TEXT)
+        mode = _stat.S_IMODE(_os.stat(self.cookies_path).st_mode)
+        self.assertEqual(mode, 0o600)
+        # 原子写不留临时文件
+        self.assertEqual(_os.listdir(self.tmp), ["cookies.txt"])
+
+    def test_upload_token_single_use(self):
+        upload_token = self._upload_token()
+        _gw.upload_cookies(upload_token, _COOKIES_TEXT, now=1000.0)
+        other = _COOKIES_TEXT.replace("FAKESECRETVALUE", "OTHERVALUE")
+        with self.assertRaises(_gw.PairError) as cm:
+            _gw.upload_cookies(upload_token, other, now=1000.0)
+        self.assertEqual(cm.exception.status, 401)
+        with open(self.cookies_path, encoding="utf-8") as f:
+            self.assertIn("FAKESECRETVALUE", f.read())  # 未被覆盖
+
+    def test_wrong_and_expired_upload_token(self):
+        upload_token = self._upload_token()
+        with self.assertRaises(_gw.PairError):
+            _gw.upload_cookies("wrong", _COOKIES_TEXT, now=1000.0)
+        with self.assertRaises(_gw.PairError):
+            _gw.upload_cookies(upload_token, _COOKIES_TEXT, now=1600.0)
+        self.assertFalse(_os.path.exists(self.cookies_path))
+
+    def test_unset_cookies_file_refused_honestly(self):
+        _gw.COOKIES_FILE = ""
+        upload_token = self._upload_token()
+        with self.assertRaises(_gw.PairError) as cm:
+            _gw.upload_cookies(upload_token, _COOKIES_TEXT, now=1000.0)
+        self.assertEqual(cm.exception.code, "not_configured")
+        self.assertEqual(cm.exception.status, 503)
+        self.assertIn("YTDLP_COOKIES", cm.exception.guidance)
+        # 未配置不消费令牌：配好路径后同一令牌还能用
+        _gw.COOKIES_FILE = self.cookies_path
+        self.assertTrue(_gw.upload_cookies(
+            upload_token, _COOKIES_TEXT, now=1000.0)["saved"])
+
+    def test_missing_directory_refused(self):
+        _gw.COOKIES_FILE = _os.path.join(self.tmp, "nope", "cookies.txt")
+        with self.assertRaises(_gw.PairError) as cm:
+            _gw.upload_cookies(self._upload_token(), _COOKIES_TEXT,
+                               now=1000.0)
+        self.assertEqual(cm.exception.code, "not_configured")
+        self.assertFalse(_os.path.exists(_os.path.join(self.tmp, "nope")))
+
+    def test_replaces_existing_and_tightens_permissions(self):
+        with open(self.cookies_path, "w", encoding="utf-8") as f:
+            f.write("old\n")
+        _os.chmod(self.cookies_path, 0o644)
+        _gw.upload_cookies(self._upload_token(), _COOKIES_TEXT, now=1000.0)
+        with open(self.cookies_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), _COOKIES_TEXT)
+        self.assertEqual(
+            _stat.S_IMODE(_os.stat(self.cookies_path).st_mode), 0o600)
+
+
+class NetscapeValidateTest(PairingTestBase):
+    def test_accepts_httponly_crlf_and_missing_header(self):
+        text = ("#HttpOnly_.example.com\tTRUE\t/\tTRUE\t1893456000\t"
+                 "session\tFAKESECRETVALUE\r\n"
+                 "\r\n"
+                 "# 注释行\r\n"
+                 "example.com\tFALSE\t/path\tFALSE\t0\temptyval\t\r\n")
+        normalized, count = _gw.validate_netscape_cookies(text)
+        self.assertEqual(count, 2)
+        self.assertTrue(normalized.startswith("# Netscape HTTP Cookie File\n"))
+        self.assertNotIn("\r", normalized)
+        self.assertTrue(normalized.endswith("\n"))
+
+    def test_rejects_bad_lines_without_echoing_content(self):
+        bad_texts = [
+            ".example.com TRUE / TRUE 1893456000 session FAKESECRETVALUE",
+            ".example.com\tTRUE\t/\tTRUE\t1893456000\tsession",  # 6 字段
+            ".example.com\tMAYBE\t/\tTRUE\t1893456000\ts\tFAKESECRETVALUE",
+            ".example.com\tTRUE\t/\tTRUE\tsoon\ts\tFAKESECRETVALUE",
+            ".example.com\tTRUE\trelative\tTRUE\t1893456000\ts\tFAKESECRETVALUE",
+            ".example.com\tTRUE\t/\tTRUE\t1893456000\t\tFAKESECRETVALUE",
+            "bad domain\tTRUE\t/\tTRUE\t1893456000\ts\tFAKESECRETVALUE",
+            "# 只有注释\n\n",
+            "",
+            "   \n",
+            _COOKIE_LINE + "\x00",
+        ]
+        for text in bad_texts:
+            with self.assertRaises(_gw.PairError, msg=text[:40]) as cm:
+                _gw.validate_netscape_cookies(text)
+            self.assertNotIn("FAKESECRETVALUE", cm.exception.msg)
+            self.assertNotIn("FAKESECRETVALUE", cm.exception.guidance)
+
+    def test_size_cap_and_token_not_consumed_on_bad_format(self):
+        upload_token = self._upload_token()
+        big = "# Netscape HTTP Cookie File\n" + (
+            _COOKIE_LINE + "\n") * 5000  # 远超 256KB
+        self.assertGreater(len(big.encode()), _gw.COOKIES_MAX_BYTES)
+        with self.assertRaises(_gw.PairError) as cm:
+            _gw.upload_cookies(upload_token, big, now=1000.0)
+        self.assertEqual(cm.exception.code, "cookies_too_large")
+        self.assertEqual(cm.exception.status, 413)
+        with self.assertRaises(_gw.PairError):
+            _gw.upload_cookies(upload_token, "不是 cookie", now=1000.0)
+        self.assertFalse(_os.path.exists(self.cookies_path))
+        # 格式/大小错误不消费令牌，改好后同一令牌可重试
+        self.assertTrue(_gw.upload_cookies(
+            upload_token, _COOKIES_TEXT, now=1000.0)["saved"])
+
+
+class PairingConcurrencyTest(PairingTestBase):
+    def _race(self, fn, n=8):
+        barrier = _threading.Barrier(n)
+        results, errors = [], []
+
+        def run():
+            barrier.wait()
+            try:
+                results.append(fn())
+            except _gw.PairError as e:
+                errors.append(e)
+
+        threads = [_threading.Thread(target=run) for _ in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return results, errors
+
+    def test_concurrent_claim_exactly_one_wins(self):
+        token = _gw.pair_start(now=1000.0)["token"]
+        results, errors = self._race(
+            lambda: _gw.pair_claim(token, now=1000.0))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 7)
+
+    def test_concurrent_upload_exactly_one_wins(self):
+        upload_token = self._upload_token()
+        results, errors = self._race(lambda: _gw.upload_cookies(
+            upload_token, _COOKIES_TEXT, now=1000.0))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 7)
+        with open(self.cookies_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), _COOKIES_TEXT)
+
+    def test_concurrent_start_single_active(self):
+        results, _errors = self._race(lambda: _gw.pair_start(now=1000.0))
+        self.assertEqual(len(results), 8)
+        wins = 0
+        for r in results:
+            try:
+                _gw.pair_claim(r["token"], now=1000.0)
+                wins += 1
+            except _gw.PairError:
+                pass
+        self.assertEqual(wins, 1)
+
+
+class PairingHttpTest(PairingTestBase):
+    def setUp(self):
+        super().setUp()
+        self.server = _Server(("127.0.0.1", 0), _gw.Handler)
+        self.port = self.server.server_address[1]
+        self.thread = _threading.Thread(target=self.server.serve_forever,
+                                         daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        super().tearDown()
+
+    def _req(self, method, path, body=None):
+        data = _json.dumps(body).encode() if body is not None else None
+        req = _urlreq.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data,
+            method=method, headers={"Content-Type": "application/json"})
+        try:
+            with _urlreq.urlopen(req, timeout=5) as res:
+                return res.status, res.read()
+        except _urlerr.HTTPError as e:
+            return e.code, e.read()
+
+    def test_full_pairing_flow_over_http(self):
+        status, body = self._req("POST", "/pair/start")
+        self.assertEqual(status, 200)
+        started = _json.loads(body)
+        self.assertEqual(started["token"], started["data"]["token"])
+        self.assertEqual(started["expires_in"], 600)
+        self.assertIn("payload_hint", started)
+
+        status, body = self._req("POST", "/pair/claim",
+                                 {"token": "wrong"})
+        self.assertEqual(status, 401)
+        self.assertEqual(_json.loads(body)["error"], "invalid_token")
+
+        status, body = self._req("POST", "/pair/claim",
+                                 {"token": started["token"]})
+        self.assertEqual(status, 200)
+        upload_token = _json.loads(body)["upload_token"]
+
+        status, body = self._req("POST", "/pair/claim",
+                                 {"token": started["token"]})
+        self.assertEqual(status, 401)  # 配对码已消费
+
+        status, body = self._req("POST", "/cookies", {
+            "upload_token": upload_token,
+            "cookies_netscape": _COOKIES_TEXT})
+        self.assertEqual(status, 200)
+        self.assertTrue(_json.loads(body)["data"]["saved"])
+        self.assertNotIn(b"FAKESECRETVALUE", body)
+        with open(self.cookies_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), _COOKIES_TEXT)
+        self.assertEqual(
+            _stat.S_IMODE(_os.stat(self.cookies_path).st_mode), 0o600)
+
+        status, body = self._req("POST", "/cookies", {
+            "upload_token": upload_token,
+            "cookies_netscape": _COOKIES_TEXT})
+        self.assertEqual(status, 401)  # 上传令牌单次
+
+    def test_cookies_unconfigured_over_http(self):
+        _gw.COOKIES_FILE = ""
+        _s, body = self._req("POST", "/pair/start")
+        token = _json.loads(body)["token"]
+        _s, body = self._req("POST", "/pair/claim", {"token": token})
+        upload_token = _json.loads(body)["upload_token"]
+        status, body = self._req("POST", "/cookies", {
+            "upload_token": upload_token,
+            "cookies_netscape": _COOKIES_TEXT})
+        self.assertEqual(status, 503)
+        payload = _json.loads(body)
+        self.assertEqual(payload["error"], "not_configured")
+        self.assertNotIn(b"FAKESECRETVALUE", body)
+
+    def test_pair_endpoints_are_post_only(self):
+        for path in ("/pair/start", "/pair/claim", "/cookies"):
+            status, _body = self._req("GET", path)
+            self.assertEqual(status, 404, path)
+
+
 if __name__ == "__main__":
     unittest.main()

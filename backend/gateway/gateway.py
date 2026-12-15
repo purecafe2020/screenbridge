@@ -14,6 +14,9 @@
 合规与安全：
 - 只部署在使用者自己的机器 / 局域网里，不内置任何账号与 Cookie；
   需要登录态的站点，Cookie 由使用者放在自己服务器的 cookies.txt。
+- 配对上传（/pair/*、/cookies）：一次性短时令牌换取单次上传机会，
+  使用者把自己导出的 Netscape cookies.txt 发到自己网关的
+  COOKIES_FILE 路径（0600 原子落盘）；网关不记录、不回传 Cookie 内容。
 - 解析只做「链接 → 可播放地址」的提取，不下载、不转存媒体文件。
 - 磁力（/magnet/*、/library/*）：只处理使用者自己粘贴的磁力链接，
   下载引擎是使用者自己的 qBittorrent，文件只落在使用者自己的下载
@@ -27,7 +30,9 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
+import tempfile
 import threading
 import time
 import urllib.error
@@ -36,7 +41,11 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DOUYIN_API_BASE = os.environ.get("DOUYIN_API_BASE", "").rstrip("/")
-COOKIES_FILE = os.environ.get("YTDLP_COOKIES", "")
+# Cookie 文件路径：compose 注入 YTDLP_COOKIES=/config/cookies.txt；
+# 手动运行时也可用 COOKIES_FILE 指定同一路径。未配置时 /cookies
+# 如实拒绝（不猜路径、不写到别处）。
+COOKIES_FILE = (os.environ.get("YTDLP_COOKIES")
+                or os.environ.get("COOKIES_FILE", ""))
 DOUYIN_CONFIG_FILE = os.environ.get("DOUYIN_CONFIG", "")
 PORT = int(os.environ.get("GATEWAY_PORT", "8080"))
 
@@ -815,6 +824,239 @@ def magnet_health() -> dict:
     return info
 
 
+# ---------------------------------------------------------------------------
+# 配对 + Cookie 上传：App 扫码/粘贴配对码 → 换单次上传令牌 →
+# 把使用者自己导出的 Netscape cookies.txt 发到使用者自己的网关。
+# 令牌全部一次性、短时有效、同一时刻只有一个有效（新发起作废旧的）；
+# Cookie 内容只落盘到 COOKIES_FILE（0600、原子替换），
+# 永不写日志、永不出现在任何响应/错误信息里（错误只报行号）。
+# 网关本身无账号鉴权、只应监听局域网（见 README 安全须知），
+# 配对令牌的作用是保证上传是使用者当次主动发起的，而非开放端点。
+# ---------------------------------------------------------------------------
+
+PAIR_TTL_SECONDS = 10 * 60      # 配对码有效期
+UPLOAD_TTL_SECONDS = 10 * 60    # 上传令牌有效期
+COOKIES_MAX_BYTES = 256 * 1024  # cookies 内容上限（UTF-8 字节）
+# App 拼二维码载荷的模板提示：<gateway_base_url> 由 App 填自己连的
+# 网关地址，<token> 填本次配对码。
+PAIR_PAYLOAD_HINT = "screenbridge://pair?gateway=<gateway_base_url>&token=<token>"
+
+
+class PairError(Exception):
+    """配对/Cookie 上传的诚实错误：形态与 MagnetError 一致供 App 分支。"""
+
+    def __init__(self, code: str, msg: str, guidance: str = "",
+                 status: int = 400):
+        super().__init__(msg)
+        self.code = code
+        self.msg = msg
+        self.guidance = guidance
+        self.status = status
+
+    def payload(self) -> dict:
+        return {"code": self.status, "error": self.code,
+                "msg": self.msg, "guidance": self.guidance}
+
+
+_pair_lock = threading.Lock()
+_pair_state = {
+    "pair_token": None, "pair_expires_at": 0.0,
+    "upload_token": None, "upload_expires_at": 0.0,
+}
+
+
+def _reset_pairing_state() -> None:
+    """清空配对状态（单测隔离用；进程重启同样清空，令牌只在内存）。"""
+    with _pair_lock:
+        _pair_state.update(pair_token=None, pair_expires_at=0.0,
+                           upload_token=None, upload_expires_at=0.0)
+
+
+def _token_matches(provided, expected, expires_at: float, now: float) -> bool:
+    """常量时间比对 + 过期判定。provided 非字符串/为空一律不匹配。"""
+    if not expected or not isinstance(provided, str) or not provided:
+        return False
+    if now >= expires_at:
+        return False
+    # compare_digest 对 str 只接受 ASCII，伪造的非 ASCII 令牌先编码
+    return secrets.compare_digest(provided.encode("utf-8", "replace"),
+                                  expected.encode("utf-8"))
+
+
+def pair_start(now: float | None = None) -> dict:
+    """发起配对：生成一次性配对码（secrets，10 分钟）。
+
+    同一时刻只有一个有效配对码：再次发起作废上一个配对码，
+    也作废此前已换出但未使用的上传令牌（整条配对链重新开始）。
+    """
+    now = time.monotonic() if now is None else now
+    token = secrets.token_urlsafe(32)
+    with _pair_lock:
+        _pair_state.update(
+            pair_token=token, pair_expires_at=now + PAIR_TTL_SECONDS,
+            upload_token=None, upload_expires_at=0.0)
+    return {"token": token, "expires_in": PAIR_TTL_SECONDS,
+            "payload_hint": PAIR_PAYLOAD_HINT}
+
+
+def pair_claim(token, now: float | None = None) -> dict:
+    """用配对码换单次上传令牌：校验通过即消费配对码（不可重用），
+    换出的上传令牌 10 分钟内只能成功上传一次 Cookie。
+    错误/过期/已用统一报 invalid_token，不给探测者区分信息；
+    猜错不消费真配对码（避免局域网里有人乱猜把配对打断）。"""
+    now = time.monotonic() if now is None else now
+    upload_token = secrets.token_urlsafe(32)
+    with _pair_lock:
+        if not _token_matches(token, _pair_state["pair_token"],
+                              _pair_state["pair_expires_at"], now):
+            raise PairError(
+                "invalid_token", "配对码无效或已过期",
+                "在网关侧重新发起配对，用新的配对码在 10 分钟内完成。",
+                status=401)
+        _pair_state.update(
+            pair_token=None, pair_expires_at=0.0,
+            upload_token=upload_token,
+            upload_expires_at=now + UPLOAD_TTL_SECONDS)
+    return {"upload_token": upload_token, "expires_in": UPLOAD_TTL_SECONDS}
+
+
+def validate_netscape_cookies(text) -> tuple[str, int]:
+    """校验 Netscape cookies.txt 内容，返回 (规范化文本, cookie 条数)。
+
+    每条 cookie 行须为 7 个 Tab 分隔字段：
+    domain / flag(TRUE|FALSE) / path / secure(TRUE|FALSE) /
+    expiry(非负整数) / name(非空) / value(可空)。
+    空行与 # 注释行允许；#HttpOnly_ 前缀行按 cookie 行校验。
+    规范化：CRLF→LF、缺文件头时补标准头、保证尾换行
+    （yt-dlp/MozillaCookieJar 靠文件头识别格式）。
+    错误只报行号，绝不回显行内容（里面是登录凭据）。
+    """
+    if not isinstance(text, str) or not text.strip():
+        raise PairError("invalid_cookies", "Cookie 内容为空",
+                        "导出 Netscape 格式 cookies.txt 后再上传。")
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:  # JSON 里混入的孤立代理字符等
+        raise PairError("invalid_cookies", "Cookie 内容不是合法 UTF-8 文本",
+                        "请上传浏览器扩展导出的 Netscape 格式文本文件。"
+                        ) from None
+    if size > COOKIES_MAX_BYTES:
+        raise PairError(
+            "cookies_too_large",
+            f"Cookie 内容超过 {COOKIES_MAX_BYTES // 1024}KB 上限",
+            "只导出需要的站点 Cookie，不要整浏览器全量导出。",
+            status=413)
+    if "\x00" in text:
+        raise PairError("invalid_cookies", "Cookie 内容含非法字符",
+                        "请上传浏览器扩展导出的 Netscape 格式文本文件。")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    count = 0
+    has_header = False
+    for lineno, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if stripped in ("# Netscape HTTP Cookie File",
+                            "# HTTP Cookie File"):
+                has_header = True
+                continue
+            if not stripped.startswith("#HttpOnly_"):
+                continue  # 普通注释行
+            line = stripped[len("#HttpOnly_"):]
+        fields = line.split("\t")
+        ok = len(fields) == 7
+        if ok:
+            domain, flag, path, secure, expiry, name, _value = fields
+            ok = (
+                bool(domain) and " " not in domain
+                and flag.upper() in ("TRUE", "FALSE")
+                and path.startswith("/")
+                and secure.upper() in ("TRUE", "FALSE")
+                and expiry.isdigit()
+                and bool(name)
+            )
+        if not ok:
+            raise PairError(
+                "invalid_cookies",
+                f"第 {lineno} 行不是合法的 Netscape Cookie 行"
+                "（需要 7 个 Tab 分隔字段）",
+                "用浏览器扩展导出 Netscape 格式 cookies.txt，"
+                "不要手工改成空格分隔。")
+        count += 1
+    if count == 0:
+        raise PairError("invalid_cookies", "没有找到任何 Cookie 行",
+                        "确认导出的是 Netscape 格式且包含已登录站点的 Cookie。")
+    normalized = "\n".join(lines).rstrip("\n") + "\n"
+    if not has_header:
+        normalized = "# Netscape HTTP Cookie File\n" + normalized
+    return normalized, count
+
+
+def _write_cookies_file(text: str) -> int:
+    """原子写 COOKIES_FILE：同目录临时文件 0600 → fsync → os.replace。
+    返回写入字节数。COOKIES_FILE 未配置/目录不存在如实报错，不猜路径。"""
+    if not COOKIES_FILE:
+        raise PairError(
+            "not_configured",
+            "网关未配置 Cookie 文件路径，无法保存上传的 Cookie",
+            "给网关设置环境变量 YTDLP_COOKIES（或 COOKIES_FILE）"
+            "指向 cookies.txt 路径后重启网关；"
+            "docker compose 部署已默认 /config/cookies.txt。",
+            status=503)
+    target = os.path.abspath(COOKIES_FILE)
+    directory = os.path.dirname(target)
+    if not os.path.isdir(directory):
+        raise PairError(
+            "not_configured",
+            "Cookie 文件所在目录不存在或网关不可见",
+            "确认 YTDLP_COOKIES/COOKIES_FILE 指向的目录已创建"
+            "（容器部署需挂载该目录）且网关可写，改完重启网关。",
+            status=503)
+    data = text.encode("utf-8")
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".cookies-")
+    try:
+        os.fchmod(fd, 0o600)  # 内容写入前先收紧权限
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+        os.chmod(target, 0o600)
+    except OSError as e:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise PairError(
+            "write_failed", f"Cookie 文件写入失败：{e.strerror or e}",
+            "确认 Cookie 目录对网关进程可写（config 目录不能只读挂载）。",
+            status=500) from e
+    return len(data)
+
+
+def upload_cookies(upload_token, cookies_netscape,
+                   now: float | None = None) -> dict:
+    """校验上传令牌 + Netscape 格式后落盘；成功即消费令牌（单次）。
+
+    全程持锁：并发拿同一令牌上传只有一个能成功。
+    格式错误/未配置/写入失败不消费令牌，用户改好后可在有效期内重试；
+    响应只报条数与字节数，永不回传 Cookie 内容。
+    """
+    now = time.monotonic() if now is None else now
+    with _pair_lock:
+        if not _token_matches(upload_token, _pair_state["upload_token"],
+                              _pair_state["upload_expires_at"], now):
+            raise PairError(
+                "invalid_token", "上传令牌无效或已过期",
+                "重新发起配对，用新的配对码换取上传令牌后立即上传。",
+                status=401)
+        normalized, count = validate_netscape_cookies(cookies_netscape)
+        written = _write_cookies_file(normalized)
+        _pair_state.update(upload_token=None, upload_expires_at=0.0)
+    return {"saved": True, "cookie_count": count, "bytes": written}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # 不记录请求行（磁力链接/查询参数含隐私）
         pass
@@ -831,9 +1073,13 @@ class Handler(BaseHTTPRequestHandler):
     def _magnet_error(self, e: MagnetError):
         self._json(e.status, e.payload())
 
-    def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > 64 * 1024:
+    def _read_json_body(self, max_bytes: int = 64 * 1024) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise MagnetError("invalid_request", "请求体长度不合法",
+                              "", status=400) from None
+        if length <= 0 or length > max_bytes:
             raise MagnetError("invalid_request", "请求体缺失或过大",
                               "", status=400)
         try:
@@ -898,9 +1144,38 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(404, {"code": 404, "msg": "not found"})
 
+    def _drain_body(self):
+        """无请求体的端点也要吞掉客户端可能带的小 body，
+        免得残留字节污染同连接的下一个请求。"""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if 0 < length <= 64 * 1024:
+            self.rfile.read(length)
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         try:
+            if parsed.path == "/pair/start":
+                self._drain_body()
+                data = pair_start()
+                # data 信封与网关其它端点一致；顶层同名字段方便 App 直取
+                self._json(200, {"code": 200, "data": data, **data})
+                return
+            if parsed.path == "/pair/claim":
+                body = self._read_json_body()
+                data = pair_claim(body.get("token"))
+                self._json(200, {"code": 200, "data": data, **data})
+                return
+            if parsed.path == "/cookies":
+                # 内容上限 256KB 在 upload_cookies 里按解码后字节数判；
+                # 请求体上限放宽到 1MB 容 JSON 转义开销
+                body = self._read_json_body(max_bytes=1024 * 1024)
+                data = upload_cookies(body.get("upload_token"),
+                                      body.get("cookies_netscape"))
+                self._json(200, {"code": 200, "data": data, **data})
+                return
             if parsed.path == "/magnet/add":
                 body = self._read_json_body()
                 data = magnet_add(str(body.get("magnet") or ""),
@@ -918,7 +1193,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"code": 200, "data": data})
                 return
             self._json(404, {"code": 404, "msg": "not found"})
-        except MagnetError as e:
+        except (MagnetError, PairError) as e:
             self._magnet_error(e)
         except Exception as e:  # 兜底诚实报错，不吞
             self._json(500, {"code": 500, "error": "internal",

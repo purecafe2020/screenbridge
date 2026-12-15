@@ -72,7 +72,36 @@ WebView，页面自行签名），不经过后端。注意：抖音服务端引�
 个别站点（如 Instagram、X 内容）需要 Cookie 才能提取。
 把**你自己**的 cookies.txt（浏览器扩展导出的 Netscape 格式）放到
 `backend/config/cookies.txt`，网关会自动带上。注意 config 目录必须可写——yt-dlp 解析后会回写刷新 Cookie，只读挂载会导致解析失败。Cookie 只存在你
-自己的服务器上，不经过 App、不经过任何第三方。
+自己的服务器上，不经过任何第三方。
+
+### 配对上传 Cookie（免手动拷文件）
+
+不想手动拷文件时，App 可走网关配对接口把你导出的 cookies.txt
+发到你自己的网关（与手动放文件等价，落到同一个路径）：
+
+1. `POST /pair/start`（无请求体）→ 返回一次性配对码
+   `token`（10 分钟有效，同一时刻只有一个有效，再次发起作废上一个）
+   与二维码载荷模板 `payload_hint`
+   （`screenbridge://pair?gateway=<gateway_base_url>&token=<token>`，
+   App 填入自己连的网关地址与配对码拼二维码）。
+2. `POST /pair/claim`，请求体 `{"token": "<配对码>"}` → 校验通过即
+   消费配对码（不可重用），返回单次上传令牌 `upload_token`
+   （10 分钟有效，只能成功上传一次）。错误/过期/已用的配对码统一
+   返回 401 `invalid_token`。
+3. `POST /cookies`，请求体
+   `{"upload_token": "<上传令牌>", "cookies_netscape": "<cookies.txt 全文>"}`
+   → 网关校验 Netscape 格式（每行 7 个 Tab 分隔字段，上限 256KB）
+   后原子写入 Cookie 文件路径（权限 0600），响应只报保存的条数，
+   永不回传 Cookie 内容，网关日志也不记录。格式错误返回 400 并指出
+   行号（不回显内容），此时上传令牌不消费，改好后可在有效期内重试。
+
+写入路径由环境变量 `YTDLP_COOKIES`（或 `COOKIES_FILE`）指定，
+docker compose 已默认 `/config/cookies.txt`（即宿主机
+`backend/config/cookies.txt`），开箱可用；手动运行网关时需自己设置，
+未设置时 `/cookies` 如实返回 503 `not_configured` 并给出配置指引，
+不会把 Cookie 写到别处。令牌只存在网关内存里，重启网关即全部失效。
+与网关其它接口一样，配对接口只应在局域网/自有组网内使用，
+不要把端口转发到公网。
 
 ## 磁力任务（可选高级项，需你自己的 qBittorrent）
 
