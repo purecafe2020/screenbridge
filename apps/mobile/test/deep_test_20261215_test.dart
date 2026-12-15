@@ -155,6 +155,39 @@ void deepTestBiliFb() {
     });
   });
 
+  group('自查其他平台', () {
+    test('B站合集 ugc_season 全集可见', () {
+      final view = parseBiliView({
+        'code': 0,
+        'data': {
+          'title': '合集',
+          'pages': [
+            {'cid': 1, 'part': '一', 'page': 1, 'duration': 60},
+          ],
+          'ugc_season': {
+            'sections': [
+              {
+                'episodes': [
+                  {'cid': 11, 'title': '第1集', 'bvid': 'BVaaaaaaaaaa', 'duration': 600},
+                  {'cid': 12, 'title': '第2集', 'bvid': 'BVbbbbbbbbbb', 'duration': 700},
+                ],
+              },
+            ],
+          },
+        },
+      });
+      expect(view.pages.length, 2);
+      expect(view.pages[1].bvid, 'BVbbbbbbbbbb');
+      final pending = biliPendingChannel(
+          title: '合集', bvid: 'BVaaaaaaaaaa', page: view.pages[1]);
+      expect(pending.pendingSourceUrl, contains('BVbbbbbbbbbb'));
+    });
+    test('DASH manifest 是可播候选', () {
+      expect(isPlayableMediaUrl('https://x.fbcdn.net/v/dash.mpd?sig=1'), isTrue);
+      expect(webShareVideoKeys, contains('dash_manifest_url'));
+    });
+  });
+
   group('Facebook 预览流识别', () {
     test('og 时长提取与预览判定', () {
       const page = WebPageData(

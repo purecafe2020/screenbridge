@@ -1804,6 +1804,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           headers: channel.headers,
           audioUrl: channel.fallbackAudioUrl,
           audioHeaders: channel.headers,
+          durationSec: channel.durationSec,
+          qualityLabel: channel.qualityLabel,
         ),
         keepRecovery: true,
       );
@@ -4379,6 +4381,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       headers: e.headers,
                       audioUrl: e.audioUrl,
                       audioHeaders: e.audioHeaders,
+                      fallbackUrl: e.fallbackUrl,
+                      durationSec: e.durationSec,
                     )),
                     onLongPress: () async {
                       await PlayHistory.remove(e.url);

@@ -14,7 +14,8 @@ class ChannelFav {
   static Set<String> _keys = const {};
   static Set<String> get keys => Set.unmodifiable(_keys);
 
-  static String keyOf(StreamChannel c) => '${c.name}|${c.url}';
+  static String keyOf(StreamChannel c) =>
+      '${c.name}|${c.isPending ? c.pendingSourceUrl : c.url}';
 
   static Future<void> load() async {
     try {

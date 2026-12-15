@@ -251,6 +251,7 @@ StreamChannel _channelForStream(YoutubeStream stream,
     fallbackUrl: fallback?.url ?? stream.fallbackUrl,
     fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
     qualityLabel: stream.qualityLabel,
+    durationSec: stream.durationSec,
   );
 }
 
@@ -307,6 +308,7 @@ class YoutubeStream {
     this.audioFormat = '',
     this.fallbackAudioFormat = '',
     this.fallbackHeight = 0,
+    this.durationSec = 0,
   });
   final String title;
   final String url;
@@ -337,6 +339,9 @@ class YoutubeStream {
   /// 内嵌备选流的清晰度高度（收集完整性判定用）；0 表示
   /// 未知，按本流 [height] 近似。
   final int fallbackHeight;
+
+  /// 目标时长（秒，videoDetails.lengthSeconds；0=未知/直播）。
+  final int durationSec;
 
   /// 播放本流必须附带的请求头：googlevideo 地址与签发
   /// 客户端绑定，UA 不符返回 403。跨客户端备选各自带
@@ -764,6 +769,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   }
   final vd = json['videoDetails'] as Map<String, dynamic>?;
   final title = (vd?['title'] as String? ?? '').trim();
+  final durationSec =
+      int.tryParse('${vd?['lengthSeconds'] ?? ''}') ?? 0;
   final sd = json['streamingData'] as Map<String, dynamic>?;
   final isLive = vd?['isLiveContent'] == true;
   final hls = sd?['hlsManifestUrl'] as String?;
@@ -800,6 +807,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
         fallbackHeight: muxed?.height ?? 720,
         clientName: clientName,
         audioFormat: pair.audioFormat,
+        durationSec: durationSec,
       ));
     }
     return YoutubeParseOutcome.ok(YoutubeStream(
@@ -813,6 +821,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       fallbackHeight: pair?.height ?? 0,
       clientName: clientName,
       fallbackAudioFormat: pair?.audioFormat ?? '',
+      durationSec: isLive ? 0 : durationSec,
     ));
   }
   if (isLive) {
@@ -836,7 +845,23 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     // signatureCipher 等）才如实失败，转交解析服务。
     final pair = selectAdaptivePair(sd, title,
         userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
-    if (pair != null) return YoutubeParseOutcome.ok(pair);
+    if (pair != null) {
+      return YoutubeParseOutcome.ok(YoutubeStream(
+        title: pair.title,
+        url: pair.url,
+        qualityLabel: pair.qualityLabel,
+        height: pair.height,
+        audioUrl: pair.audioUrl,
+        userAgent: pair.userAgent,
+        fallbackUrl: pair.fallbackUrl,
+        fallbackAudioUrl: pair.fallbackAudioUrl,
+        clientName: pair.clientName,
+        audioFormat: pair.audioFormat,
+        fallbackAudioFormat: pair.fallbackAudioFormat,
+        fallbackHeight: pair.fallbackHeight,
+        durationSec: durationSec,
+      ));
+    }
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
       S.tr(
@@ -860,6 +885,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     clientName: clientName,
     audioFormat: youtubeAudioFormatLabel(best),
     fallbackAudioFormat: pair?.audioFormat ?? '',
+    durationSec: durationSec,
   ));
 }
 

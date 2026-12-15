@@ -678,6 +678,8 @@ const webShareVideoKeys = <String>[
   'm3u8_url',
   'mp4_sd_url',
   'downloadAddr',
+  'dash_manifest_url',
+  'dashManifestUrl',
 ];
 
 /// 候选来源档位（越大越可信）：平台 JSON 高清键最高，
@@ -812,8 +814,12 @@ bool isPlayableMediaUrl(String url) {
     return false;
   }
   final path = u.split('?').first;
-  if (path.endsWith('.mp4') || path.endsWith('.m3u8')) return true;
-  if (u.contains('.mp4?') || u.contains('.m3u8?')) return true;
+  if (path.endsWith('.mp4') || path.endsWith('.m3u8') || path.endsWith('.mpd')) {
+    return true;
+  }
+  if (u.contains('.mp4?') || u.contains('.m3u8?') || u.contains('.mpd?')) {
+    return true;
+  }
   // 无扩展名的已知媒体地址形态
   return u.contains('video.twimg.com/') ||
       u.contains('v.redd.it/') ||

@@ -77,7 +77,8 @@ class BilibiliResolver implements StreamResolver {
           title: view.title,
           pages: [view.pages.first],
           totalParts: view.pages.length,
-          fetch: (page) => api.playStream(targetBvid, page.cid),
+          fetch: (page) =>
+            api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
           explicitPart: true,
         );
         channels.addAll(first.channels);
@@ -115,7 +116,8 @@ class BilibiliResolver implements StreamResolver {
       title: view.title,
       pages: selected,
       totalParts: view.pages.length,
-      fetch: (page) => api.playStream(targetBvid, page.cid),
+      fetch: (page) =>
+            api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
       explicitPart: biliExplicitPart(url) != null,
     );
     return ResolvedStream(channels: result.channels, sourceUrl: url);
@@ -211,7 +213,11 @@ class BiliView {
 
 class BiliPage {
   const BiliPage(
-      {required this.cid, required this.part, this.page = 0, this.durationSec = 0});
+      {required this.cid,
+      required this.part,
+      this.page = 0,
+      this.durationSec = 0,
+      this.bvid = ''});
   final int cid;
   final String part;
 
@@ -220,6 +226,9 @@ class BiliPage {
 
   /// 该集时长（秒，接口 duration；0=未知）。
   final int durationSec;
+
+  /// 该集自己的 BV 号（合集 ugc_season 每集不同；空=用稿件 BV）。
+  final String bvid;
 }
 
 /// 解析 view 接口 JSON（纯函数，可单测）。
@@ -252,6 +261,38 @@ BiliView parseBiliView(Map<String, dynamic> json) {
       durationSec:
           m['duration'] is num ? (m['duration'] as num).toInt() : 0,
     ));
+  }
+  // 合集（ugc_season）：每集是独立稿件，集名/cid/BV 在
+  // sections[].episodes[] 里；集数多于 pages 时以合集为准，
+  // 否则合集只能看到当前一集（与 140 集截断同类问题）。
+  final season = data['ugc_season'];
+  if (season is Map) {
+    final episodes = <BiliPage>[];
+    final sections = season['sections'];
+    if (sections is List) {
+      for (final sec in sections) {
+        if (sec is! Map) continue;
+        final eps = sec['episodes'];
+        if (eps is! List) continue;
+        for (final ep in eps) {
+          if (ep is! Map) continue;
+          final m = ep.cast<String, dynamic>();
+          final cid = m['cid'];
+          if (cid is! num) continue;
+          episodes.add(BiliPage(
+            cid: cid.toInt(),
+            part: (m['title'] is String ? m['title'] as String : '').trim(),
+            page: episodes.length + 1,
+            durationSec:
+                m['duration'] is num ? (m['duration'] as num).toInt() : 0,
+            bvid: m['bvid'] is String ? m['bvid'] as String : '',
+          ));
+        }
+      }
+    }
+    if (episodes.length > pages.length) {
+      return BiliView(title: title, pages: episodes);
+    }
   }
   if (pages.isEmpty) {
     // 极少数稿件 pages 缺失时退回顶层 cid
@@ -513,7 +554,8 @@ StreamChannel biliPendingChannel({
     group: '哔哩哔哩',
     headers: biliPlaybackHeaders,
     durationSec: page.durationSec,
-    pendingSourceUrl: 'https://www.bilibili.com/video/$bvid?p=$partNo',
+    pendingSourceUrl:
+        'https://www.bilibili.com/video/${page.bvid.isEmpty ? bvid : page.bvid}?p=$partNo',
   );
 }
 
