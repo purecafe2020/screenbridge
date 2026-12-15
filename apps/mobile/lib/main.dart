@@ -13,6 +13,7 @@ import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/live_push.dart';
 import 'core/parse_backend.dart';
+import 'core/playback_probe.dart';
 import 'core/play_history.dart';
 import 'core/profile.dart';
 import 'core/save_location.dart';
@@ -56,6 +57,7 @@ Future<void> main(List<String> args) async {
   await License.load(); // 加载商用授权码（若有）
   await Watermark.load(); // 加载水印偏好（仅注册版生效）
   await SaveLocation.load(); // 加载保存位置偏好
+  await installEgressProxyOverride(); // 解析出口与 mpv 同源（系统代理）
   await ParseBackend.load(); // 加载解析服务后端（可选，未配置=仅引导）
   await UrlHistory.load(); // 加载源流地址历史
   await ShareGallery.load(); // 加载作品墙索引 + 分享后本地处理设置

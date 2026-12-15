@@ -432,6 +432,7 @@ bool shouldUseSystemProxy({
   if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
     return false;
   }
+  if (isPrivateOrLocalHost(host)) return false;
   return !isDomesticCdnHost(host);
 }
 
@@ -566,6 +567,112 @@ String? parseWindowsProxyServer(String raw) {
   return fallback;
 }
 
+/// 私网/本机主机（纯函数）：自建网关、软路由等 LAN 地址
+/// 永远直连，系统代理只会把局域网请求送出门。
+bool isPrivateOrLocalHost(String host) {
+  final h = host.toLowerCase();
+  if (h.endsWith('.local') || h.endsWith('.lan') || h == '::1') return true;
+  final parts = h.split('.');
+  if (parts.length != 4) return false;
+  final nums = parts.map(int.tryParse).toList();
+  if (nums.any((n) => n == null)) return false;
+  final a = nums[0]!, b = nums[1]!;
+  return a == 10 ||
+      a == 127 ||
+      (a == 172 && b >= 16 && b <= 31) ||
+      (a == 192 && b == 168) ||
+      (a == 169 && b == 254);
+}
+
+/// 解析 reg query 的 ProxyEnable DWORD（纯函数）：输出形态
+/// `ProxyEnable    REG_DWORD    0x1`，也可能是 0x00000001，
+/// 旧的 contains('0x1') 对后者误判为未启用。
+bool parseWindowsProxyEnable(String regOutput) {
+  final m = RegExp(r'ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)')
+      .firstMatch(regOutput);
+  if (m == null) return false;
+  return (int.tryParse(m.group(1)!, radix: 16) ?? 0) != 0;
+}
+
+/// 从 PAC 脚本文本提取首个 PROXY 指令（纯函数）：
+/// `return "PROXY 127.0.0.1:7890; DIRECT"` 形态。只取
+/// 静态首选，不执行 JS（FindProxyForURL 的条件逻辑不
+/// 模拟，取不到就如实无代理）。
+String? parsePacProxy(String pacText) {
+  final m = RegExp(r'PROXY\s+([A-Za-z0-9._\-]+:\d+)').firstMatch(pacText);
+  if (m == null) return null;
+  return normalizeMpvProxy(m.group(1)!);
+}
+
+// ————————————————————————————————————————————————
+// 解析出口：Dart HttpClient 默认只读环境变量、不读 Windows
+// 注册表系统代理。mpv 喂了 http-proxy 能播，解析器直连
+// 却在 TLS 握手被掐（真机 v0.24.2：7 客户端全
+// HandshakeException、proxy=none）。全局 HttpOverrides
+// 让所有 Dart HTTP（解析器/后端/下载/探针）与 mpv 共用
+// 同一份出口决策：海外主机经系统代理，国内/LAN 直连。
+// ————————————————————————————————————————————————
+
+ProxyInfo? _egressProxyInfo;
+bool _egressInstalled = false;
+
+/// 当前解析出口代理（诊断用，null=直连/未检测）。
+ProxyInfo? get egressProxyInfo => _egressProxyInfo;
+
+/// 某 URL 的解析出口描述（纯诊断）：与 mpv 同格式。
+String describeEgressFor(String url) {
+  final used = playbackProxyUrl(
+          url: url, variant: PlaybackVariant.normal, proxy: _egressProxyInfo) !=
+      null;
+  return describePlaybackProxy(_egressProxyInfo, used: used);
+}
+
+class _EgressHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.findProxy = (uri) {
+      final proxyUrl = playbackProxyUrl(
+          url: uri.toString(),
+          variant: PlaybackVariant.normal,
+          proxy: _egressProxyInfo);
+      return dartProxyDirective(proxyUrl);
+    };
+    final info = _egressProxyInfo;
+    if (info != null) {
+      final uri = Uri.tryParse(info.url);
+      if (uri != null && uri.userInfo.isNotEmpty) {
+        final parts = uri.userInfo.split(':');
+        client.addProxyCredentials(
+          uri.host,
+          uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80),
+          '',
+          HttpClientBasicCredentials(
+            Uri.decodeComponent(parts.first),
+            parts.length > 1
+                ? Uri.decodeComponent(parts.sublist(1).join(':'))
+                : '',
+          ),
+        );
+      }
+    }
+    return client;
+  }
+}
+
+/// 安装解析出口（启动时调用）：检测系统代理并装全局
+/// HttpOverrides。检测失败=直连，绝不拖垮启动。重复调用
+/// 只刷新检测结果（用户中途开关代理后重解析即生效，
+/// 配合缓存 TTL）。
+Future<ProxyInfo?> installEgressProxyOverride() async {
+  _egressProxyInfo = await detectSystemProxyCached();
+  if (!_egressInstalled) {
+    HttpOverrides.global = _EgressHttpOverrides();
+    _egressInstalled = true;
+  }
+  return _egressProxyInfo;
+}
+
 /// 检测系统代理：环境变量优先；Windows 再读注册表
 /// Internet Settings（ProxyEnable=1 时的 ProxyServer）。
 /// 任何失败返回 null，绝不拖垮播放。
@@ -578,7 +685,10 @@ Future<ProxyInfo?> detectSystemProxy() async {
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
     final enable =
         await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
-    if (!'${enable.stdout}'.contains('0x1')) return null;
+    if (!parseWindowsProxyEnable('${enable.stdout}')) {
+      // ProxyEnable 关时仍可能有 PAC 自动配置（AutoConfigURL）
+      return await _detectPacProxy(key);
+    }
     final server =
         await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
     for (final line in '${server.stdout}'.split('\n')) {
@@ -588,16 +698,70 @@ Future<ProxyInfo?> detectSystemProxy() async {
         if (parsed != null) return ProxyInfo(parsed, 'registry');
       }
     }
+    return await _detectPacProxy(key);
+  } catch (_) {}
+  return null;
+}
+
+/// PAC 自动配置兜底：读 AutoConfigURL，取脚本首个静态
+/// PROXY 指令。file:// 本地读，http(s) 直连拉（PAC 多在
+/// 本地/局域网；拉不到如实返回 null）。
+Future<ProxyInfo?> _detectPacProxy(String key) async {
+  try {
+    final r = await Process.run('reg', ['query', key, '/v', 'AutoConfigURL']);
+    String? pacUrl;
+    for (final line in '${r.stdout}'.split('\n')) {
+      final m = RegExp(r'AutoConfigURL\s+REG_SZ\s+(.+)$').firstMatch(line);
+      if (m != null) pacUrl = m.group(1)!.trim();
+    }
+    if (pacUrl == null || pacUrl.isEmpty) return null;
+    String text;
+    if (pacUrl.startsWith('file://')) {
+      text = await File(Uri.parse(pacUrl).toFilePath())
+          .readAsString()
+          .timeout(const Duration(seconds: 3));
+    } else {
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      try {
+        final req = await client
+            .getUrl(Uri.parse(pacUrl))
+            .timeout(const Duration(seconds: 3));
+        final res = await req.close().timeout(const Duration(seconds: 3));
+        text = await res.transform(utf8.decoder).join();
+      } finally {
+        client.close(force: true);
+      }
+    }
+    final parsed = parsePacProxy(text);
+    if (parsed != null) return ProxyInfo(parsed, 'pac');
   } catch (_) {}
   return null;
 }
 
 Future<ProxyInfo?>? _proxyCache;
+DateTime? _proxyCacheAt;
 
 /// 系统代理检测（全进程只检一次）：探针与播放器共用同一
 /// 结果，避免两边检测时机不同得出不同出口。
-Future<ProxyInfo?> detectSystemProxyCached() =>
-    _proxyCache ??= detectSystemProxy();
+/// 60 秒 TTL：用户中途开关系统代理后，下一轮解析/播放
+/// 能跟上，不必重启 App（旧版全进程只检一次，诊断里
+/// proxy=none 可能只是启动时代理还没开）。
+Future<ProxyInfo?> detectSystemProxyCached() {
+  final at = _proxyCacheAt;
+  if (_proxyCache == null ||
+      at == null ||
+      DateTime.now().difference(at) > const Duration(seconds: 60)) {
+    _proxyCacheAt = DateTime.now();
+    _proxyCache = detectSystemProxy().then((info) {
+      _egressProxyInfo = info;
+      return info;
+    });
+  }
+  return _proxyCache!;
+}
 
 /// 清除代理检测缓存（仅测试/系统代理变更后手动刷新用）。
-void resetSystemProxyCache() => _proxyCache = null;
+void resetSystemProxyCache() {
+  _proxyCache = null;
+  _proxyCacheAt = null;
+}

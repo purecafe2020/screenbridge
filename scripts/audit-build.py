@@ -491,6 +491,17 @@ def audit_features_20261215():
           and has("stream_player.dart", "proxyUrl: egressProxy"))
     check("youtube: collection deadline present",
           has("youtube_resolver.dart", "totalBudget"))
+    # Resolver egress (2026-12-15): Dart HTTP must share mpv's
+    # system-proxy decision via global HttpOverrides; registry
+    # ProxyEnable DWORD + PAC fallback; LAN bypass.
+    check("egress: resolver HttpOverrides installed",
+          has("playback_probe.dart", "installEgressProxyOverride")
+          and has("playback_probe.dart", "HttpOverrides.global")
+          and "installEgressProxyOverride" in read(ROOT / "apps/mobile/lib/main.dart"))
+    check("egress: registry DWORD + PAC + LAN bypass present",
+          has("playback_probe.dart", "parseWindowsProxyEnable")
+          and has("playback_probe.dart", "parsePacProxy")
+          and has("playback_probe.dart", "isPrivateOrLocalHost"))
 
 
 def main():

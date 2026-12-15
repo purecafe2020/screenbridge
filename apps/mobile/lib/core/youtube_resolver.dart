@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
 import 'l10n.dart';
+import 'playback_probe.dart';
 import 'stream_resolver.dart';
 
 /// YouTube 解析器：把用户贴的 YouTube 视频链接解析成可播放的合成流。
@@ -92,6 +93,8 @@ class YoutubeResolver implements StreamResolver {
       throw StreamSourceException(
           S.tr('没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
+    // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
+    await installEgressProxyOverride();
     final api = _YoutubeApi();
     // 全部客户端的候选都留着：首选声音轨下载/挂载失败时，
     // 备选链要能换另一客户端的配对、另一声音格式或带声音
@@ -177,6 +180,7 @@ class YoutubeResolver implements StreamResolver {
             '${selection.primary.isPair ? 'pair' : 'muxed'} '
             '${selection.primary.height}p; '
             'visitorData=${api.hasVisitorData ? 'yes' : 'no'}; '
+            'proxy=${describeEgressFor('https://www.youtube.com/')}; '
             'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
     }
@@ -184,8 +188,9 @@ class YoutubeResolver implements StreamResolver {
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
     // 由播放看门狗决定何时转交解析服务。报错带逐客户端
     // 诊断（哪个客户端、什么原因），不只报最后一个。
-    final failure =
-        StreamSourceException(formatYoutubeClientFailures(clientFailures));
+    final failure = StreamSourceException(
+        '${formatYoutubeClientFailures(clientFailures)}'
+        '（proxy=${describeEgressFor('https://www.youtube.com/')}）');
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
   }
