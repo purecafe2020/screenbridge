@@ -131,6 +131,27 @@ void main() {
     expect(hi.diagnostic, contains('selected=1280x720@2500000'));
   });
 
+  test('preferMuxedAudio picks muxed variant over separate-audio', () {
+    const master = '#EXTM3U\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="en",DEFAULT=YES,URI="audio/index.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=854x480,CODECS="avc1.4d401f",AUDIO="aud"\n'
+        'v480-sep/index.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aud"\n'
+        'v480-mux/index.m3u8\n';
+    // 默认（录制/点播）仍选高码率独立音轨变体，行为不变。
+    final def = selectHlsSource(master, 'https://h/master.m3u8',
+        maxHeight: 480)!;
+    expect(def.videoUrl, contains('v480-sep'));
+    expect(def.hasSeparateAudio, isTrue);
+    // 直播单变量：同档优先合一，单路无外挂、不报缺组。
+    final live = selectHlsSource(master, 'https://h/master.m3u8',
+        maxHeight: 480, preferMuxedAudio: true)!;
+    expect(live.videoUrl, contains('v480-mux'));
+    expect(live.audioUrl, isEmpty);
+    expect(live.hasSeparateAudio, isFalse);
+    expect(live.declaredAudioGroupMissing, isFalse);
+  });
+
   test('resolveLiveHlsVariant missing audio group falls back to master',
       () async {
     const master = '#EXTM3U\n'

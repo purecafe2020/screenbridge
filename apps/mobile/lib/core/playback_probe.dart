@@ -1336,7 +1336,8 @@ Future<LiveHlsVariantResolution> resolveLiveHlsVariant(String url,
       return const LiveHlsVariantResolution(null, 'media-direct');
     }
     final selection =
-        selectHlsSource(masterText, masterFinal, maxHeight: maxHeight);
+        selectHlsSource(masterText, masterFinal,
+            maxHeight: maxHeight, preferMuxedAudio: true);
     if (selection == null) {
       return LiveHlsVariantResolution(
           null, 'variants=${variants.length} no-selection');
