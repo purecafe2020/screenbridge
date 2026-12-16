@@ -47,7 +47,24 @@ const int kRangeProxyFirstChunkBytes = 512 * 1024;
 
 /// 是否需要走有界 Range 代理的主机（纯函数）。
 bool needsBoundedRangeProxy(String url) {
-  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  // HLS 清单/分片永不走有界 Range 代理：清单是持续更新的
+  // 小文本，代理按文件 cursor 续拉会截断/空块，mpv 拿到
+  // 999 字节后 EOF 重连、一直缓冲不出画（2026-12-16
+  // YouTube 直播 manifest.googlevideo.com 真机）。清单与
+  // 分片请求天然有界，mpv 直连即可。
+  if (host == 'manifest.googlevideo.com' ||
+      host.endsWith('.manifest.googlevideo.com')) {
+    return false;
+  }
+  final path = uri.path.toLowerCase();
+  if (path.endsWith('.m3u8') ||
+      path.contains('/api/manifest/') ||
+      path.contains('/manifest/hls')) {
+    return false;
+  }
   return host == 'googlevideo.com' || host.endsWith('.googlevideo.com');
 }
 

@@ -281,6 +281,7 @@ StreamChannel _channelForStream(YoutubeStream stream,
     fallbackAudioUrl: fallback?.audioUrl ?? stream.fallbackAudioUrl,
     qualityLabel: stream.qualityLabel,
     durationSec: stream.durationSec,
+    isLive: stream.isLive,
   );
 }
 
@@ -338,6 +339,7 @@ class YoutubeStream {
     this.fallbackAudioFormat = '',
     this.fallbackHeight = 0,
     this.durationSec = 0,
+    this.isLive = false,
   });
   final String title;
   final String url;
@@ -371,6 +373,7 @@ class YoutubeStream {
 
   /// 目标时长（秒，videoDetails.lengthSeconds；0=未知/直播）。
   final int durationSec;
+  final bool isLive;
 
   /// 播放本流必须附带的请求头：googlevideo 地址与签发
   /// 客户端绑定，UA 不符返回 403。跨客户端备选各自带
@@ -857,6 +860,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       clientName: clientName,
       fallbackAudioFormat: pair?.audioFormat ?? '',
       durationSec: isLive ? 0 : durationSec,
+      isLive: isLive,
     ));
   }
   if (isLive) {

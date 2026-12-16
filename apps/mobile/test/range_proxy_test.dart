@@ -13,6 +13,20 @@ void main() {
       expect(needsBoundedRangeProxy('https://www.youtube.com/watch'), isFalse);
       expect(needsBoundedRangeProxy('https://example.com/a.mp4'), isFalse);
     });
+    test('HLS manifest/segments never range-proxied (live)', () {
+      expect(
+          needsBoundedRangeProxy(
+              'https://manifest.googlevideo.com/api/manifest/hls_variant/x/playlist/index.m3u8'),
+          isFalse);
+      expect(
+          needsBoundedRangeProxy(
+              'https://rr1---sn-x.googlevideo.com/api/manifest/hls/x'),
+          isFalse);
+      expect(
+          needsBoundedRangeProxy(
+              'https://rr1---sn-x.googlevideo.com/videoplayback?x=1'),
+          isTrue);
+    });
     test('parseRangeHeader', () {
       expect(parseRangeHeader('bytes=0-'), (0, null));
       expect(parseRangeHeader('bytes=100-199'), (100, 199));

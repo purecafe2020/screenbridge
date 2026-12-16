@@ -242,8 +242,8 @@ class StreamPlayer {
       ...split.rest,
     };
     bool viaProxy(String u) =>
-        needsBoundedRangeProxy(u) ||
-        (overrides.useRangeProxy == true && !_isHlsUrl(u));
+        !_isHlsUrl(u) &&
+        (needsBoundedRangeProxy(u) || overrides.useRangeProxy == true);
     lastRangeProxyUsed = viaProxy(url) ||
         (audioUrl.isNotEmpty && viaProxy(audioUrl));
     if (viaProxy(url)) {

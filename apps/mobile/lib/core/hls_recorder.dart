@@ -24,6 +24,7 @@ class StreamChannel {
     this.durationSec = 0,
     this.pendingSourceUrl = '',
     this.qualityLabel = '',
+    this.isLive = false,
   });
 
   final String name;
@@ -75,6 +76,11 @@ class StreamChannel {
   /// 切换与列表展示用，不再只拼进 name。
   final String qualityLabel;
 
+  /// 直播频道：HLS 清单音画合一自适应，播放时不做独立
+  /// 音轨探测/外挂（探针在直播 master 上误报独立音轨，
+  /// 外挂等待拖死出画，2026-12-16 YouTube 直播真机）。
+  final bool isLive;
+
   Map<String, dynamic> toJson() => {
         'name': name,
         'url': url,
@@ -91,6 +97,7 @@ class StreamChannel {
         if (pendingSourceUrl.isNotEmpty)
           'pendingSourceUrl': pendingSourceUrl,
         if (qualityLabel.isNotEmpty) 'qualityLabel': qualityLabel,
+        if (isLive) 'isLive': true,
       };
 
   /// 容错反序列化（最近播放列表快照用）：形状不对返回 null。
@@ -119,6 +126,7 @@ class StreamChannel {
           raw['durationSec'] is num ? (raw['durationSec'] as num).toInt() : 0,
       pendingSourceUrl: str('pendingSourceUrl'),
       qualityLabel: str('qualityLabel'),
+      isLive: raw['isLive'] == true,
     );
   }
 
@@ -136,6 +144,7 @@ class StreamChannel {
         durationSec: durationSec,
         pendingSourceUrl: pendingSourceUrl,
         qualityLabel: qualityLabel,
+        isLive: isLive,
       );
 }
 

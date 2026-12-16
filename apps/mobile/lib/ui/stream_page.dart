@@ -1025,7 +1025,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       var playAudioUrl = c.audioUrl;
       var alternateAudioUrl = '';
       var audioDiagnostic = '';
-      if (playAudioUrl.isEmpty && isHlsPlaylistUrl(url)) {
+      if (playAudioUrl.isEmpty && !c.isLive && isHlsPlaylistUrl(url)) {
         final probe =
             await probeSeparateAudioSelection(url, headers: c.headers);
         if (stale()) return;
@@ -1383,7 +1383,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         stage: _fallbackStage,
         elapsed: DateTime.now().difference(started),
         positionAdvanced: _positionAdvanced,
-        canLowerQuality: const YoutubeResolver().canHandle(source),
+        canLowerQuality: !(_selected?.isLive ?? false) &&
+            const YoutubeResolver().canHandle(source),
         backendConfigured: ParseBackend.configured,
         bufferingProgress: grew,
         openInFlight: _attemptInFlightGen != null,
@@ -1485,6 +1486,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 探针通、mpv 缓冲不出画：本地中转拉取兜底一次
       // （IG/微博类 TLS 指纹/开放 Range 被拒形态）。
       if (channel != null &&
+          !channel.isLive &&
+          !isHlsPlaylistUrl(channel.url) &&
           probeSupportsRangeProxyFallback(_lastProbe) &&
           !_repairTried.contains(RepairAction.rangeProxyRetry)) {
         _repairTried.add(RepairAction.rangeProxyRetry);
