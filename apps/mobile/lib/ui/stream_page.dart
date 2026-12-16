@@ -151,6 +151,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _previewChecked = false; // 本频道预览流判定只做一次
   bool _overrunNoted = false; // 进度超过总时长提示只报一次
   bool _reResolveTried = false;
+  bool _liveReResolveTried = false; // 直播清单过期重解析只试一次
   bool _tlsRetryTried = false;
   bool _audioVariantTried = false;
   // 声音备选链各一级只试一次：备选地址（另一声音格式/合成流）
@@ -433,7 +434,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 不能让用户对着冻结画面猜（缺陷 1）。
     _subs.add(p.stallStatusStream.listen((s) {
       if (s.isNotEmpty) _diag.log('stall-status', s);
-      if (!mounted || s == _stallStatus) return;
+      if (!mounted) return;
+      // 看门狗同清单重连试满：清单多半已过期，重解析拿
+      // 新清单播直播边缘（只试一次，防死循环）。
+      if (p.stallGaveUp) unawaited(_reResolveLiveOnce());
+      if (s == _stallStatus) return;
       setState(() => _stallStatus = s);
     }));
     _subs.add(p.bufferingStream.listen((b) {
@@ -728,6 +733,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _playbackStarted = false;
       _fallbackTried = false;
       _reResolveTried = false;
+      _liveReResolveTried = false;
       _tlsRetryTried = false;
       _audioVariantTried = false;
       _variantsTried.clear();
@@ -994,6 +1000,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _previewChecked = false;
         _overrunNoted = false;
         _reResolveTried = false;
+        _liveReResolveTried = false;
         _tlsRetryTried = false;
         _audioVariantTried = false;
         _audioAltClientTried = false;
@@ -1098,6 +1105,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         tlsVerify: tlsVerify,
         variant: variant,
         overrides: overrides,
+        isLive: c.effectiveIsLive,
       );
       await player.play();
       if (_attemptInFlightGen == gen) _attemptInFlightGen = null;
@@ -1608,6 +1616,55 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     return S.tr('有界 {a}，开放 {b}', {'a': bounded, 'b': open});
   }
 
+  /// 直播清单过期/看门狗放弃后重解析一次：拿新清单从
+  /// 直播边缘播，不带旧断点。无源链接（如 IPTV 直链）
+  /// 如实留看门狗放弃文案，不假装恢复。
+  Future<void> _reResolveLiveOnce() async {
+    final channel = _selected;
+    if (_liveReResolveTried || _recovering || channel == null) return;
+    if (!channel.effectiveIsLive) return;
+    final source = _currentSourceUrl.isNotEmpty
+        ? _currentSourceUrl
+        : extractFirstUrl(_urlCtrl.text);
+    if (!source.startsWith('http')) return;
+    _liveReResolveTried = true;
+    _recovering = true;
+    _diag.log('live-re-resolve', 'source=${Uri.tryParse(source)?.host}');
+    setState(() {
+      _stage = PlaybackStage.parsing;
+      _status = S.tr('直播清单可能已过期，正在重新解析…');
+    });
+    try {
+      final resolver = StreamResolvers.detect(source);
+      final resolved = resolver == null
+          ? null
+          : await ResolvedStreamCache.instance
+              .dedupe(source, () => resolver.resolve(source));
+      if (!mounted) return;
+      if (resolved != null && resolved.channels.isNotEmpty) {
+        unawaited(ResolvedStreamCache.instance.put(
+            source,
+            CachedResolvedStream(
+                channels: resolved.channels,
+                sourceUrl: resolved.sourceUrl,
+                diagnostics: resolved.diagnostics)));
+        setState(() {
+          _channels = resolved.channels;
+          _currentSourceUrl = source;
+        });
+        final matched = matchRestoredChannel(
+            resolved.channels, channel.url, channel.name,
+            qualityLabel: channel.qualityLabel);
+        await _selectChannel(matched ?? resolved.channels.first,
+            keepRecovery: true);
+      }
+    } catch (e) {
+      _diag.log('live-re-resolve-failed', '$e');
+    } finally {
+      _recovering = false;
+    }
+  }
+
   /// 播放器报错处理：已经在播的只报诊断不打断；还没播起来时
   /// 依次自动试备选地址、重新解析（地址过期 403 的常见解法），
   /// 各一次；都失败把带诊断的失败原因写进状态栏供截图反馈。
@@ -1646,6 +1703,19 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (isEmptyExternalFileError(error)) {
         // 空外部文件名是清表残留的假错误，声音本身没事：
         // 只留诊断，不报警告、不覆盖正在播放状态。
+        return;
+      }
+      if (channel.effectiveIsLive &&
+          (isNetworkReadError(error) || isStreamDeadError(error))) {
+        // 直播断流：看门狗重开直播边缘（降档质量），不报
+        // 失败横幅；清单明确已死（403/410）直接重解析。
+        if (_audioWarning.isEmpty) {
+          _audioWarning = S.tr('播放中断，正在自动恢复；诊断见复制日志。');
+          if (mounted) {
+            setState(() => _status = '$_status $_audioWarning');
+          }
+        }
+        if (isStreamDeadError(error)) unawaited(_reResolveLiveOnce());
         return;
       }
       if (isNetworkReadError(error) && !isLiveDuration(_duration)) {

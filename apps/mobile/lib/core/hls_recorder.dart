@@ -209,6 +209,13 @@ bool isLiveStreamUrl(String url) {
     return true;
   }
   final path = uri.path.toLowerCase();
+  // YouTube 直播清单直链（旧最近播放快照无 isLive 标记时
+  // 靠它判直播）：manifest 主机只发直播 HLS 清单，点播
+  // googlevideo 文件在 rr* 主机，不误判。
+  if (uri.host.toLowerCase() == 'manifest.googlevideo.com' ||
+      path.contains('/api/manifest/')) {
+    return true;
+  }
   return path.endsWith('.flv') || path.contains('/live/');
 }
 

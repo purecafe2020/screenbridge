@@ -109,6 +109,12 @@ class StreamPlayer {
   /// 已自动重连次数（当前频道、健康恢复后清零）。
   int get stallReopenAttempts => _stallWatchdog.attempts;
 
+  /// 直播看门狗已试满放弃（UI 据此重解析拿新清单）。
+  bool get stallGaveUp => _stallWatchdog.gaveUp;
+
+  /// 直播质量阶梯：0=首播（720p 上限），每次卡顿重连降一档。
+  int _liveQualityStep = 0;
+
   final StreamController<String> _stallStatusCtrl =
       StreamController<String>.broadcast();
 
@@ -161,6 +167,7 @@ class StreamPlayer {
     PlaybackVariant variant = PlaybackVariant.normal,
     PlaybackOptionOverrides overrides = const PlaybackOptionOverrides(),
     bool liveStallWatchdog = true,
+    bool isLive = false,
   }) async {
     final request = _OpenRequest(
       url: url,
@@ -170,10 +177,12 @@ class StreamPlayer {
       tlsVerify: tlsVerify,
       variant: variant,
       overrides: overrides,
+      isLive: isLive || isLivePlaybackUrl(url),
     );
     _lastOpenRequest = request;
     _stallWatchdogEnabled = liveStallWatchdog;
     _userPaused = false;
+    _liveQualityStep = 0;
     _audioDecodeRecoveries = 0;
     _lastAudioRecoveryPosition = Duration.zero;
     _stallWatchdog.reset();
@@ -221,6 +230,7 @@ class StreamPlayer {
     await _applyHeaderProperties(split);
     await _applyDemuxerProperties(url, audioUrl, overrides);
     await _applyPlaylistAndCacheProperties(url, audioUrl, overrides);
+    await _applyLiveProperties(request);
     await _applyHwdecProperties(overrides);
     // 外挂音轨优先走 open 前预置 audio-files：mpv 在加载
     // 画面文件时一并挂音轨，避开 audio-add 命令时机问题
@@ -407,6 +417,23 @@ class StreamPlayer {
         'load-unsafe-playlists': overrides.loadUnsafePlaylists! ? 'yes' : 'no',
       if (overrides.cacheOnDisk == false) 'cache-on-disk': 'no',
     };
+    for (final e in props.entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
+  }
+
+  /// 直播质量上限 + 低延迟缓存（每次 open 复位，点播恢复
+  /// 默认）：直播默认最高码率在弱网下必卡，首播限 720p
+  /// 档码率，卡顿重连逐档降（480p/360p 档）；缓存收小、
+  /// 不为填缓存暂停，贴近直播边缘。属性均为 mpv 标准项，
+  /// 写失败不拖垮播放。
+  Future<void> _applyLiveProperties(_OpenRequest request) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    final props = livePlaybackProperties(
+        isLive: request.isLive, qualityStep: _liveQualityStep);
     for (final e in props.entries) {
       try {
         await platform.setProperty(e.key, e.value);
@@ -662,8 +689,12 @@ class StreamPlayer {
       userPaused: _userPaused,
       buffering: state.buffering,
       // 只守直播：点播卡顿重开会丢进度，归 UI 回退阶梯；
-      // 本地文件不重连。时长未知（0）即直播（isLiveDuration）。
-      isLive: isLiveDuration(state.duration) && _lastOpenIsNetworkStream,
+      // 本地文件不重连。直播判定看 open 时的显式标记/直链
+      // 形态，不能只看时长——YouTube 直播 DVR 窗口时长有限，
+      // 只看时长会误入点播 seek 恢复（2026-12-16 真机）。
+      isLive: ((_lastOpenRequest?.isLive ?? false) ||
+              isLiveDuration(state.duration)) &&
+          _lastOpenIsNetworkStream,
       error: error,
       ended: ended,
     ));
@@ -701,6 +732,9 @@ class StreamPlayer {
           !identical(_lastOpenRequest, request)) {
         return;
       }
+      // 卡顿重连降一档质量上限再重开直播边缘（不 seek
+      // 回旧位置：直播边缘才是可播点，旧位置分片已过期）。
+      _liveQualityStep = decision.attempt;
       _setStallStatus(S.tr('直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…', {
         'n': '${decision.attempt}',
         'm': '${_stallWatchdog.maxAttempts}',
@@ -725,6 +759,8 @@ class StreamPlayer {
   void _maybeRecoverVodInterruption(String error) {
     final request = _lastOpenRequest;
     if (request == null || _disposed || _userPaused) return;
+    // 直播断流归看门狗重开直播边缘，绝不 seek 回旧位置。
+    if (request.isLive) return;
     final position = player.state.position;
     if (!shouldRecoverVodInterruption(
       error: error,
@@ -736,7 +772,7 @@ class StreamPlayer {
       // 不走这条（直播看门狗守），本地文件重开无害。
       // X HLS 点播约 100 秒 tcp ffurl_read 断流同理：旧逻辑
       // 只挂失败横幅、无人重开，整集报废。
-      isVod: !isLiveDuration(player.state.duration),
+      isVod: !request.isLive && !isLiveDuration(player.state.duration),
       position: position,
       recoveries: _audioDecodeRecoveries,
       lastRecoveryPosition: _lastAudioRecoveryPosition,
@@ -755,6 +791,7 @@ class StreamPlayer {
   bool recoverPrematureEnd() {
     final request = _lastOpenRequest;
     if (request == null || _disposed || _userPaused) return false;
+    if (request.isLive) return false; // 直播 EOF 归看门狗
     final position = player.state.position;
     if (_audioRecoveryInFlight ||
         _audioDecodeRecoveries >= 3 ||
@@ -944,6 +981,54 @@ String formatAudioAttachDiagnostic({
       ? S.tr('外挂声音轨失败：{stage}', {'stage': stage})
       : S.tr('外挂声音轨失败：{stage}。播放器日志：{log}', {'stage': stage, 'log': mpvLog});
 }
+
+/// 播放直链是否直播形态（纯函数，播放器侧兜底判定）：
+/// YouTube 直播清单主机、.flv、rtmp/rtsp。UI 显式标记
+/// 为主，此判定覆盖旧快照/直链粘贴。
+bool isLivePlaybackUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  if (const {'rtmp', 'rtmps', 'rtsp', 'udp', 'rtp'}
+      .contains(uri.scheme.toLowerCase())) {
+    return true;
+  }
+  final path = uri.path.toLowerCase();
+  return uri.host.toLowerCase() == 'manifest.googlevideo.com' ||
+      path.contains('/api/manifest/') ||
+      path.endsWith('.flv') ||
+      path.contains('/live/');
+}
+
+/// 直播质量上限码率（纯函数）：首播 720p 档（约 3Mbps），
+/// 卡顿重连逐档降到 480p/360p 档，弱网先保流畅。
+int liveQualityCapBps(int qualityStep) => switch (qualityStep) {
+      <= 0 => 3000000,
+      1 => 1500000,
+      _ => 800000,
+    };
+
+/// 直播播放属性集（纯函数）：hls-bitrate 限变体选择，
+/// 缓存收小 + 不为填缓存暂停，贴近直播边缘少卡顿；
+/// 点播恢复 mpv 默认（hls-bitrate=max 等）。
+Map<String, String> livePlaybackProperties({
+  required bool isLive,
+  int qualityStep = 0,
+}) =>
+    isLive
+        ? {
+            'hls-bitrate': '${liveQualityCapBps(qualityStep)}',
+            'cache-pause': 'no',
+            'demuxer-readahead-secs': '6',
+            'demuxer-max-bytes': '${32 * 1024 * 1024}',
+            'demuxer-max-back-bytes': '${8 * 1024 * 1024}',
+          }
+        : const {
+            'hls-bitrate': 'max',
+            'cache-pause': 'yes',
+            'demuxer-readahead-secs': '1',
+            'demuxer-max-bytes': '${150 * 1024 * 1024}',
+            'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
+          };
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
 /// 此时没有可拖的进度条，UI 显示「直播中」。
@@ -1580,6 +1665,7 @@ class _OpenRequest {
     this.tlsVerify = true,
     this.variant = PlaybackVariant.normal,
     this.overrides = const PlaybackOptionOverrides(),
+    this.isLive = false,
   });
   final String url;
   final Map<String, String>? headers;
@@ -1588,6 +1674,11 @@ class _OpenRequest {
   final bool tlsVerify;
   final PlaybackVariant variant;
   final PlaybackOptionOverrides overrides;
+
+  /// 直播频道（UI 按 effectiveIsLive 传入，或直链形态推断）：
+  /// 断流重开直播边缘、质量上限、看门狗判定都看它，
+  /// 不靠时长猜（DVR 窗口时长有限）。
+  final bool isLive;
 }
 
 // ————————————————————————————————————————————————

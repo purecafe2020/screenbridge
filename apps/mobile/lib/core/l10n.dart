@@ -247,6 +247,8 @@ class S {
     '下载已取消': 'Download cancelled',
     '声音轨加载失败，正在改走直连重试…':
         'Audio track failed to load, retrying with a direct connection…',
+    '直播清单可能已过期，正在重新解析…':
+        'Live manifest may have expired; resolving again…',
     '播放地址可能已过期，正在重新解析…':
         'Playback URL may have expired, resolving again…',
     '播放失败：{kind}{stage}（{type}，{host}）。诊断：{raw}':
