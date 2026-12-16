@@ -653,6 +653,14 @@ def audit_features_20261215():
     # must not enter the VOD repair ladder (double-open cut the
     # loading manifest), watchdog re-resolves a fresh manifest
     # before backend, duplicate selects deduped, no live resume.
+    # RTMP push guide (2026-12-16): per-platform how to get own
+    # server+key from dashboard, paste split into two fields,
+    # key masked; wired into live push page.
+    push_page = read(ROOT / "apps/mobile/lib/ui/live_push_page.dart")
+    check("push: RTMP guide + paste split wired",
+          has("rtmp_push_guide.dart", "detectRtmpPaste")
+          and has("rtmp_push_guide.dart", "rtmpPushGuideEntries")
+          and "showRtmpPushGuide" in push_page)
     check("live: pending-error gate + watchdog re-resolve first",
           has("stream_player.dart", "livePendingErrorAction")
           and has("stream_player.dart", "liveReResolve")

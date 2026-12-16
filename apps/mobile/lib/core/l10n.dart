@@ -1489,6 +1489,86 @@ class S {
         'On desktop, you can also copy the x.com/i/broadcasts/… address',
     '普通帖子链接不是直播间，地址里要带 /broadcasts/。':
         'A regular post link is not a live room; the URL must contain /broadcasts/.',
+    // —— 推流地址获取辅助 ——
+    '如何获取推流地址': 'How to get your stream URL',
+    '已填入推流地址': 'Stream endpoint filled in',
+    '推流地址在你自己直播间后台的「开播设置」里：服务器地址填第一栏，推流码（串流密钥）填第二栏。整段复制回来粘贴检测，会自动拆开。':
+        'Your stream endpoint is in your own channel dashboard under stream settings: server URL in the first field, stream key in the second. Paste the whole copied text and it will be split automatically.',
+    '剪贴板是空的，先去直播间后台复制推流地址再回来。':
+        'Clipboard is empty. Copy the stream endpoint from your channel dashboard first, then come back.',
+    '已拆出服务器地址和推流码：{masked}':
+        'Split into server URL and stream key: {masked}',
+    '填入服务器与推流码': 'Fill in server and key',
+    '这是服务器地址，还缺推流码。回开播后台把推流码（串流密钥）也复制过来。':
+        'This is the server URL; the stream key is still missing. Copy the stream key from your dashboard too.',
+    '先填入服务器地址': 'Fill in the server URL for now',
+    '这像是一串推流码，还缺服务器地址。回开播后台把服务器地址也复制过来。':
+        'This looks like a stream key; the server URL is still missing. Copy the server URL from your dashboard too.',
+    '先填入推流码': 'Fill in the stream key for now',
+    '没认出推流地址。推流地址形如 rtmp://服务器/应用名，推流码在自己直播间后台的开播设置里。':
+        'Could not recognize a stream endpoint. It looks like rtmp://server/app, and the stream key is in your own channel dashboard stream settings.',
+    '只用你自己账号的推流地址推流；推流码等同密码，不要分享给任何人，泄露后立即回后台重置。':
+        'Only stream to your own account endpoint. The stream key is like a password: never share it, and reset it in the dashboard immediately if it leaks.',
+    '哔哩哔哩推流': 'Bilibili streaming',
+    '电脑浏览器打开哔哩哔哩直播中心，进入「我的直播间」':
+        'Open the Bilibili live center in a desktop browser and go to My Live Room',
+    '点「开播设置」，开播方式选「第三方推流」':
+        'Open stream settings and choose third-party streaming',
+    '页面会给出服务器地址和串流密钥（推流码），分别复制到这里两栏':
+        'The page shows a server URL and stream key; copy them into the two fields here',
+    '也可以把拼好的完整地址整段粘贴检测，会自动拆开':
+        'You can also paste the combined full URL and it will be split automatically',
+    '串流密钥每次开播可能刷新，推流失败先回后台重新复制；需要先开通直播权限。':
+        'The stream key may refresh each session; if streaming fails, copy it again from the dashboard. Live permission must be enabled first.',
+    '抖音推流': 'Douyin streaming',
+    'rtmp://…（以开播后台显示为准）':
+        'rtmp://… (as shown in your dashboard)',
+    '电脑浏览器打开抖音创作者服务中心，登录自己的账号':
+        'Open the Douyin creator center in a desktop browser and sign in to your own account',
+    '进入「开播设置」，查看是否有第三方推流/网页开播入口':
+        'Open stream settings and check for a third-party / web streaming entry',
+    '有入口时页面会给出推流服务器地址和推流码，分别复制到这里两栏':
+        'If available, the page shows a server URL and stream key; copy them into the two fields here',
+    '抖音默认用直播伴侣开播，第三方推流需要账号开通相应权限；后台没有入口就是还没开通，本工具无法代开。':
+        'Douyin normally streams via its Live Companion; third-party streaming needs account permission. No entry in the dashboard means it is not enabled, and this tool cannot enable it for you.',
+    '快手推流': 'Kuaishou streaming',
+    '电脑浏览器打开快手创作者中心，登录自己的账号':
+        'Open the Kuaishou creator center in a desktop browser and sign in to your own account',
+    '进入直播开播设置，查看第三方推流入口':
+        'Open the live stream settings and check for a third-party streaming entry',
+    '页面会给出推流服务器地址和推流码，分别复制到这里两栏':
+        'The page shows a server URL and stream key; copy them into the two fields here',
+    '没有第三方推流入口时只能用快手直播伴侣开播；权限以平台后台为准。':
+        'Without a third-party entry, streaming is only via the Kuaishou Live Companion; permission is up to the platform dashboard.',
+    'YouTube 推流': 'YouTube streaming',
+    '电脑浏览器打开 YouTube Studio，点右上角「创建」→「直播」':
+        'Open YouTube Studio in a desktop browser and click Create → Go live',
+    '在直播控制面板的「直播设置」里找到流网址和流密钥':
+        'In the live control room stream settings, find the stream URL and stream key',
+    '流网址填服务器栏，流密钥填推流码栏':
+        'Put the stream URL in the server field and the stream key in the key field',
+    '流密钥不要公开，泄露后在同一页面重置；频道需要先开通直播功能。':
+        'Never publish the stream key; reset it on the same page if it leaks. Live streaming must be enabled on the channel first.',
+    'Twitch 推流': 'Twitch streaming',
+    '电脑浏览器打开 Twitch 创作者仪表板，进入「设置」→「直播」':
+        'Open the Twitch Creator Dashboard and go to Settings → Stream',
+    '复制「主直播密钥」，填到推流码栏':
+        'Copy the Primary Stream Key into the key field',
+    '服务器栏填 rtmp://live.twitch.tv/app':
+        'Put rtmp://live.twitch.tv/app in the server field',
+    '直播密钥等同密码，不要截图分享；泄露后在同一页面重置。':
+        'The stream key is like a password; never share screenshots of it, and reset it on the same page if it leaks.',
+    '微信视频号推流': 'WeChat Channels streaming',
+    'rtmp://…（以视频号助手显示为准）':
+        'rtmp://… (as shown in Channels Assistant)',
+    '电脑浏览器打开微信视频号助手，扫码登录自己的视频号':
+        'Open WeChat Channels Assistant in a desktop browser and sign in to your own Channels account',
+    '进入「直播」，选择推流开播（第三方推流）':
+        'Open Live and choose stream-push broadcasting (third-party streaming)',
+    '页面会给出推流地址和推流码，分别复制到这里两栏':
+        'The page shows a stream URL and stream key; copy them into the two fields here',
+    '需要先开通视频号直播权限；没有推流开播入口时先在助手里确认权限状态。':
+        'Channels live permission must be enabled first; if there is no stream-push entry, check your permission status in the assistant.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

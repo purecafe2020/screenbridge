@@ -9,6 +9,7 @@ import '../core/pricing.dart';
 import '../core/rtmp.dart';
 import 'about_page.dart';
 import 'loop_push_page.dart';
+import 'rtmp_push_guide_dialog.dart';
 import '../core/l10n.dart';
 
 /// 直播推流页（v0.18）：
@@ -234,6 +235,25 @@ class _LivePushPageState extends State<LivePushPage> {
               title: Text(widget.sourceName),
               subtitle: Text(S.tr('转推你有权分发的内容到你自己的直播间')),
             ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: active
+                  ? null
+                  : () => showRtmpPushGuide(
+                        context,
+                        onUse: (server, key) {
+                          if (server.isNotEmpty) _serverCtrl.text = server;
+                          if (key.isNotEmpty) _keyCtrl.text = key;
+                          setState(() => _error = null);
+                          _toast(S.tr('已填入推流地址'));
+                        },
+                      ),
+              icon: const Icon(Icons.help_outline, size: 18),
+              label: Text(S.tr('如何获取推流地址')),
+            ),
+          ),
+          const SizedBox(height: 12),
           TextField(
             controller: _serverCtrl,
             enabled: !active,
