@@ -17,20 +17,15 @@ void main() {
     });
   });
 
-  group('直播质量上限自适应', () {
-    test('首播 5Mbps 档，卡顿逐档降', () {
-      expect(liveQualityCapBps(0), 5000000);
-      expect(liveQualityCapBps(1), 2500000);
-      expect(liveQualityCapBps(2), 1200000);
-      expect(liveQualityCapBps(5), 1200000);
-    });
-    test('直播属性限码率+小缓存，点播恢复默认', () {
-      final live = livePlaybackProperties(isLive: true, qualityStep: 1);
-      expect(live['hls-bitrate'], '2500000');
-      expect(live['cache-pause'], 'no');
-      final vod = livePlaybackProperties(isLive: false);
-      expect(vod['hls-bitrate'], 'max');
-      expect(vod['cache-pause'], 'yes');
+  group('直播属性回退默认（2026-12-16 真机 EOF 对照）', () {
+    test('直播与点播同为 mpv 默认，不写嫌疑属性', () {
+      for (final step in [0, 1, 2]) {
+        final live = livePlaybackProperties(isLive: true, qualityStep: step);
+        expect(live['hls-bitrate'], 'max');
+        expect(live['cache-pause'], 'yes');
+        expect(live['demuxer-readahead-secs'], '1');
+        expect(live, livePlaybackProperties(isLive: false));
+      }
     });
   });
 

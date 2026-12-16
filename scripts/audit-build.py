@@ -633,9 +633,11 @@ def audit_features_20261215():
     # player (DVR duration is finite, duration-only guess fell
     # into VOD seek recovery), manifest host inferred live for
     # old snapshots, quality cap drops per stall reopen.
-    check("live: stall recovery live-edge + adaptive quality cap",
+    check("live: stall recovery live-edge + default mpv props",
           has("stream_player.dart", "isLivePlaybackUrl")
-          and has("stream_player.dart", "liveQualityCapBps")
+          and has("stream_player.dart", "livePlaybackProperties")
+          and "liveQualityCapBps" not in read(STREAM_PLAYER)
+          and has("stream_player.dart", "_audioFilesPresetActive")
           and has("hls_recorder.dart", "manifest.googlevideo.com")
           and "isLive: c.effectiveIsLive" in page
           and "_reResolveLiveOnce" in page)

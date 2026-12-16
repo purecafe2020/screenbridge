@@ -112,9 +112,6 @@ class StreamPlayer {
   /// 直播看门狗已试满放弃（UI 据此重解析拿新清单）。
   bool get stallGaveUp => _stallWatchdog.gaveUp;
 
-  /// 直播质量阶梯：0=首播（720p 上限），每次卡顿重连降一档。
-  int _liveQualityStep = 0;
-
   final StreamController<String> _stallStatusCtrl =
       StreamController<String>.broadcast();
 
@@ -182,7 +179,6 @@ class StreamPlayer {
     _lastOpenRequest = request;
     _stallWatchdogEnabled = liveStallWatchdog;
     _userPaused = false;
-    _liveQualityStep = 0;
     _audioDecodeRecoveries = 0;
     _lastAudioRecoveryPosition = Duration.zero;
     _stallWatchdog.reset();
@@ -424,16 +420,14 @@ class StreamPlayer {
     }
   }
 
-  /// 直播质量上限 + 低延迟缓存（每次 open 复位，点播恢复
-  /// 默认）：直播默认最高码率在弱网下必卡，首播限 720p
-  /// 档码率，卡顿重连逐档降（480p/360p 档）；缓存收小、
-  /// 不为填缓存暂停，贴近直播边缘。属性均为 mpv 标准项，
-  /// 写失败不拖垮播放。
+  /// 每次 open 把 hls-bitrate/cache/demuxer 属性写回 mpv
+  /// 默认（直播同点播）：直播专属调参已整组回退，见
+  /// livePlaybackProperties 的真机对照注释。
   Future<void> _applyLiveProperties(_OpenRequest request) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
     final props = livePlaybackProperties(
-        isLive: request.isLive, qualityStep: _liveQualityStep);
+        isLive: request.isLive);
     for (final e in props.entries) {
       try {
         await platform.setProperty(e.key, e.value);
@@ -470,6 +464,13 @@ class StreamPlayer {
 
   bool _audioFilePreset = false;
 
+  /// audio-files 表里当前是否有本播放器预置的音轨。
+  /// 无外挂音轨时只有此前预置过才需要 clr 清表；从未
+  /// 预置却每次 open 都发 change-list clr，是与成功路径
+  /// （preset ok 出画）不同的多余命令，失败诊断恒为
+  /// cleared（2026-12-16 真机对照），一并去掉。
+  bool _audioFilesPresetActive = false;
+
   /// audio-file 预置写入/回读诊断（复制诊断用，不含完整地址）。
   String lastAudioPresetDiagnostic = '';
 
@@ -492,6 +493,11 @@ class StreamPlayer {
     final platform = player.platform;
     if (platform is! NativePlayer) return false;
     final u = audioUrl.trim();
+    if (u.isEmpty && !_audioFilesPresetActive) {
+      // 表本来就是空的：不发 clr，形态与从未预置一致。
+      lastAudioPresetDiagnostic = 'audio-files none';
+      return false;
+    }
     try {
       // 用 change-list 命令清表 + append 原始地址。mpv 手册
       // List Options：列表选项运行时用 change-list 改，
@@ -510,9 +516,11 @@ class StreamPlayer {
         await platform.command(cmd);
       }
       if (u.isEmpty) {
+        _audioFilesPresetActive = false;
         lastAudioPresetDiagnostic = 'audio-files cleared';
         return false;
       }
+      _audioFilesPresetActive = true;
       // 回读验证预置真的写进去了（写失败被 catch 吞掉时
       // 不能假装预置成功，须落到 audio-add 阶梯）。
       try {
@@ -732,9 +740,8 @@ class StreamPlayer {
           !identical(_lastOpenRequest, request)) {
         return;
       }
-      // 卡顿重连降一档质量上限再重开直播边缘（不 seek
-      // 回旧位置：直播边缘才是可播点，旧位置分片已过期）。
-      _liveQualityStep = decision.attempt;
+      // 卡顿重连重开直播边缘（不 seek 回旧位置：直播
+      // 边缘才是可播点，旧位置分片已过期）。
       _setStallStatus(S.tr('直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…', {
         'n': '${decision.attempt}',
         'm': '${_stallWatchdog.maxAttempts}',
@@ -999,39 +1006,26 @@ bool isLivePlaybackUrl(String url) {
       path.contains('/live/');
 }
 
-/// 直播质量上限码率（纯函数）：首播 720p 档（约 3Mbps），
-/// 卡顿重连逐档降到 480p/360p 档，弱网先保流畅。
-int liveQualityCapBps(int qualityStep) => switch (qualityStep) {
-      // 首播上限不能压太低：部分直播最低变体也高于 3Mbps
-      // 时 mpv 可能选不到变体直接 EOF（2026-12-16 回归嫌疑）。
-      // 5Mbps 约 720p~1080p 档，卡顿重连再逐档降。
-      <= 0 => 5000000,
-      1 => 2500000,
-      _ => 1200000,
-    };
-
-/// 直播播放属性集（纯函数）：hls-bitrate 限变体选择，
-/// 缓存收小 + 不为填缓存暂停，贴近直播边缘少卡顿；
-/// 点播恢复 mpv 默认（hls-bitrate=max 等）。
+/// 直播/点播播放属性集（纯函数）：一律恢复 mpv 默认。
+/// 2026-12-16 真机对照：13:39 YouTube 直播在无直播专属
+/// 属性时出画（audioPreset=preset ok）；加入 hls-bitrate
+/// 数值上限 + cache-pause=no + demuxer 缓存收小后，
+/// 13:49/13:55 新鲜重解析清单仍 https EOF at 0 不出画
+/// （audioPreset=cleared）。嫌疑属性整组回退，直播与
+/// 成功那次完全同形态；卡顿靠看门狗重开直播边缘 +
+/// 重解析，不靠改 demuxer/cache 属性。保留此函数每次
+/// open 写回默认，防旧版本/旧频道属性残留。
 Map<String, String> livePlaybackProperties({
   required bool isLive,
   int qualityStep = 0,
 }) =>
-    isLive
-        ? {
-            'hls-bitrate': '${liveQualityCapBps(qualityStep)}',
-            'cache-pause': 'no',
-            'demuxer-readahead-secs': '10',
-            'demuxer-max-bytes': '${64 * 1024 * 1024}',
-            'demuxer-max-back-bytes': '${16 * 1024 * 1024}',
-          }
-        : const {
-            'hls-bitrate': 'max',
-            'cache-pause': 'yes',
-            'demuxer-readahead-secs': '1',
-            'demuxer-max-bytes': '${150 * 1024 * 1024}',
-            'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
-          };
+    const {
+      'hls-bitrate': 'max',
+      'cache-pause': 'yes',
+      'demuxer-readahead-secs': '1',
+      'demuxer-max-bytes': '${150 * 1024 * 1024}',
+      'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
+    };
 
 /// 直播还没出画时的 mpv 错误处置（纯函数）：绝不走点播
 /// 修复阶梯抢先重开——首播 open 可能要数秒，早期 EOF/
