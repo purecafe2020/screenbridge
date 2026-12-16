@@ -1456,6 +1456,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         isLive: _selected?.effectiveIsLive ?? false,
         liveReResolveAvailable: !_liveReResolveTried &&
             source.startsWith('http'),
+        buffered: _buffered,
+        bufferingPct: _bufferingPct,
       );
       if (next == null) return;
       _diag.log('watchdog-fallback',

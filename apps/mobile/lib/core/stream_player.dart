@@ -1582,6 +1582,8 @@ PlaybackFallbackStage? watchdogNextStage({
   bool isLive = false,
   bool liveReResolveAvailable = false,
   Duration timeout = const Duration(seconds: 10),
+  Duration buffered = Duration.zero,
+  double bufferingPct = 0,
 }) {
   if (positionAdvanced) return null;
   // 本次尝试的 probe/open/音轨挂载还在进行中（挂载等待
@@ -1594,7 +1596,22 @@ PlaybackFallbackStage? watchdogNextStage({
   // 缓冲在真实推进（已缓冲位置/百分比增长）说明连接活着，
   // 只是慢：不打断、不降级，给它时间（慢源误杀教训）。
   if (bufferingProgress) return null;
-  if (elapsed < timeout) return null;
+  // 直播 20 秒缓冲保护：cache-pause 先填 5 秒才出画，
+  // open 本身约 6 秒，10 秒看门狗会在缓冲 92% 时误杀
+  // 转重解析（真机 2026-12-16，出口 bot-check 后必死）。
+  // 直播超时放宽到 25 秒；缓冲已达高水位（>=3 秒或
+  // >=50%）说明连接活着、只差填满，再延长到 45 秒封顶，
+  // 不无限等（水位卡死 45 秒后仍回退）。
+  var effectiveTimeout = timeout;
+  if (isLive && effectiveTimeout < const Duration(seconds: 25)) {
+    effectiveTimeout = const Duration(seconds: 25);
+  }
+  if (isLive &&
+      (buffered >= const Duration(seconds: 3) || bufferingPct >= 50) &&
+      effectiveTimeout < const Duration(seconds: 45)) {
+    effectiveTimeout = const Duration(seconds: 45);
+  }
+  if (elapsed < effectiveTimeout) return null;
   switch (stage) {
     case PlaybackFallbackStage.primary:
       if (isLive && liveReResolveAvailable) {

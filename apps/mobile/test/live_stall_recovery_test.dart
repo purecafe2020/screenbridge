@@ -119,7 +119,7 @@ void main() {
               {bool backend = true}) =>
           watchdogNextStage(
               stage: stage,
-              elapsed: const Duration(seconds: 11),
+              elapsed: const Duration(seconds: 26),
               positionAdvanced: false,
               canLowerQuality: false,
               backendConfigured: backend,
@@ -131,6 +131,38 @@ void main() {
           PlaybackFallbackStage.backend);
       expect(next(PlaybackFallbackStage.liveReResolve, backend: false),
           PlaybackFallbackStage.giveUp);
+    });
+
+    test('直播缓冲填满中看门狗不误杀：25 秒超时、高水位延到 45 秒', () {
+      PlaybackFallbackStage? at(int sec,
+              {Duration buffered = Duration.zero, double pct = 0}) =>
+          watchdogNextStage(
+              stage: PlaybackFallbackStage.primary,
+              elapsed: Duration(seconds: sec),
+              positionAdvanced: false,
+              canLowerQuality: false,
+              backendConfigured: true,
+              isLive: true,
+              liveReResolveAvailable: true,
+              buffered: buffered,
+              bufferingPct: pct);
+      // 真机形态：10 秒、缓冲 4.7 秒/92% 正在填 cache-pause
+      expect(
+          at(10, buffered: const Duration(milliseconds: 4733), pct: 92),
+          isNull);
+      expect(at(24), isNull);
+      expect(at(26), PlaybackFallbackStage.liveReResolve);
+      expect(at(44, pct: 92), isNull);
+      expect(at(46, pct: 92), PlaybackFallbackStage.liveReResolve);
+      // 点播不受影响：10 秒照常回退
+      expect(
+          watchdogNextStage(
+              stage: PlaybackFallbackStage.primary,
+              elapsed: const Duration(seconds: 11),
+              positionAdvanced: false,
+              canLowerQuality: true,
+              backendConfigured: true),
+          PlaybackFallbackStage.lowerQuality);
     });
   });
 }
