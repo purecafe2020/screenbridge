@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:screenbridge_mobile/core/hls_playlist.dart';
 import 'package:screenbridge_mobile/core/playback_probe.dart';
 
 void main() {
@@ -62,5 +63,97 @@ void main() {
     final desc = await probeHlsSegments('https://h/live.m3u8',
         proxyDetector: () async => null, clientFactory: factory);
     expect(desc, contains('segment HTTP 403'));
+  });
+
+  // YouTube 直播 master 形态：变体纯画面 + EXT-X-MEDIA 独立音频。
+  const liveMaster = '#EXTM3U\n'
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="en",DEFAULT=YES,URI="audio/index.m3u8"\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.4d401e",AUDIO="aud"\n'
+      'v360/index.m3u8\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.64001f",AUDIO="aud"\n'
+      'v720/index.m3u8\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=5420722,RESOLUTION=1920x1080,CODECS="avc1.640028",AUDIO="aud"\n'
+      'v1080/index.m3u8\n';
+
+  test('selectHlsSource maxHeight caps at 720 with separate audio', () {
+    final sel = selectHlsSource(
+        liveMaster, 'https://manifest.googlevideo.com/api/manifest/hls/x',
+        maxHeight: 720)!;
+    expect(sel.videoUrl, contains('v720/index.m3u8'));
+    expect(sel.height, 720);
+    expect(sel.audioUrl, contains('audio/index.m3u8'));
+    expect(sel.hasSeparateAudio, isTrue);
+    // 无上限仍选最高档（录制/转推既有行为不变）。
+    final top = selectHlsSource(
+        liveMaster, 'https://manifest.googlevideo.com/api/manifest/hls/x')!;
+    expect(top.height, 1080);
+  });
+
+  test('selectHlsSource maxHeight all above cap picks lowest', () {
+    const master = '#EXTM3U\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=2560x1440\nv1440.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nv1080.m3u8\n';
+    final sel =
+        selectHlsSource(master, 'https://h/master.m3u8', maxHeight: 720)!;
+    expect(sel.height, 1080);
+    expect(sel.hasSeparateAudio, isFalse);
+  });
+
+  test('resolveLiveHlsVariant gives mpv variant + audio rendition',
+      () async {
+    http.Client factory(String? proxyUrl) => MockClient((req) async {
+          final u = req.url.toString();
+          if (u.contains('/api/manifest/')) {
+            return http.Response(liveMaster, 200);
+          }
+          if (u.contains('v720')) {
+            return http.Response('#EXTM3U\n#EXTINF:5,\nseg.ts\n', 200);
+          }
+          return http.Response.bytes(List.filled(1024, 0x47), 200);
+        });
+    final r = await resolveLiveHlsVariant(
+        'https://manifest.googlevideo.com/api/manifest/hls/live',
+        headers: const {'User-Agent': 'VISIONOS-UA'},
+        proxyDetector: () async => null,
+        clientFactory: factory);
+    expect(r.selection, isNotNull);
+    expect(r.selection!.videoUrl, contains('v720'));
+    expect(r.selection!.audioUrl, contains('audio/index.m3u8'));
+    expect(r.diagnostic, contains('variants=3'));
+    expect(r.diagnostic, contains('selected=1280x720@2500000'));
+    expect(r.diagnostic, contains('audio=separate'));
+    expect(r.diagnostic, contains('segment HTTP 200'));
+  });
+
+  test('resolveLiveHlsVariant missing audio group falls back to master',
+      () async {
+    const master = '#EXTM3U\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,AUDIO="aud"\n'
+        'v720.m3u8\n';
+    http.Client factory(String? proxyUrl) =>
+        MockClient((req) async => http.Response(master, 200));
+    final r = await resolveLiveHlsVariant('https://h/master.m3u8',
+        proxyDetector: () async => null, clientFactory: factory);
+    expect(r.selection, isNull);
+    expect(r.diagnostic, contains('audio=missing-group=aud'));
+  });
+
+  test('resolveLiveHlsVariant muxed variant plays single path', () async {
+    const master = '#EXTM3U\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nv720.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nv1080.m3u8\n';
+    http.Client factory(String? proxyUrl) => MockClient((req) async {
+          final u = req.url.toString();
+          if (u.endsWith('master.m3u8')) return http.Response(master, 200);
+          if (u.endsWith('v720.m3u8')) {
+            return http.Response('#EXTM3U\n#EXTINF:5,\nseg.ts\n', 200);
+          }
+          return http.Response.bytes(List.filled(1024, 0x47), 206);
+        });
+    final r = await resolveLiveHlsVariant('https://h/master.m3u8',
+        proxyDetector: () async => null, clientFactory: factory);
+    expect(r.selection!.videoUrl, contains('v720'));
+    expect(r.selection!.audioUrl, isEmpty);
+    expect(r.diagnostic, contains('audio=muxed'));
   });
 }

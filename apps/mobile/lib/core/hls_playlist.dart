@@ -345,6 +345,9 @@ class HlsSourceSelection {
     this.alternateAudioUrl = '',
     this.audioGroup = '',
     this.declaredAudioGroupMissing = false,
+    this.width = 0,
+    this.height = 0,
+    this.bandwidth = 0,
   });
 
   final String videoUrl;
@@ -365,12 +368,23 @@ class HlsSourceSelection {
   /// 不能当作音画合一静默播放。
   final bool declaredAudioGroupMissing;
 
+  /// 选中变体的分辨率/码率（诊断用，未声明为 0）。
+  final int width;
+  final int height;
+  final int bandwidth;
+
   bool get hasSeparateAudio => audioUrl.isNotEmpty;
 }
 
 /// 解析 master 并选源。不是 master（无变体）时返回 null，
-/// 调用方按媒体播单直接处理。
-HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
+/// 调用方按媒体播单直接处理。[maxHeight] > 0 时只在不超
+/// 该高度的变体里选最高档（直播首播限 720p：master 交给
+/// mpv 自选最高档 1080p 在真机分段 EOF 不出画，而同清单
+/// 分段探针 200，2026-12-16；且直播弱网最高档本就卡）。
+/// 全部变体都超高时选最低档（最接近上限），不放弃播放；
+/// 变体未声明分辨率时按码率 ≤3Mbps 近似 720p 档。
+HlsSourceSelection? selectHlsSource(String body, String baseUrl,
+    {int maxHeight = 0}) {
   final master = parseMasterPlaylist(body, baseUrl);
   if (master.variants.isEmpty) return null;
 
@@ -395,8 +409,28 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
     return v.bandwidth - penalty;
   }
 
-  var best = master.variants.first;
-  for (final v in master.variants) {
+  var pool = master.variants;
+  if (maxHeight > 0) {
+    final capped = pool
+        .where((v) =>
+            v.height > 0 ? v.height <= maxHeight : v.bandwidth <= 3000000)
+        .toList();
+    if (capped.isNotEmpty) {
+      pool = capped;
+    } else {
+      // 全超高：最低档最接近上限（高度优先、码率次之）。
+      pool = [
+        pool.reduce((a, b) {
+          final ah = a.height > 0 ? a.height : 1 << 30;
+          final bh = b.height > 0 ? b.height : 1 << 30;
+          if (ah != bh) return ah < bh ? a : b;
+          return a.bandwidth <= b.bandwidth ? a : b;
+        })
+      ];
+    }
+  }
+  var best = pool.first;
+  for (final v in pool) {
     if (score(v) > score(best)) best = v;
   }
   // 最高码率变体声明了独立音轨却拿不到声音播单、而低一档
@@ -404,7 +438,7 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
   // 有声次高清）；全都拿不到才如实标记 missing 交调用方。
   if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty && !muxedAudio(best)) {
     VariantInfo? withAudio;
-    for (final v in master.variants) {
+    for (final v in pool) {
       if (usableAudio(v).isEmpty) continue;
       if (withAudio == null || v.bandwidth > withAudio.bandwidth) {
         withAudio = v;
@@ -437,6 +471,9 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl) {
     declaredAudioGroupMissing: best.audioGroup.isNotEmpty &&
         audioUrl.isEmpty &&
         !muxedAudio(best),
+    width: best.width,
+    height: best.height,
+    bandwidth: best.bandwidth,
   );
 }
 

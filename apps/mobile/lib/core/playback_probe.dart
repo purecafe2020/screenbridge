@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'hls_playlist.dart' show HlsSourceSelection, selectHlsSource;
+
 /// 播放探针 + 自动修复阶梯（2026-12-13 用户批准）。
 ///
 /// 探针：播放前对用户自己解析出的地址做 Range 首字节请求，
@@ -1223,34 +1225,8 @@ Future<String> probeHlsSegments(String url,
   final proxyUrl =
       playbackProxyUrl(url: url, variant: variant, proxy: proxyInfo);
   final client = (clientFactory ?? probeHttpClient)(proxyUrl);
-  Future<(int, List<int>, String)> fetch(String u,
-      {bool range = false}) async {
-    var current = Uri.parse(u);
-    for (var hop = 0; hop <= 5; hop++) {
-      final req = http.Request('GET', current)
-        ..followRedirects = false
-        ..headers.addAll(
-            {...?headers, if (range) 'Range': 'bytes=0-1023'});
-      final res = await client.send(req).timeout(timeout);
-      final loc = res.headers['location'];
-      if (res.statusCode >= 300 &&
-          res.statusCode < 400 &&
-          loc != null &&
-          loc.isNotEmpty &&
-          hop < 5) {
-        await res.stream.drain<void>().timeout(timeout, onTimeout: () {});
-        current = current.resolve(loc);
-        continue;
-      }
-      final body = <int>[];
-      await for (final chunk in res.stream.timeout(timeout)) {
-        body.addAll(chunk.take(262144 - body.length));
-        if (body.length >= (range ? 1024 : 262144)) break;
-      }
-      return (res.statusCode, body, current.toString());
-    }
-    return (0, const <int>[], current.toString());
-  }
+  Future<(int, List<int>, String)> fetch(String u, {bool range = false}) =>
+      _probeFetch(client, headers, timeout, u, range: range);
 
   try {
     final (masterStatus, masterBody, masterFinal) = await fetch(url);
@@ -1280,6 +1256,127 @@ Future<String> probeHlsSegments(String url,
         'host=${Uri.parse(sf).host}';
   } catch (e) {
     return 'segment-probe-error ${e.runtimeType}';
+  } finally {
+    client.close();
+  }
+}
+
+/// 探针同头同出口 GET（跟随重定向、响应封顶 256KB，
+/// Range 时只读首 1KB）。返回 (状态, 字节, 最终地址)。
+Future<(int, List<int>, String)> _probeFetch(http.Client client,
+    Map<String, String>? headers, Duration timeout, String u,
+    {bool range = false}) async {
+  var current = Uri.parse(u);
+  for (var hop = 0; hop <= 5; hop++) {
+    final req = http.Request('GET', current)
+      ..followRedirects = false
+      ..headers.addAll({...?headers, if (range) 'Range': 'bytes=0-1023'});
+    final res = await client.send(req).timeout(timeout);
+    final loc = res.headers['location'];
+    if (res.statusCode >= 300 &&
+        res.statusCode < 400 &&
+        loc != null &&
+        loc.isNotEmpty &&
+        hop < 5) {
+      await res.stream.drain<void>().timeout(timeout, onTimeout: () {});
+      current = current.resolve(loc);
+      continue;
+    }
+    final body = <int>[];
+    await for (final chunk in res.stream.timeout(timeout)) {
+      body.addAll(chunk.take(262144 - body.length));
+      if (body.length >= (range ? 1024 : 262144)) break;
+    }
+    return (res.statusCode, body, current.toString());
+  }
+  return (0, const <int>[], current.toString());
+}
+
+/// 直播 master 选档结果：给 mpv 的变体清单 + 独立音频
+/// rendition（若有）+ 诊断串。selection 为空 = 没选出
+/// （非 master/抓取失败/音频组缺失），调用方照 master 播。
+class LiveHlsVariantResolution {
+  const LiveHlsVariantResolution(this.selection, this.diagnostic);
+  final HlsSourceSelection? selection;
+  final String diagnostic;
+}
+
+/// 直播 HLS 选档（2026-12-16 YouTube 直播真机：master
+/// 交 mpv 自选 1080p 最高档，分段 https EOF at 0 不出画；
+/// 同头同出口分段探针 HTTP 200 bytes=8191，出口与分段
+/// 本身都通，是 mpv 处理 master 形态的问题）。改为 App
+/// 先选 ≤720p 变体清单直给 mpv，变体引用的 EXT-X-MEDIA
+/// 独立音频 rendition 作外挂音轨同播（只给变体必然无声）；
+/// 音画合一变体单路播。顺带探选中变体首分片留诊断。
+/// 任何失败 selection=null，调用方回退 master，不拖垮播放。
+Future<LiveHlsVariantResolution> resolveLiveHlsVariant(String url,
+    {Map<String, String>? headers,
+    int maxHeight = 720,
+    Duration timeout = const Duration(seconds: 4),
+    PlaybackVariant variant = PlaybackVariant.normal,
+    Future<ProxyInfo?> Function()? proxyDetector,
+    http.Client Function(String? proxyUrl)? clientFactory}) async {
+  final proxyInfo = await (proxyDetector ?? detectSystemProxyCached)();
+  final proxyUrl =
+      playbackProxyUrl(url: url, variant: variant, proxy: proxyInfo);
+  final client = (clientFactory ?? probeHttpClient)(proxyUrl);
+  try {
+    final (masterStatus, masterBody, masterFinal) =
+        await _probeFetch(client, headers, timeout, url);
+    final masterText = utf8.decode(masterBody, allowMalformed: true);
+    if (masterStatus != 200 || !masterText.contains('#EXTM3U')) {
+      return LiveHlsVariantResolution(
+          null, 'master HTTP $masterStatus bytes=${masterBody.length}');
+    }
+    final variants = parseHlsVariants(masterText, masterFinal);
+    if (variants.isEmpty) {
+      return const LiveHlsVariantResolution(null, 'media-direct');
+    }
+    final selection =
+        selectHlsSource(masterText, masterFinal, maxHeight: maxHeight);
+    if (selection == null) {
+      return LiveHlsVariantResolution(
+          null, 'variants=${variants.length} no-selection');
+    }
+    final audioDesc = selection.hasSeparateAudio
+        ? 'separate'
+        : selection.declaredAudioGroupMissing
+            ? 'missing-group=${selection.audioGroup}'
+            : 'muxed';
+    var desc = 'variants=${variants.length} '
+        'selected=${selection.width}x${selection.height}'
+        '@${selection.bandwidth} audio=$audioDesc '
+        'host=${Uri.parse(selection.videoUrl).host}';
+    if (selection.declaredAudioGroupMissing) {
+      // 只播变体必然无声：不选档，交回 master 让 mpv 自选。
+      return LiveHlsVariantResolution(null, desc);
+    }
+    // 选中变体首分片探针（诊断：分段被拒 vs mpv 形态）。
+    try {
+      final (vs, vb, vf) =
+          await _probeFetch(client, headers, timeout, selection.videoUrl);
+      if (vs != 200) {
+        desc = '$desc variantPlaylist HTTP $vs';
+      } else {
+        final segment = firstHlsSegmentUrl(
+            utf8.decode(vb, allowMalformed: true), vf);
+        if (segment == null) {
+          desc = '$desc no-segment';
+        } else {
+          final (ss, sb, sf) = await _probeFetch(
+              client, headers, timeout, segment,
+              range: true);
+          desc = '$desc segment HTTP $ss bytes=${sb.length} '
+              'host=${Uri.parse(sf).host}';
+        }
+      }
+    } catch (e) {
+      desc = '$desc segment-probe-error ${e.runtimeType}';
+    }
+    return LiveHlsVariantResolution(selection, desc);
+  } catch (e) {
+    return LiveHlsVariantResolution(
+        null, 'live-variant-error ${e.runtimeType}');
   } finally {
     client.close();
   }

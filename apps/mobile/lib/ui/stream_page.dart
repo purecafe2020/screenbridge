@@ -1106,14 +1106,24 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
               .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
-          if (c.effectiveIsLive) {
-            // 直播分段级诊断：清单 200 而 mpv 分段 EOF 时
-            // 分清分段被拒 vs mpv 形态（2026-12-16 真机）。
-            final seg = await probeHlsSegments(playUrl,
+          if (c.effectiveIsLive && playAudioUrl.isEmpty) {
+            // 直播选档：master 交 mpv 自选最高档在真机分段
+            // EOF 不出画（分段探针却 200，2026-12-16），改
+            // App 选 ≤720p 变体清单直给 mpv，EXT-X-MEDIA
+            // 独立音频 rendition 外挂同播；选不出回退 master。
+            final live = await resolveLiveHlsVariant(playUrl,
                 headers: c.headers.isEmpty ? null : c.headers,
                 variant: variant);
             if (stale()) return;
-            _diag.log('hls-segment-probe', 'gen=$gen $seg');
+            _diag.log('live-variant', 'gen=$gen ${live.diagnostic}');
+            final sel = live.selection;
+            if (sel != null) {
+              playUrl = sel.videoUrl;
+              playAudioUrl = sel.audioUrl;
+              if (alternateAudioUrl.isEmpty) {
+                alternateAudioUrl = sel.alternateAudioUrl;
+              }
+            }
           }
         } else if (probe.kind == ProbeContentKind.mp4 ||
             probe.kind == ProbeContentKind.ts) {
@@ -1158,7 +1168,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         if (mergeDiagnostic.isNotEmpty) mergeDiagnostic,
         if (attachDiagnostic.isNotEmpty) attachDiagnostic,
       ].join('；');
-      if (!audioOk && playAudioUrl.isNotEmpty) {
+      // 直播外挂音轨失败不入点播备选链（换客户端/下载合并/
+      // 后端都会打断正在播的直播画面）：如实提示无声，
+      // 出画失败归看门狗重解析。
+      if (!audioOk && playAudioUrl.isNotEmpty && !c.effectiveIsLive) {
         if (variant == PlaybackVariant.normal &&
             player.lastProxyUsed &&
             !_audioVariantTried) {
