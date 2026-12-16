@@ -1106,6 +1106,15 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
               .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
+          if (c.effectiveIsLive) {
+            // 直播分段级诊断：清单 200 而 mpv 分段 EOF 时
+            // 分清分段被拒 vs mpv 形态（2026-12-16 真机）。
+            final seg = await probeHlsSegments(playUrl,
+                headers: c.headers.isEmpty ? null : c.headers,
+                variant: variant);
+            if (stale()) return;
+            _diag.log('hls-segment-probe', 'gen=$gen $seg');
+          }
         } else if (probe.kind == ProbeContentKind.mp4 ||
             probe.kind == ProbeContentKind.ts) {
           overrides = overrides

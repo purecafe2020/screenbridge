@@ -1163,6 +1163,128 @@ Future<int> cappedRangeGetStatus(
 }
 
 
+/// HLS 变体（master 清单一行 EXT-X-STREAM-INF + 下一行地址）。
+class HlsVariantInfo {
+  const HlsVariantInfo(this.url, {this.bandwidth = 0, this.resolution = ''});
+  final String url;
+  final int bandwidth;
+  final String resolution;
+}
+
+/// 解析 master 清单变体（纯函数，相对地址按 [base] 补全）。
+List<HlsVariantInfo> parseHlsVariants(String text, String base) {
+  final out = <HlsVariantInfo>[];
+  int? bw;
+  var res = '';
+  for (final raw in text.split('\n')) {
+    final line = raw.trim();
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      bw = int.tryParse(
+          RegExp(r'BANDWIDTH=(\d+)').firstMatch(line)?.group(1) ?? '');
+      res = RegExp(r'RESOLUTION=([\dx]+)').firstMatch(line)?.group(1) ?? '';
+    } else if (line.isNotEmpty && !line.startsWith('#') && bw != null) {
+      out.add(HlsVariantInfo(Uri.parse(base).resolve(line).toString(),
+          bandwidth: bw, resolution: res));
+      bw = null;
+      res = '';
+    }
+  }
+  return out;
+}
+
+/// media 清单首个分片地址（纯函数；含 EXT-X-MAP init 优先）。
+String? firstHlsSegmentUrl(String text, String base) {
+  for (final raw in text.split('\n')) {
+    final line = raw.trim();
+    if (line.startsWith('#EXT-X-MAP:')) {
+      final uri = RegExp(r'URI="([^"]+)"').firstMatch(line)?.group(1);
+      if (uri != null) return Uri.parse(base).resolve(uri).toString();
+    }
+    if (line.isNotEmpty && !line.startsWith('#')) {
+      return Uri.parse(base).resolve(line).toString();
+    }
+  }
+  return null;
+}
+
+/// 分段级探针（2026-12-16 YouTube 直播真机：清单探针
+/// 200、mpv 分段 https EOF at 0，旧诊断分不清是分段被拒
+/// 还是 mpv 形态问题）。同头同出口拉 master→最高码率
+/// 变体（mpv 默认选档）→首分片 Range 首 1KB，只记
+/// 状态/字节/主机，不记完整地址。失败返回说明串，
+/// 绝不拖垮播放。
+Future<String> probeHlsSegments(String url,
+    {Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 4),
+    PlaybackVariant variant = PlaybackVariant.normal,
+    Future<ProxyInfo?> Function()? proxyDetector,
+    http.Client Function(String? proxyUrl)? clientFactory}) async {
+  final proxyInfo = await (proxyDetector ?? detectSystemProxyCached)();
+  final proxyUrl =
+      playbackProxyUrl(url: url, variant: variant, proxy: proxyInfo);
+  final client = (clientFactory ?? probeHttpClient)(proxyUrl);
+  Future<(int, List<int>, String)> fetch(String u,
+      {bool range = false}) async {
+    var current = Uri.parse(u);
+    for (var hop = 0; hop <= 5; hop++) {
+      final req = http.Request('GET', current)
+        ..followRedirects = false
+        ..headers.addAll(
+            {...?headers, if (range) 'Range': 'bytes=0-1023'});
+      final res = await client.send(req).timeout(timeout);
+      final loc = res.headers['location'];
+      if (res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          loc != null &&
+          loc.isNotEmpty &&
+          hop < 5) {
+        await res.stream.drain<void>().timeout(timeout, onTimeout: () {});
+        current = current.resolve(loc);
+        continue;
+      }
+      final body = <int>[];
+      await for (final chunk in res.stream.timeout(timeout)) {
+        body.addAll(chunk.take(262144 - body.length));
+        if (body.length >= (range ? 1024 : 262144)) break;
+      }
+      return (res.statusCode, body, current.toString());
+    }
+    return (0, const <int>[], current.toString());
+  }
+
+  try {
+    final (masterStatus, masterBody, masterFinal) = await fetch(url);
+    final masterText = utf8.decode(masterBody, allowMalformed: true);
+    if (masterStatus != 200 || !masterText.contains('#EXTM3U')) {
+      return 'master HTTP $masterStatus bytes=${masterBody.length}';
+    }
+    final variants = parseHlsVariants(masterText, masterFinal);
+    var mediaText = masterText;
+    var mediaFinal = masterFinal;
+    var variantDesc = 'media-direct';
+    if (variants.isNotEmpty) {
+      variants.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+      final top = variants.first;
+      variantDesc =
+          'variants=${variants.length} top=${top.resolution}@${top.bandwidth} '
+          'host=${Uri.parse(top.url).host}';
+      final (vs, vb, vf) = await fetch(top.url);
+      if (vs != 200) return '$variantDesc variantPlaylist HTTP $vs';
+      mediaText = utf8.decode(vb, allowMalformed: true);
+      mediaFinal = vf;
+    }
+    final segment = firstHlsSegmentUrl(mediaText, mediaFinal);
+    if (segment == null) return '$variantDesc no-segment';
+    final (ss, sb, sf) = await fetch(segment, range: true);
+    return '$variantDesc segment HTTP $ss bytes=${sb.length} '
+        'host=${Uri.parse(sf).host}';
+  } catch (e) {
+    return 'segment-probe-error ${e.runtimeType}';
+  } finally {
+    client.close();
+  }
+}
+
 /// 探针结论是否支持 range-proxy 中转兜底（纯函数）：
 /// 单文件形态（MP4/TS/FLV）且上游认有界 Range（206，
 /// 总长可知、seek 可用）才中转。HLS 清单中转需清单
