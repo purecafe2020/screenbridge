@@ -153,6 +153,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _overrunNoted = false; // 进度超过总时长提示只报一次
   bool _reResolveTried = false;
   bool _liveReResolveTried = false; // 直播清单过期重解析只试一次
+  int _liveMaxHeight = 480; // 直播快速起播档，清晰度菜单可切高
   bool _tlsRetryTried = false;
   bool _audioVariantTried = false;
   // 声音备选链各一级只试一次：备选地址（另一声音格式/合成流）
@@ -1019,6 +1020,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _overrunNoted = false;
         _reResolveTried = false;
         _liveReResolveTried = false;
+        _liveMaxHeight = 480;
         _tlsRetryTried = false;
         _audioVariantTried = false;
         _audioAltClientTried = false;
@@ -1095,6 +1097,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       var overrides = _repairOverrides.merge(PlaybackOptionOverrides(
           hwdecOff: _hwdecOffUser ? true : null));
       if (shouldProbePlaybackUrl(playUrl)) {
+        // 直播选档与播放探针并行（两者都拉 master，串行
+        // 白等一轮往返，真机起播 6.6s 偏慢 2026-12-16）。
+        // 直播选档：master 交 mpv 自选最高档在真机分段
+        // EOF 不出画（分段探针却 200），改 App 选变体清单
+        // 直给 mpv（默认 ≤480p 快速起播，清晰度菜单切高），
+        // EXT-X-MEDIA 独立音频 rendition 外挂同播；
+        // 选不出回退 master。resolveLiveHlsVariant 不抛错。
+        final liveFuture = (c.effectiveIsLive &&
+                playAudioUrl.isEmpty &&
+                isHlsPlaylistUrl(playUrl))
+            ? resolveLiveHlsVariant(playUrl,
+                headers: c.headers.isEmpty ? null : c.headers,
+                maxHeight: _liveMaxHeight,
+                variant: variant)
+            : null;
         // variant 必须与随后 open 的形态一致（缺陷 8）：
         // 403 换形态重试时探针也换出口，结论才对得上 mpv。
         final probe = await probePlaybackUrl(playUrl,
@@ -1106,16 +1123,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         if (probe.kind == ProbeContentKind.hlsPlaylist) {
           overrides = overrides
               .merge(const PlaybackOptionOverrides(forceHlsDemuxer: true));
-          if (c.effectiveIsLive && playAudioUrl.isEmpty) {
-            // 直播选档：master 交 mpv 自选最高档在真机分段
-            // EOF 不出画（分段探针却 200，2026-12-16），改
-            // App 选 ≤720p 变体清单直给 mpv，EXT-X-MEDIA
-            // 独立音频 rendition 外挂同播；选不出回退 master。
-            final live = await resolveLiveHlsVariant(playUrl,
-                headers: c.headers.isEmpty ? null : c.headers,
-                variant: variant);
+          if (liveFuture != null) {
+            final live = await liveFuture;
             if (stale()) return;
-            _diag.log('live-variant', 'gen=$gen ${live.diagnostic}');
+            _diag.log('live-variant',
+                'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${live.diagnostic}');
             final sel = live.selection;
             if (sel != null) {
               playUrl = sel.videoUrl;
@@ -2166,6 +2178,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ));
     }
     if (options.length > 1) return options;
+    if (selected.effectiveIsLive && isHlsPlaylistUrl(selected.url)) {
+      // 直播默认 480p 快速起播；切档只换选档上限重开同
+      // 清单（不重解析、不 seek 旧位置，永远直播边缘）。
+      return [
+        for (final h in [720, 480, 360])
+          (
+            label: '${h}p',
+            apply: () async {
+              _liveMaxHeight = h;
+              setState(() => _status = S.tr('正在切换到 {h}p…', {'h': '$h'}));
+              await _selectChannel(selected, keepRecovery: true);
+            },
+          ),
+      ];
+    }
     final source = extractFirstUrl(_urlCtrl.text);
     if (const YoutubeResolver().canHandle(source)) {
       return [

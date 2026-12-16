@@ -1305,13 +1305,16 @@ class LiveHlsVariantResolution {
 /// 交 mpv 自选 1080p 最高档，分段 https EOF at 0 不出画；
 /// 同头同出口分段探针 HTTP 200 bytes=8191，出口与分段
 /// 本身都通，是 mpv 处理 master 形态的问题）。改为 App
-/// 先选 ≤720p 变体清单直给 mpv，变体引用的 EXT-X-MEDIA
+/// 先选变体清单直给 mpv，变体引用的 EXT-X-MEDIA
 /// 独立音频 rendition 作外挂音轨同播（只给变体必然无声）；
-/// 音画合一变体单路播。顺带探选中变体首分片留诊断。
-/// 任何失败 selection=null，调用方回退 master，不拖垮播放。
+/// 音画合一变体单路播。默认 ≤480p 快速起播（真机 720p
+/// 起播 6.6s 缓冲偏慢，2026-12-16），清晰度菜单可切高；
+/// 选档成功不再探首分片（多两跳串行延迟，分段通已由
+/// probeHlsSegments 诊断证实）。任何失败 selection=null，
+/// 调用方回退 master，不拖垮播放。
 Future<LiveHlsVariantResolution> resolveLiveHlsVariant(String url,
     {Map<String, String>? headers,
-    int maxHeight = 720,
+    int maxHeight = 480,
     Duration timeout = const Duration(seconds: 4),
     PlaybackVariant variant = PlaybackVariant.normal,
     Future<ProxyInfo?> Function()? proxyDetector,
@@ -1343,35 +1346,13 @@ Future<LiveHlsVariantResolution> resolveLiveHlsVariant(String url,
         : selection.declaredAudioGroupMissing
             ? 'missing-group=${selection.audioGroup}'
             : 'muxed';
-    var desc = 'variants=${variants.length} '
+    final desc = 'variants=${variants.length} '
         'selected=${selection.width}x${selection.height}'
         '@${selection.bandwidth} audio=$audioDesc '
         'host=${Uri.parse(selection.videoUrl).host}';
     if (selection.declaredAudioGroupMissing) {
       // 只播变体必然无声：不选档，交回 master 让 mpv 自选。
       return LiveHlsVariantResolution(null, desc);
-    }
-    // 选中变体首分片探针（诊断：分段被拒 vs mpv 形态）。
-    try {
-      final (vs, vb, vf) =
-          await _probeFetch(client, headers, timeout, selection.videoUrl);
-      if (vs != 200) {
-        desc = '$desc variantPlaylist HTTP $vs';
-      } else {
-        final segment = firstHlsSegmentUrl(
-            utf8.decode(vb, allowMalformed: true), vf);
-        if (segment == null) {
-          desc = '$desc no-segment';
-        } else {
-          final (ss, sb, sf) = await _probeFetch(
-              client, headers, timeout, segment,
-              range: true);
-          desc = '$desc segment HTTP $ss bytes=${sb.length} '
-              'host=${Uri.parse(sf).host}';
-        }
-      }
-    } catch (e) {
-      desc = '$desc segment-probe-error ${e.runtimeType}';
     }
     return LiveHlsVariantResolution(selection, desc);
   } catch (e) {

@@ -101,28 +101,34 @@ void main() {
 
   test('resolveLiveHlsVariant gives mpv variant + audio rendition',
       () async {
+    final seen = <String>[];
     http.Client factory(String? proxyUrl) => MockClient((req) async {
-          final u = req.url.toString();
-          if (u.contains('/api/manifest/')) {
-            return http.Response(liveMaster, 200);
-          }
-          if (u.contains('v720')) {
-            return http.Response('#EXTM3U\n#EXTINF:5,\nseg.ts\n', 200);
-          }
-          return http.Response.bytes(List.filled(1024, 0x47), 200);
+          seen.add(req.url.toString());
+          return http.Response(liveMaster, 200);
         });
+    // 默认 ≤480p 快速起播：选中 360p，且只拉 master 一跳
+    // （选档成功跳过分段探针，不再串行拉变体清单+分片）。
     final r = await resolveLiveHlsVariant(
         'https://manifest.googlevideo.com/api/manifest/hls/live',
         headers: const {'User-Agent': 'VISIONOS-UA'},
         proxyDetector: () async => null,
         clientFactory: factory);
     expect(r.selection, isNotNull);
-    expect(r.selection!.videoUrl, contains('v720'));
+    expect(r.selection!.videoUrl, contains('v360'));
     expect(r.selection!.audioUrl, contains('audio/index.m3u8'));
     expect(r.diagnostic, contains('variants=3'));
-    expect(r.diagnostic, contains('selected=1280x720@2500000'));
+    expect(r.diagnostic, contains('selected=640x360@900000'));
     expect(r.diagnostic, contains('audio=separate'));
-    expect(r.diagnostic, contains('segment HTTP 200'));
+    expect(r.diagnostic, isNot(contains('segment HTTP')));
+    expect(seen.length, 1);
+    // 清晰度菜单切高：maxHeight=720 选 720p 变体。
+    final hi = await resolveLiveHlsVariant(
+        'https://manifest.googlevideo.com/api/manifest/hls/live',
+        maxHeight: 720,
+        proxyDetector: () async => null,
+        clientFactory: factory);
+    expect(hi.selection!.videoUrl, contains('v720'));
+    expect(hi.diagnostic, contains('selected=1280x720@2500000'));
   });
 
   test('resolveLiveHlsVariant missing audio group falls back to master',
