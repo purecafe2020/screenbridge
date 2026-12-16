@@ -145,6 +145,7 @@ class DouyinResolver implements StreamResolver {
               // 派生无水印变体 HEAD 可达 ≠ 播放器 GET 可播；
               // 播放失败时自动回退页面原样暴露的地址再试。
               fallbackUrl: fallback == chosen ? '' : fallback,
+              isLive: isLiveSourceUrl(target) || isLiveStreamUrl(chosen),
             ),
           ],
           sourceUrl: target,
@@ -290,6 +291,8 @@ bool isDouyinShareUrl(String url) {
   return u.contains('v.douyin.com') ||
       u.contains('douyin.com/video/') ||
       u.contains('douyin.com/note/') ||
+      u.contains('live.douyin.com') ||
+      u.contains('douyin.com/live/') ||
       u.contains('iesdouyin.com/share/');
 }
 

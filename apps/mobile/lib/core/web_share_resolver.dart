@@ -160,6 +160,7 @@ class WebShareResolver implements StreamResolver {
                       i == 0 && fallback != tiers[i].url ? fallback : '',
                   durationSec: video.durationSec,
                   qualityLabel: tiers[i].label,
+                  isLive: isLiveSourceUrl(target),
                 ),
             ],
             sourceUrl: target,
@@ -177,6 +178,7 @@ class WebShareResolver implements StreamResolver {
               qualityLabel: tiers.length == 1 && tiers.first.url == chosen
                   ? tiers.first.label
                   : '',
+              isLive: isLiveSourceUrl(target),
             ),
           ],
           sourceUrl: target,

@@ -54,6 +54,14 @@ class BilibiliResolver implements StreamResolver {
   }
 
   Future<ResolvedStream> _resolveInApp(String url) async {
+    // 直播间链接（live.bilibili.com/<房间号>）：公开直播接口
+    // 取 HLS/FLV 拉流地址，频道标 isLive 走直播门控。
+    final roomId = extractBiliLiveRoomId(url);
+    if (roomId != null) {
+      final api = _BiliApi();
+      final channels = await api.liveChannels(roomId);
+      return ResolvedStream(channels: channels, sourceUrl: url);
+    }
     var bvid = extractBvid(url);
     if (bvid == null && url.toLowerCase().contains('b23.tv')) {
       // 短链先在本机跟随跳转拿到真实地址，再提取 BV 号
@@ -156,6 +164,111 @@ const Map<String, String> biliPlaybackHeaders = {
 String? extractBvid(String text) {
   final m = RegExp(r'BV[0-9A-Za-z]{10}').firstMatch(text);
   return m?.group(0);
+}
+
+/// 从 B 站直播间链接提取房间号（纯函数）：
+/// live.bilibili.com/12345、live.bilibili.com/blanc/12345。
+int? extractBiliLiveRoomId(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final host = uri.host.toLowerCase();
+  if (host != 'live.bilibili.com' && !host.endsWith('.live.bilibili.com')) {
+    return null;
+  }
+  for (final seg in uri.pathSegments.reversed) {
+    final id = int.tryParse(seg);
+    if (id != null && id > 0) return id;
+  }
+  return null;
+}
+
+/// 解析 getRoomPlayInfo 直播接口 JSON（纯函数，可单测）：
+/// 优先 HLS(ts) AVC（mpv 自适应、音画合一），其次 FLV；
+/// HEVC 档作备选。未开播/加密/锁定如实报错，不绕过。
+List<StreamChannel> parseBiliLiveChannels(
+    Map<String, dynamic> json, int roomId) {
+  final code = json['code'] is num ? (json['code'] as num).toInt() : -1;
+  if (code != 0) {
+    throw StreamSourceException(
+        S.tr('B 站直播接口返回错误（代码 {c}）。', {'c': '$code'}));
+  }
+  final data = json['data'] is Map
+      ? (json['data'] as Map).cast<String, dynamic>()
+      : null;
+  if (data == null) {
+    throw StreamSourceException(S.tr('B 站直播接口返回了无法识别的数据，解析停止。'));
+  }
+  if (data['encrypted'] == true || data['is_locked'] == true) {
+    throw StreamSourceException(
+        S.tr('这个直播间已加密或被锁定，无法播放（不绕过权限）。'));
+  }
+  final liveStatus =
+      data['live_status'] is num ? (data['live_status'] as num).toInt() : 0;
+  if (liveStatus != 1) {
+    throw StreamSourceException(S.tr('这个直播间当前未开播，开播后再贴链接试试。'));
+  }
+  final playurlInfo = data['playurl_info'] is Map
+      ? (data['playurl_info'] as Map).cast<String, dynamic>()
+      : null;
+  final playurl = playurlInfo?['playurl'] is Map
+      ? (playurlInfo!['playurl'] as Map).cast<String, dynamic>()
+      : null;
+  final streams = playurl?['stream'] is List ? playurl!['stream'] as List : const [];
+  // (优先级, 地址)：HLS ts AVC < FLV AVC < HLS fmp4 < 其余
+  final found = <(int, String)>[];
+  for (final st in streams) {
+    if (st is! Map) continue;
+    final protocol = st['protocol_name']?.toString() ?? '';
+    final formats = st['format'] is List ? st['format'] as List : const [];
+    for (final fm in formats) {
+      if (fm is! Map) continue;
+      final format = fm['format_name']?.toString() ?? '';
+      final codecs = fm['codec'] is List ? fm['codec'] as List : const [];
+      for (final co in codecs) {
+        if (co is! Map) continue;
+        final codec = co['codec_name']?.toString() ?? '';
+        final base = co['base_url']?.toString() ?? '';
+        final infos = co['url_info'] is List ? co['url_info'] as List : const [];
+        for (final info in infos) {
+          if (info is! Map) continue;
+          final host = info['host']?.toString() ?? '';
+          final extra = info['extra']?.toString() ?? '';
+          if (host.isEmpty || base.isEmpty) continue;
+          final prio = switch ((protocol, format, codec)) {
+            ('http_hls', 'ts', 'avc') => 0,
+            ('http_stream', 'flv', 'avc') => 1,
+            ('http_hls', _, 'avc') => 2,
+            (_, _, 'avc') => 3,
+            _ => 4,
+          };
+          found.add((prio, '$host$base$extra'));
+        }
+      }
+    }
+  }
+  if (found.isEmpty) {
+    throw StreamSourceException(
+        S.tr('这个直播间没有给出可播放的拉流地址，可能需要登录或属于付费内容。'));
+  }
+  found.sort((a, b) => a.$1.compareTo(b.$1));
+  final urls = <String>[];
+  for (final (_, u) in found) {
+    if (!urls.contains(u)) urls.add(u);
+  }
+  return [
+    StreamChannel(
+      name: S.tr('B站直播 · 房间 {id}', {'id': '$roomId'}),
+      url: urls.first,
+      group: S.tr('哔哩哔哩 · 直播'),
+      headers: const {
+        'Referer': 'https://live.bilibili.com',
+        'User-Agent': _BiliApi.ua,
+      },
+      fallbackUrl: urls.length > 1 ? urls[1] : '',
+      qualityLabel: S.tr('直播'),
+      isLive: true,
+    ),
+  ];
 }
 
 /// WBI 签名器（纯函数，可单测）：与 bilibili-API-collect 公开规范一致。
@@ -652,6 +765,24 @@ class _BiliApi {
       {'bvid': bvid},
     ));
     return parseBiliView(json);
+  }
+
+  Future<List<StreamChannel>> liveChannels(int roomId) async {
+    await _ensureBuvid();
+    final json = await _getJson(Uri.https(
+      'api.live.bilibili.com',
+      '/xlive/web-room/v2/index/getRoomPlayInfo',
+      {
+        'room_id': '$roomId',
+        'protocol': '0,1',
+        'format': '0,1,2',
+        'codec': '0,1',
+        'qn': '10000',
+        'platform': 'web',
+        'ptype': '8',
+      },
+    ));
+    return parseBiliLiveChannels(json, roomId);
   }
 
   Future<BiliPlayStream> playStream(String bvid, int cid) async {

@@ -190,7 +190,10 @@ class PlatformStreamResolver implements StreamResolver {
       );
     }
     return ResolvedStream(
-      channels: [StreamChannel(name: S.tr('平台直链'), url: url)],
+      channels: [
+        StreamChannel(
+            name: S.tr('平台直链'), url: url, isLive: isLiveStreamUrl(url))
+      ],
       sourceUrl: url,
     );
   }
@@ -329,7 +332,7 @@ class RemoteParserResolver implements StreamResolver {
         final next = current.resolve(loc);
         if (isDirectMediaUrl(next.toString()) ||
             looksLikeExtensionlessMediaUrl(next.toString())) {
-          return _single(next.toString());
+          return _single(next.toString(), source: url);
         }
         if (++hops >= 4) break;
         current = next;
@@ -340,7 +343,7 @@ class RemoteParserResolver implements StreamResolver {
       // 已是最终响应：若直接回的是媒体内容，地址本身就是直链
       final ct = (res.headers['content-type'] ?? '').toLowerCase();
       if (ct.contains('video/') || ct.contains('audio/')) {
-        return _single(current.toString());
+        return _single(current.toString(), source: url);
       }
       break;
     }
@@ -360,7 +363,8 @@ class RemoteParserResolver implements StreamResolver {
     final candidate = _extractUrl(res.body);
     if (candidate != null) {
       // 服务可附带播放头（如防盗链 Referer），透传给播放器
-      return _single(candidate, headers: extractParserHeaders(res.body));
+      return _single(candidate,
+          headers: extractParserHeaders(res.body), source: url);
     }
 
     throw StreamSourceException(S.tr(
@@ -412,12 +416,20 @@ class RemoteParserResolver implements StreamResolver {
     }
   }
 
-  ResolvedStream _single(String url, {Map<String, String> headers = const {}}) =>
+  ResolvedStream _single(String url,
+          {Map<String, String> headers = const {}, String source = ''}) =>
       ResolvedStream(
         channels: [
-          StreamChannel(name: S.tr('解析直链'), url: url, headers: headers),
+          StreamChannel(
+            name: S.tr('解析直链'),
+            url: url,
+            headers: headers,
+            // 直播间经后端换直链后仍是直播：源链接或直链
+            // 任一呈直播形态即标记，播放层按直播门控。
+            isLive: isLiveSourceUrl(source) || isLiveStreamUrl(url),
+          ),
         ],
-        sourceUrl: url,
+        sourceUrl: source.isEmpty ? url : source,
       );
 
   /// 从响应里提取直链：优先 JSON 里的 url/data 等字符串字段（含嵌套），

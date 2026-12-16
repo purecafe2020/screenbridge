@@ -81,6 +81,14 @@ class StreamChannel {
   /// 外挂等待拖死出画，2026-12-16 YouTube 直播真机）。
   final bool isLive;
 
+  /// 有效直播判定：解析器显式标记，或播放地址本身是直播形态
+  /// （.flv 直播流 / 平台直播 CDN 路径）。播放层所有直播门控
+  /// （独立音轨探测、看门狗降质/range 中转重试）都应看这个，
+  /// 不能只看 [isLive]——后端/直链/旧缓存频道没有显式标记，
+  /// 2026-12-16 全平台直播审计补齐。
+  bool get effectiveIsLive =>
+      isLive || isLiveStreamUrl(url) || isLiveStreamUrl(fallbackUrl);
+
   Map<String, dynamic> toJson() => {
         'name': name,
         'url': url,
@@ -146,6 +154,62 @@ class StreamChannel {
         qualityLabel: qualityLabel,
         isLive: isLive,
       );
+}
+
+/// 源链接是否是平台直播页（纯函数）：B站/抖音/快手/Twitch/
+/// TikTok/YouTube/微博/X/Facebook 等直播间地址。各解析器据此
+/// 给频道标 isLive，播放层跳过独立音轨探测与降质重解析。
+bool isLiveSourceUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  final path = uri.path.toLowerCase();
+  bool hostIs(String d) => host == d || host.endsWith('.$d');
+  if (hostIs('live.bilibili.com') || hostIs('live.douyin.com')) return true;
+  if (hostIs('youtube.com') && path.startsWith('/live/')) return true;
+  if (hostIs('douyin.com') &&
+      (path.startsWith('/live/') || path.contains('/webcast/'))) {
+    return true;
+  }
+  if ((hostIs('kuaishou.com') || hostIs('gifshow.com')) &&
+      (path.contains('/live') || host.startsWith('live.'))) {
+    return true;
+  }
+  if (hostIs('tiktok.com') && path.contains('/live')) return true;
+  if (hostIs('twitch.tv')) {
+    // twitch.tv/<频道> 是直播间；/videos/、/clip/ 是点播。
+    final seg = path.split('/').where((e) => e.isNotEmpty).toList();
+    return seg.length == 1 &&
+        !const {'videos', 'directory', 'settings', 'subscriptions'}
+            .contains(seg.first);
+  }
+  if ((hostIs('weibo.com') || hostIs('weibo.cn')) &&
+      (path.contains('/live') || host.startsWith('live.'))) {
+    return true;
+  }
+  if ((hostIs('x.com') || hostIs('twitter.com')) &&
+      path.contains('/broadcasts/')) {
+    return true;
+  }
+  if (hostIs('facebook.com') && path.contains('/live')) return true;
+  if (hostIs('instagram.com') && path.contains('/live')) return true;
+  return false;
+}
+
+/// 播放直链本身是否是直播形态（纯函数）：.flv 是各平台直播
+/// 推流/拉流的典型形态（B站/抖音/快手/微博直播 CDN），
+/// rtmp/rtsp/udp 亦然；HLS .m3u8 点播也用，不单独判直播，
+/// 靠源链接/解析器标记。误判代价仅是跳过独立音轨探测，
+/// 音画合一的 FLV 本就不需要探测。
+bool isLiveStreamUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  if (const {'rtmp', 'rtmps', 'rtsp', 'udp', 'rtp'}
+      .contains(uri.scheme.toLowerCase())) {
+    return true;
+  }
+  final path = uri.path.toLowerCase();
+  return path.endsWith('.flv') || path.contains('/live/');
 }
 
 /// parseM3uFull 的结果：频道列表 + 列表头声明的 EPG 地址（x-tvg-url）。
@@ -260,6 +324,9 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
       group: pendingGroup.isNotEmpty ? pendingGroup : pendingExtGrp,
       logo: pendingLogo.isEmpty ? '' : resolveUrl(baseUrl, pendingLogo),
       tvgId: pendingTvgId,
+      // M3U/TXT 播单频道按直播处理：跳过独立音轨探测，
+      // 看门狗走直播重连而非降质重解析。
+      isLive: true,
     ));
     pendingName = null;
     pendingGroup = '';
@@ -307,6 +374,7 @@ List<StreamChannel> parseTxtPlaylist(String body, String baseUrl) {
       url: resolveUrl(baseUrl, cleanUrl),
       group: group,
       headers: pipeHeaders,
+      isLive: true,
     ));
   }
   return channels;

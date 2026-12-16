@@ -619,6 +619,16 @@ def audit_features_20261215():
           and win_cmake.index(
               "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
           < win_cmake.index("generated_plugins.cmake"))
+    # Live platforms audit (2026-12-16): every platform's live
+    # channels must be marked/inferred live so separate-audio
+    # probe + watchdog lower-quality/range retries skip them;
+    # Bilibili live resolves in-app via getRoomPlayInfo.
+    check("live: all-platform isLive marking + bilibili live resolver",
+          has("hls_recorder.dart", "effectiveIsLive")
+          and has("hls_recorder.dart", "isLiveSourceUrl")
+          and has("bilibili_resolver.dart", "getRoomPlayInfo")
+          and "effectiveIsLive" in page
+          and "!c.isLive && isHlsPlaylistUrl" not in page)
 
 
 def main():

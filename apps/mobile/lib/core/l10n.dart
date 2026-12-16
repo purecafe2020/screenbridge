@@ -834,6 +834,18 @@ class S {
     '这个视频是直播，接口没有给出可播放的直播流。':
         'This is a live stream, but the API returned no playable live stream.',
     '直播': 'Live',
+    'B站直播 · 房间 {id}': 'Bilibili Live · Room {id}',
+    '哔哩哔哩 · 直播': 'Bilibili · Live',
+    'B 站直播接口返回错误（代码 {c}）。':
+        'Bilibili live API returned an error (code {c}).',
+    'B 站直播接口返回了无法识别的数据，解析停止。':
+        'Bilibili live API returned unrecognized data; parsing stopped.',
+    '这个直播间已加密或被锁定，无法播放（不绕过权限）。':
+        'This live room is encrypted or locked and cannot be played (access controls are not bypassed).',
+    '这个直播间当前未开播，开播后再贴链接试试。':
+        'This live room is not streaming right now; try again once it goes live.',
+    '这个直播间没有给出可播放的拉流地址，可能需要登录或属于付费内容。':
+        'This live room returned no playable stream URL; it may require sign-in or be paid content.',
     'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。':
         'YouTube returned no directly playable stream: neither a muxed stream nor a pairable set of separate audio/video streams (signature-ciphered formats are not deciphered). Configure your own parser service and it will be handed off automatically.',
     '合流': 'merged A/V',

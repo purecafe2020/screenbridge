@@ -331,8 +331,21 @@ DateTime? _parseEpoch(String raw) {
 /// - 无过期信息：播单（频道数 ≥ [kResolvedCachePlaylistThreshold]）
 ///   [kResolvedCachePlaylistTtl]，否则 [kResolvedCacheDefaultTtl]；
 /// - 空频道列表不缓存。
+/// 直播频道缓存上限：直播直链签名/房间状态变得快，
+/// 长缓存会播到已结束/已换址的直播。
+const Duration kResolvedCacheLiveTtl = Duration(minutes: 5);
+
 Duration? cacheTtlFor(List<StreamChannel> channels, {required DateTime now}) {
   if (channels.isEmpty) return null;
+  if (channels.any((c) => c.effectiveIsLive)) {
+    final ttl = _ttlFor(
+      channelCount: channels.length,
+      expiry: streamExpiryOf(channels),
+      now: now,
+    );
+    if (ttl == null) return null;
+    return ttl > kResolvedCacheLiveTtl ? kResolvedCacheLiveTtl : ttl;
+  }
   return _ttlFor(
     channelCount: channels.length,
     expiry: streamExpiryOf(channels),
