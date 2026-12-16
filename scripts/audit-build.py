@@ -647,6 +647,16 @@ def audit_features_20261215():
           and has("live_room_guide.dart", "isLiveSourceUrl")
           and "showLiveRoomGuide" in page
           and "live_tv_outlined" in page)
+    # Live regression (2026-12-16 device): pending live errors
+    # must not enter the VOD repair ladder (double-open cut the
+    # loading manifest), watchdog re-resolves a fresh manifest
+    # before backend, duplicate selects deduped, no live resume.
+    check("live: pending-error gate + watchdog re-resolve first",
+          has("stream_player.dart", "livePendingErrorAction")
+          and has("stream_player.dart", "liveReResolve")
+          and has("stream_player.dart", "shouldIgnoreDuplicateSelect")
+          and "player-error-live-pending" in page
+          and "duplicate-select-ignored" in page)
 
 
 def main():

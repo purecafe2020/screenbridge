@@ -189,6 +189,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 正在进行的播放尝试代次（probe/open/音轨挂载未返回）：
   // 看门狗据此不抢先降级（见 watchdogNextStage 注释）。
   int? _attemptInFlightGen;
+  String _lastSelectUrl = '';
+  DateTime? _lastSelectAt;
   bool _positionAdvanced = false;
   bool _awaitingFirstFrame = false;
   double _rate = 1.0;
@@ -960,6 +962,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       _toast(S.tr('录制中请先停止'));
       return;
     }
+    // 双击/误触去重：同一地址 3 秒内重复点选会打断正在
+    // 加载的 open（直播清单加载要数秒），直接忽略并留诊断。
+    final selectUrl = c.url.isEmpty ? _urlCtrl.text.trim() : c.url;
+    final lastAt = _lastSelectAt;
+    if (lastAt != null &&
+        shouldIgnoreDuplicateSelect(
+            url: selectUrl,
+            lastUrl: _lastSelectUrl,
+            sinceLastSelect: DateTime.now().difference(lastAt),
+            keepRecovery: keepRecovery)) {
+      _diag.log('duplicate-select-ignored', 'name=${c.name}');
+      return;
+    }
+    _lastSelectUrl = selectUrl;
+    _lastSelectAt = DateTime.now();
     _recordHistory(); // 先存旧频道断点
     final player = _player;
     if (player == null) return;
@@ -1274,9 +1291,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
       // 断点续播：这个地址之前看过一半，直接跳回去；
       // 显式起始位置（清晰度切换/硬解切换保留进度）优先。
-      final resume = startPosition != null
-          ? startPosition.inSeconds
-          : PlayHistory.resumePosition(url);
+      // 直播不续播旧位置：旧 DVR 位置分片已过期，seek
+      // 过去只会 EOF；直播永远从直播边缘播。
+      final resume = c.effectiveIsLive
+          ? 0
+          : startPosition != null
+              ? startPosition.inSeconds
+              : PlayHistory.resumePosition(url);
       if (resume > 0) {
         await player.seek(Duration(seconds: resume));
         if (mounted) {
@@ -1397,6 +1418,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         backendConfigured: ParseBackend.configured,
         bufferingProgress: grew,
         openInFlight: _attemptInFlightGen != null,
+        isLive: _selected?.effectiveIsLive ?? false,
+        liveReResolveAvailable: !_liveReResolveTried &&
+            source.startsWith('http'),
       );
       if (next == null) return;
       _diag.log('watchdog-fallback',
@@ -1415,6 +1439,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     final channel = _selected;
     _recovering = true;
     try {
+      if (stage == PlaybackFallbackStage.liveReResolve) {
+        // 直播旧清单超时不出画：先重解析拿新清单（后端
+        // 转交排后面）。_reResolveLiveOnce 自管 _recovering。
+        _fallbackStage = stage;
+        _recovering = false;
+        if (await _reResolveLiveOnce()) return;
+        if (!mounted) return;
+        await _runWatchdogFallback(
+          ParseBackend.configured
+              ? PlaybackFallbackStage.backend
+              : PlaybackFallbackStage.giveUp,
+          source,
+        );
+        return;
+      }
       if (stage == PlaybackFallbackStage.lowerQuality) {
         setState(() {
           _stage = PlaybackStage.connecting;
@@ -1620,14 +1659,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 直播清单过期/看门狗放弃后重解析一次：拿新清单从
   /// 直播边缘播，不带旧断点。无源链接（如 IPTV 直链）
   /// 如实留看门狗放弃文案，不假装恢复。
-  Future<void> _reResolveLiveOnce() async {
+  Future<bool> _reResolveLiveOnce() async {
     final channel = _selected;
-    if (_liveReResolveTried || _recovering || channel == null) return;
-    if (!channel.effectiveIsLive) return;
+    if (_liveReResolveTried || _recovering || channel == null) return false;
+    if (!channel.effectiveIsLive) return false;
     final source = _currentSourceUrl.isNotEmpty
         ? _currentSourceUrl
         : extractFirstUrl(_urlCtrl.text);
-    if (!source.startsWith('http')) return;
+    if (!source.startsWith('http')) return false;
     _liveReResolveTried = true;
     _recovering = true;
     _diag.log('live-re-resolve', 'source=${Uri.tryParse(source)?.host}');
@@ -1641,7 +1680,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           ? null
           : await ResolvedStreamCache.instance
               .dedupe(source, () => resolver.resolve(source));
-      if (!mounted) return;
+      if (!mounted) return false;
       if (resolved != null && resolved.channels.isNotEmpty) {
         unawaited(ResolvedStreamCache.instance.put(
             source,
@@ -1658,12 +1697,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             qualityLabel: channel.qualityLabel);
         await _selectChannel(matched ?? resolved.channels.first,
             keepRecovery: true);
+        return true;
       }
     } catch (e) {
       _diag.log('live-re-resolve-failed', '$e');
     } finally {
       _recovering = false;
     }
+    return false;
   }
 
   /// 播放器报错处理：已经在播的只报诊断不打断；还没播起来时
@@ -1753,6 +1794,20 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           group: channel.group));
       return;
     }
+    // 直播还没出画：不走点播修复阶梯抢开（双开打断加载、
+    // 重复旧清单）。清单已死立即重解析，其余等看门狗。
+    final livePending = livePendingErrorAction(
+        isLive: channel.effectiveIsLive,
+        playbackStarted: _playbackStarted,
+        streamDead: isStreamDeadError(error));
+    if (livePending != LivePendingErrorAction.notLive) {
+      _diag.log('player-error-live-pending',
+          'action=$livePending error=$error');
+      if (livePending == LivePendingErrorAction.reResolveNow) {
+        unawaited(_reResolveLiveOnce());
+      }
+      return;
+    }
     // 自动修复阶梯：分类 mpv 错误+日志，修正选项重试（≤3 次）。
     // TLS/403/重解析已有专用路径，只处理选项类修复。
     final failureKind = classifyMpvFailure(
@@ -1780,6 +1835,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         repair != RepairAction.reResolve) {
       _repairTried.add(repair);
       _repairAttempts++;
+      _diag.log('repair-retry',
+          'kind=$failureKind action=$repair attempt=$_repairAttempts error=$error');
       _repairOverrides = _repairOverrides.merge(switch (repair) {
         RepairAction.unsafePlaylists =>
           const PlaybackOptionOverrides(loadUnsafePlaylists: true),

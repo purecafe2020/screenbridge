@@ -1002,9 +1002,12 @@ bool isLivePlaybackUrl(String url) {
 /// 直播质量上限码率（纯函数）：首播 720p 档（约 3Mbps），
 /// 卡顿重连逐档降到 480p/360p 档，弱网先保流畅。
 int liveQualityCapBps(int qualityStep) => switch (qualityStep) {
-      <= 0 => 3000000,
-      1 => 1500000,
-      _ => 800000,
+      // 首播上限不能压太低：部分直播最低变体也高于 3Mbps
+      // 时 mpv 可能选不到变体直接 EOF（2026-12-16 回归嫌疑）。
+      // 5Mbps 约 720p~1080p 档，卡顿重连再逐档降。
+      <= 0 => 5000000,
+      1 => 2500000,
+      _ => 1200000,
     };
 
 /// 直播播放属性集（纯函数）：hls-bitrate 限变体选择，
@@ -1018,9 +1021,9 @@ Map<String, String> livePlaybackProperties({
         ? {
             'hls-bitrate': '${liveQualityCapBps(qualityStep)}',
             'cache-pause': 'no',
-            'demuxer-readahead-secs': '6',
-            'demuxer-max-bytes': '${32 * 1024 * 1024}',
-            'demuxer-max-back-bytes': '${8 * 1024 * 1024}',
+            'demuxer-readahead-secs': '10',
+            'demuxer-max-bytes': '${64 * 1024 * 1024}',
+            'demuxer-max-back-bytes': '${16 * 1024 * 1024}',
           }
         : const {
             'hls-bitrate': 'max',
@@ -1029,6 +1032,40 @@ Map<String, String> livePlaybackProperties({
             'demuxer-max-bytes': '${150 * 1024 * 1024}',
             'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
           };
+
+/// 直播还没出画时的 mpv 错误处置（纯函数）：绝不走点播
+/// 修复阶梯抢先重开——首播 open 可能要数秒，早期 EOF/
+/// 格式错误多为旧清单分段过期或瞬时断连，mpv 自己会
+/// 重连，抢开只会打断正在加载的 open 并重复同一旧清单
+/// （2026-12-16 真机 gen1/gen2 双开）。清单明确已死
+/// （403/410）才立即重解析；其余等看门狗超时后重解析。
+enum LivePendingErrorAction { waitWatchdog, reResolveNow, notLive }
+
+LivePendingErrorAction livePendingErrorAction({
+  required bool isLive,
+  required bool playbackStarted,
+  required bool streamDead,
+}) {
+  if (!isLive || playbackStarted) return LivePendingErrorAction.notLive;
+  return streamDead
+      ? LivePendingErrorAction.reResolveNow
+      : LivePendingErrorAction.waitWatchdog;
+}
+
+/// 同频道重复点选去重（纯函数）：上次尝试刚发起
+/// （<3 秒）又点同一地址多为双击/误触，重复 open 会
+/// 打断正在加载的直播清单。内部恢复重试（keepRecovery）
+/// 不受限，用户隔几秒重播也不受限。
+bool shouldIgnoreDuplicateSelect({
+  required String url,
+  required String lastUrl,
+  required Duration sinceLastSelect,
+  required bool keepRecovery,
+}) =>
+    !keepRecovery &&
+    url.isNotEmpty &&
+    url == lastUrl &&
+    sinceLastSelect < const Duration(seconds: 3);
 
 /// 是否直播：libmpv 对直播 HLS 通常报时长 0（或未知），
 /// 此时没有可拖的进度条，UI 显示「直播中」。
@@ -1494,6 +1531,10 @@ enum PlaybackFallbackStage {
   /// 限高重解析（低清晰度配对/合成流）。
   lowerQuality,
 
+  /// 直播清单过期：重解析源链接拿新清单（直播专用，
+  /// 排在转交解析服务之前——旧清单 EOF 时后端无意义）。
+  liveReResolve,
+
   /// 转交用户自己的解析服务。
   backend,
 
@@ -1516,6 +1557,8 @@ PlaybackFallbackStage? watchdogNextStage({
   required bool backendConfigured,
   bool bufferingProgress = false,
   bool openInFlight = false,
+  bool isLive = false,
+  bool liveReResolveAvailable = false,
   Duration timeout = const Duration(seconds: 10),
 }) {
   if (positionAdvanced) return null;
@@ -1532,10 +1575,14 @@ PlaybackFallbackStage? watchdogNextStage({
   if (elapsed < timeout) return null;
   switch (stage) {
     case PlaybackFallbackStage.primary:
+      if (isLive && liveReResolveAvailable) {
+        return PlaybackFallbackStage.liveReResolve;
+      }
       if (canLowerQuality) return PlaybackFallbackStage.lowerQuality;
       if (backendConfigured) return PlaybackFallbackStage.backend;
       return PlaybackFallbackStage.giveUp;
     case PlaybackFallbackStage.lowerQuality:
+    case PlaybackFallbackStage.liveReResolve:
       if (backendConfigured) return PlaybackFallbackStage.backend;
       return PlaybackFallbackStage.giveUp;
     case PlaybackFallbackStage.backend:
