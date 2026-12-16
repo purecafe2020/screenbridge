@@ -43,6 +43,7 @@ import 'about_page.dart';
 import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'live_push_page.dart';
+import 'live_room_guide_dialog.dart';
 import 'magnet_page.dart';
 import 'share_flow.dart';
 import 'video_trim_page.dart';
@@ -4347,6 +4348,27 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 tooltip: S.tr('粘贴'),
                 onPressed: _pasteFromClipboard,
                 icon: const Icon(Icons.content_paste_outlined, size: 20),
+                style: IconButton.styleFrom(
+                  backgroundColor: scheme.surfaceContainerLow,
+                  foregroundColor: scheme.onSurfaceVariant,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                  minimumSize: const Size(40, 40),
+                  padding: EdgeInsets.zero,
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 直播间地址获取辅助：各平台复制步骤 + 粘贴检测
+              IconButton(
+                tooltip: S.tr('如何获取直播间地址'),
+                onPressed: () => showLiveRoomGuide(
+                  context,
+                  onUseUrl: (url) {
+                    setState(() => _urlCtrl.text = url);
+                    if (!_parsing) _parse();
+                  },
+                ),
+                icon: const Icon(Icons.live_tv_outlined, size: 20),
                 style: IconButton.styleFrom(
                   backgroundColor: scheme.surfaceContainerLow,
                   foregroundColor: scheme.onSurfaceVariant,

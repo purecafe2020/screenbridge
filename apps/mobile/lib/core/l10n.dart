@@ -1428,6 +1428,67 @@ class S {
     '解析服务报告解析失败，没有可用直链。': 'Parser service reported a parse failure; no usable direct link.',
     '解析服务返回内容过大（超过 {n} MB），已中止读取。': 'Parser service response too large (over {n} MB); reading aborted.',
     '解析服务返回错误（HTTP {c}），没有可用直链。': 'Parser service returned an error (HTTP {c}); no usable direct link.',
+    // —— 直播间地址获取辅助 ——
+    '如何获取直播间地址': 'How to get a live room URL',
+    '在直播间里点「分享 → 复制链接」，回来粘贴即可；整段分享文案也能直接贴，会自动截出网址。':
+        'In the live room, tap Share → Copy link, then paste it here. Pasting the whole share text also works; the URL is extracted automatically.',
+    '粘贴剪贴板并检测': 'Paste clipboard and check',
+    '剪贴板是空的，先去直播间复制链接再回来。':
+        'Clipboard is empty. Copy the link in the live room first, then come back.',
+    '这是{platform}直播间地址，可以直接解析播放。':
+        'This is a {platform} live room URL. You can parse and play it directly.',
+    '填入地址栏并解析': 'Fill in and parse',
+    '这是{platform}的链接，但不像直播间地址（可能是点播、主页或短链）。按下面步骤重新复制，或直接试着解析。':
+        'This is a {platform} link, but it does not look like a live room URL (it may be a VOD, a channel page, or a short link). Copy it again following the steps below, or just try parsing it.',
+    '仍填入并解析': 'Fill in and parse anyway',
+    '没认出这是哪个平台的直播间。直链和播单地址不用看本页，直接粘贴到地址栏解析即可。':
+        'Could not tell which platform this live room belongs to. Direct stream and playlist URLs do not need this page; paste them into the address bar and parse.',
+    '只解析播放你有权观看的内容；转推直播请用自己的推流地址，并确认有权分发。':
+        'Only parse and play content you have the right to watch. When relaying a live stream, use your own push endpoint and make sure you have the right to distribute it.',
+    'YouTube 直播': 'YouTube Live',
+    '打开正在直播的视频，点播放器下方的「分享」':
+        'Open the live video and tap Share below the player',
+    '点「复制链接」，粘贴到这里即可': 'Tap Copy link and paste it here',
+    '电脑浏览器也可以直接复制地址栏里的 youtube.com/live/… 地址':
+        'On desktop, you can also copy the youtube.com/live/… address from the browser address bar',
+    '别复制频道主页地址，那不是直播间；直播结束后链接会变成回放。':
+        'Do not copy the channel page URL; that is not the live room. After the stream ends, the link becomes a replay.',
+    '哔哩哔哩直播': 'Bilibili Live',
+    '进入直播间，点右上角「分享」': 'Open the live room and tap Share at the top right',
+    '选「复制链接」，粘贴到这里即可': 'Choose Copy link and paste it here',
+    '电脑浏览器也可以直接复制地址栏里的 live.bilibili.com/房间号':
+        'On desktop, you can also copy live.bilibili.com/room-id from the browser address bar',
+    '复制到的是 b23.tv 短链也可以，解析时会自动跳转到直播间。':
+        'A b23.tv short link also works; parsing follows it to the live room.',
+    '抖音直播': 'Douyin Live',
+    '进入直播间，点右下角「分享」箭头':
+        'Open the live room and tap the Share arrow at the bottom right',
+    '选「复制链接」，整段分享文案直接粘贴即可，会自动截出网址':
+        'Choose Copy link. Pasting the whole share text works; the URL is extracted automatically',
+    '电脑浏览器打开 live.douyin.com 后复制地址栏地址也可以':
+        'On desktop, open live.douyin.com and copy the address bar URL',
+    '快手直播': 'Kuaishou Live',
+    '进入直播间，点「分享」': 'Open the live room and tap Share',
+    '电脑浏览器也可以复制 live.kuaishou.com/u/… 地址':
+        'On desktop, you can also copy the live.kuaishou.com/u/… address',
+    'Twitch 直播': 'Twitch Live',
+    '打开主播频道页，复制浏览器地址栏的 twitch.tv/频道名':
+        'Open the streamer channel page and copy twitch.tv/channel from the browser address bar',
+    '手机 App 里点频道页「分享」→「复制链接」也可以':
+        'In the mobile app, tap Share → Copy link on the channel page',
+    'Twitch 直播页不向访客暴露播放地址，App 内多半解不出；配置自建解析服务后可自动转交处理。':
+        'Twitch live pages do not expose playback URLs to visitors, so in-app parsing usually fails. With a self-hosted parser service configured, it is handed off automatically.',
+    'TikTok 直播': 'TikTok Live',
+    '进入直播间，点「分享」→「复制链接」': 'Open the live room and tap Share → Copy link',
+    '电脑浏览器也可以复制 tiktok.com/@用户名/live 地址':
+        'On desktop, you can also copy the tiktok.com/@user/live address',
+    'X 直播': 'X Live',
+    '打开正在直播的帖子，点「分享」→「复制链接」':
+        'Open the live post and tap Share → Copy link',
+    '电脑浏览器也可以复制 x.com/i/broadcasts/… 地址':
+        'On desktop, you can also copy the x.com/i/broadcasts/… address',
+    '普通帖子链接不是直播间，地址里要带 /broadcasts/。':
+        'A regular post link is not a live room; the URL must contain /broadcasts/.',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

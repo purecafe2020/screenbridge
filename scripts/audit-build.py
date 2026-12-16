@@ -639,6 +639,14 @@ def audit_features_20261215():
           and has("hls_recorder.dart", "manifest.googlevideo.com")
           and "isLive: c.effectiveIsLive" in page
           and "_reResolveLiveOnce" in page)
+    # Live room URL helper (2026-12-16): guide dialog entry next
+    # to the address bar, paste detection reuses isLiveSourceUrl
+    # so the helper and playback layer never disagree on "live".
+    check("live: room URL guide + paste detection wired",
+          has("live_room_guide.dart", "detectLiveRoomPaste")
+          and has("live_room_guide.dart", "isLiveSourceUrl")
+          and "showLiveRoomGuide" in page
+          and "live_tv_outlined" in page)
 
 
 def main():
