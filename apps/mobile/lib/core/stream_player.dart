@@ -420,9 +420,9 @@ class StreamPlayer {
     }
   }
 
-  /// 每次 open 把 hls-bitrate/cache/demuxer 属性写回 mpv
-  /// 默认（直播同点播）：直播专属调参已整组回退，见
-  /// livePlaybackProperties 的真机对照注释。
+  /// 每次 open 按直播/点播写 hls-bitrate/cache/demuxer
+  /// 属性：直播开 20 秒缓冲保护，点播写回 mpv 默认，
+  /// 见 livePlaybackProperties 注释。
   Future<void> _applyLiveProperties(_OpenRequest request) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
@@ -1006,26 +1006,54 @@ bool isLivePlaybackUrl(String url) {
       path.contains('/live/');
 }
 
-/// 直播/点播播放属性集（纯函数）：一律恢复 mpv 默认。
-/// 2026-12-16 真机对照：13:39 YouTube 直播在无直播专属
-/// 属性时出画（audioPreset=preset ok）；加入 hls-bitrate
-/// 数值上限 + cache-pause=no + demuxer 缓存收小后，
-/// 13:49/13:55 新鲜重解析清单仍 https EOF at 0 不出画
-/// （audioPreset=cleared）。嫌疑属性整组回退，直播与
-/// 成功那次完全同形态；卡顿靠看门狗重开直播边缘 +
-/// 重解析，不靠改 demuxer/cache 属性。保留此函数每次
-/// open 写回默认，防旧版本/旧频道属性残留。
+/// 直播缓冲保护目标（秒）：预读缓存带跑满 20 秒，边缓冲
+/// 边播，网络抖动先吃缓冲带而不是直接卡画面。
+const int liveBufferTargetSecs = 20;
+
+/// 直播起播/卡顿回填水位（秒）：先填满 5 秒再出画/续播，
+/// 避免刚恢复又立刻断。代价是起播与恢复各多等数秒、
+/// 画面比直播边缘滞后约缓冲带长度——换稳定性。
+const int liveBufferFillSecs = 5;
+
+/// 直播/点播播放属性集（纯函数）。
+/// 直播：缓冲保护——cache-secs/demuxer-readahead-secs
+/// 拉到 20 秒预读，cache-pause-initial=yes +
+/// cache-pause-wait=5 起播先填 5 秒，卡顿后同样回填
+/// 5 秒再续播（mpv cache-pause 机制），播放中持续
+/// 预读跑满缓冲带。
+/// 与 2026-12-16 EOF 嫌疑组的区别：那次是
+/// cache-pause=no + 缓存收小 + hls-bitrate 数值上限；
+/// 本次 cache-pause=yes（mpv 默认）、缓存放大、
+/// hls-bitrate=max 不动。仍须真机单变量验证
+/// （10 分钟重连 ≤1 次），不达标整组回退。
+/// 点播：全部写回 mpv 默认，防直播属性残留。
 Map<String, String> livePlaybackProperties({
   required bool isLive,
   int qualityStep = 0,
 }) =>
-    const {
-      'hls-bitrate': 'max',
-      'cache-pause': 'yes',
-      'demuxer-readahead-secs': '1',
-      'demuxer-max-bytes': '${150 * 1024 * 1024}',
-      'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
-    };
+    isLive
+        ? const {
+            'hls-bitrate': 'max',
+            'cache': 'yes',
+            'cache-secs': '$liveBufferTargetSecs',
+            'cache-pause': 'yes',
+            'cache-pause-initial': 'yes',
+            'cache-pause-wait': '$liveBufferFillSecs',
+            'demuxer-readahead-secs': '$liveBufferTargetSecs',
+            'demuxer-max-bytes': '${150 * 1024 * 1024}',
+            'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
+          }
+        : const {
+            'hls-bitrate': 'max',
+            'cache': 'yes',
+            'cache-secs': '10',
+            'cache-pause': 'yes',
+            'cache-pause-initial': 'no',
+            'cache-pause-wait': '1',
+            'demuxer-readahead-secs': '1',
+            'demuxer-max-bytes': '${150 * 1024 * 1024}',
+            'demuxer-max-back-bytes': '${50 * 1024 * 1024}',
+          };
 
 /// 直播还没出画时的 mpv 错误处置（纯函数）：绝不走点播
 /// 修复阶梯抢先重开——首播 open 可能要数秒，早期 EOF/

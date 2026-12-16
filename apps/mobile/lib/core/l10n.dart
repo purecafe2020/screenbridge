@@ -1004,6 +1004,7 @@ class S {
     '音量': 'Volume',
     '亮度': 'Brightness',
     '直播中': 'LIVE',
+    '直播中 · 缓冲保护 {s} 秒': 'LIVE · {s}s buffer',
     '上一频道': 'Previous channel',
     '下一频道': 'Next channel',
     '倍速': 'Playback speed',

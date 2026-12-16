@@ -383,14 +383,8 @@ class HlsSourceSelection {
 /// 分段探针 200，2026-12-16；且直播弱网最高档本就卡）。
 /// 全部变体都超高时选最低档（最接近上限），不放弃播放；
 /// 变体未声明分辨率时按码率 ≤3Mbps 近似 720p 档。
-/// [preferMuxedAudio]（直播单变量验证 2026-12-16）：同档内
-/// 优先音画合一变体（CODECS 含音频编码、或音频 rendition
-/// 无 URI 表示音频在变体内），不外挂独立音频轨。基线
-/// 480p 独立音轨真机 13 分钟重连 5 次，分段过期错位；
-/// 无合一变体时保持原选档。仅直播选档传 true，录制/
-/// 转推/点播行为不变。
 HlsSourceSelection? selectHlsSource(String body, String baseUrl,
-    {int maxHeight = 0, bool preferMuxedAudio = false}) {
+    {int maxHeight = 0}) {
   final master = parseMasterPlaylist(body, baseUrl);
   if (master.variants.isEmpty) return null;
 
@@ -435,19 +429,6 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
       ];
     }
   }
-  bool isMuxed(VariantInfo v) {
-    final c = v.codecs.toLowerCase();
-    return muxedAudio(v) ||
-        c.contains('mp4a') ||
-        c.contains('ac-3') ||
-        c.contains('ec-3') ||
-        c.contains('opus');
-  }
-
-  if (preferMuxedAudio) {
-    final muxed = pool.where(isMuxed).toList();
-    if (muxed.isNotEmpty) pool = muxed;
-  }
   var best = pool.first;
   for (final v in pool) {
     if (score(v) > score(best)) best = v;
@@ -455,7 +436,7 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
   // 最高码率变体声明了独立音轨却拿不到声音播单、而低一档
   // 变体的音轨可用时，宁可降一档也要有声（无声高清不如
   // 有声次高清）；全都拿不到才如实标记 missing 交调用方。
-  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty && !isMuxed(best)) {
+  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty && !muxedAudio(best)) {
     VariantInfo? withAudio;
     for (final v in pool) {
       if (usableAudio(v).isEmpty) continue;
@@ -465,9 +446,7 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
     }
     if (withAudio != null) best = withAudio;
   }
-  // 合一变体单路播：即使声明了音频组也不外挂，避免双路错位。
-  final group =
-      (preferMuxedAudio && isMuxed(best)) ? const <MediaRendition>[] : usableAudio(best);
+  final group = usableAudio(best);
   var audioUrl = '';
   var alternateAudioUrl = '';
   if (group.isNotEmpty) {
@@ -491,7 +470,7 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
     audioGroup: best.audioGroup,
     declaredAudioGroupMissing: best.audioGroup.isNotEmpty &&
         audioUrl.isEmpty &&
-        !isMuxed(best),
+        !muxedAudio(best),
     width: best.width,
     height: best.height,
     bandwidth: best.bandwidth,

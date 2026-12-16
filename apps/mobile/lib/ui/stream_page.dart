@@ -1127,7 +1127,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             final live = await liveFuture;
             if (stale()) return;
             _diag.log('live-variant',
-                'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${live.diagnostic}');
+                'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${live.diagnostic} '
+                'buffer=${liveBufferTargetSecs}s fill=${liveBufferFillSecs}s');
             final sel = live.selection;
             if (sel != null) {
               playUrl = sel.videoUrl;
@@ -3676,7 +3677,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       color: Colors.red,
                       borderRadius: BorderRadius.circular(4),
                     ),
-                    child: Text(S.tr('直播中'),
+                    child: Text(
+                        S.tr('直播中 · 缓冲保护 {s} 秒',
+                            {'s': '$liveBufferTargetSecs'}),
                         style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,

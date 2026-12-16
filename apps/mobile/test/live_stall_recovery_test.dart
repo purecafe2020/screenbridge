@@ -17,15 +17,27 @@ void main() {
     });
   });
 
-  group('直播属性回退默认（2026-12-16 真机 EOF 对照）', () {
-    test('直播与点播同为 mpv 默认，不写嫌疑属性', () {
+  group('直播缓冲保护（20 秒缓冲带，边缓冲边播）', () {
+    test('直播预读 20 秒、起播/回填 5 秒，hls-bitrate 不设上限', () {
       for (final step in [0, 1, 2]) {
         final live = livePlaybackProperties(isLive: true, qualityStep: step);
         expect(live['hls-bitrate'], 'max');
+        expect(live['cache'], 'yes');
+        expect(live['cache-secs'], '20');
+        expect(live['demuxer-readahead-secs'], '20');
         expect(live['cache-pause'], 'yes');
-        expect(live['demuxer-readahead-secs'], '1');
-        expect(live, livePlaybackProperties(isLive: false));
+        expect(live['cache-pause-initial'], 'yes');
+        expect(live['cache-pause-wait'], '5');
       }
+      expect(liveBufferTargetSecs, 20);
+      expect(liveBufferFillSecs, 5);
+    });
+    test('点播写回 mpv 默认，不残留直播缓冲属性', () {
+      final vod = livePlaybackProperties(isLive: false);
+      expect(vod['cache-secs'], '10');
+      expect(vod['demuxer-readahead-secs'], '1');
+      expect(vod['cache-pause-initial'], 'no');
+      expect(vod['cache-pause-wait'], '1');
     });
   });
 
