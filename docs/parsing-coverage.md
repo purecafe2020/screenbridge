@@ -17,7 +17,7 @@
 | Instagram | ✅ WebView 提取 video_url/og:video | ✅（常需 Cookie） | 多数内容要登录：App 内拿不到时如实提示，转解析服务（用户 Cookie） | 无 | 登录墙是常态，App 内成功率低于解析服务 |
 | Facebook | ✅ WebView 提取 playable_url（HD 优先） | ✅（常需 Cookie） | 公开视频可；私密/群组内不可 | 无 | 登录墙内容如实报错 |
 | Reddit | ✅ WebView 提取 og:video，派生音画合一 HLS 并验证可达 | ✅ | 公开帖免登录 | 无 | 派生 HLS 验证失败时回退无声 DASH 画面流 |
-| TikTok | ✅ WebView 提取 playAddr | ⚠️ 服务端常被风控 | 公开视频可 | 优先 playAddr（通常无水印） | 地区/登录限制如实报错 |
+| TikTok | ✅ WebView 提取 playAddr | ⚠️ 服务端常被风控 | 公开视频可 | playAddr/download_no_watermark_addr 优先，downloadAddr 带水印垫底 | 地区/登录限制如实报错 |
 | Threads | ✅ WebView 通用提取 | ⚠️ yt-dlp 支持有限 | 公开帖可 | 无 | 页面结构变化时靠诊断摘要定位 |
 | Twitch | ✅ WebView 通用提取（剪辑/VOD 页面暴露时） | ✅ | 公开可 | 无 | 直播频道页不保证；订阅限定不可 |
 | Vimeo | ❌ 官方引导 | ❌ 不认领 | — | — | 付费账号用官方 Video file links 取直链粘贴（平台官方功能） |
@@ -49,10 +49,10 @@
 | 平台 | App 内 | 解析服务 | 登录 | 水印 | 已知限制 |
 |---|---|---|---|---|---|
 | 哔哩哔哩 | ✅ WBI 签名游客直解单文件流 | ✅ | 公开视频免登录；大会员/付费如实报错 | 无 | 只有 DASH 分离流时转解析服务 |
-| 抖音 | ✅ WebView 多策略（移动分享页→桌面页→iesdouyin） | ❌ 服务端被风控封死（网关给专属提示） | 公开视频可；登录墙如实报错 | 优先无水印档位；派生变体验证可达才用，失败回退原地址 | 验证码/瘦身壳页自动换形态重试 |
-| 快手 | ✅ WebView 提取 mp4Url 等 | ✅ | 公开可 | 页面暴露地址为准 | 登录墙如实报错 |
+| 抖音 | ✅ WebView 多策略（移动分享页→桌面页→iesdouyin） | ❌ 服务端被风控封死（网关给专属提示） | 公开视频可；登录墙如实报错 | 优先无水印档位（play_addr/bit_rate/download_no_watermark_addr）；playwm/logo_name 派生无标记变体验证可达才用，失败回退原地址；页面级候选水印未知时先试其余页面形态 | 验证码/瘦身壳页自动换形态重试 |
+| 快手 | ✅ WebView 提取 mainMvUrls/srcNoMark/mp4Url 等 | ✅ | 公开可 | mainMvUrls 等无水印档优先，mp4Url 兜底 | 登录墙如实报错 |
 | 微博 | ✅ WebView 提取 stream_url 等 | ✅ | 公开可 | 无 | 仅粉丝可见内容不可 |
-| 小红书 | ✅ WebView 提取 masterUrl | ✅（常需 Cookie） | 常要登录；拿不到如实提示转解析服务 | 无 | 图文笔记无视频时如实报错 |
+| 小红书 | ✅ WebView 提取 originVideoKey/masterUrl | ✅（常需 Cookie） | 常要登录；拿不到如实提示转解析服务 | originVideoKey 原片优先，masterUrl 备选 | 图文笔记无视频时如实报错 |
 | 西瓜视频 | ✅ WebView 通用提取 | ✅ | 公开可 | 无 | 付费内容不可 |
 | 今日头条 | ✅ WebView 通用提取 | ✅ | 公开可 | 无 | 图文文章无视频时如实报错 |
 | 皮皮虾 | ✅ WebView 通用提取 | ⚠️ yt-dlp 支持有限 | 公开可 | 页面暴露地址为准 | — |

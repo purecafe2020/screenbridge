@@ -81,34 +81,64 @@ def route_for(url: str) -> str:
     return "ytdlp"
 
 
+def _clean_douyin_url(url: str) -> str:
+    """playwm→play 并剥 logo_name 叠加参数。纯函数。"""
+    url = url.replace("/playwm/", "/play/").replace("playwm?", "play?")
+    parts = urllib.parse.urlsplit(url)
+    query = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k != "logo_name"
+    ]
+    return urllib.parse.urlunsplit(
+        parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def _watermark_rank(key: str, url: str) -> int:
+    """2=明示无水印，1=未知，0=已知带水印。纯函数。"""
+    k = key.lower()
+    u = url.lower()
+    if ("no_watermark" in k or "nowatermark" in k or k.startswith("nwm_")
+            or "srcnomark" in k or "srcnowark" in k
+            or k in ("playaddr", "mainmvurl", "mainmvurls")):
+        return 2
+    if (k in ("downloadaddr", "download_addr") or k.startswith("wm_")
+            or "/playwm/" in u or "playwm?" in u or "logo_name=" in u
+            or "wm_video" in u):
+        return 0
+    return 1
+
+
 def extract_douyin_url(obj) -> str | None:
     """从 Douyin API 的 hybrid 响应里挑可播放地址。纯函数，可单测。
 
-    优先无水印字段（nwm_video_url*），其次任意 play_addr / download_addr
-    里的 http 地址；都没有返回 None（调用方如实报错）。
+    无水印优先：nwm_*/download_no_watermark_addr/playAddr
+    等明示无水印字段 > 未知 > download_addr/playwm/logo_name
+    带水印；只剩带水印时派生 play 并剥 logo_name。
     """
-    found: dict[str, str] = {}
+    found: list[tuple[int, int, str]] = []
 
     def walk(node, key_hint=""):
         if isinstance(node, dict):
             for k, v in node.items():
-                walk(v, k)
+                # url_list 是容器键，保留父键（play_addr/
+                # download_addr）作水印判定依据
+                walk(v, key_hint if k == "url_list" and key_hint else k)
         elif isinstance(node, list):
             for v in node:
                 walk(v, key_hint)
         elif isinstance(node, str):
             s = node.strip()
             if s.startswith("http"):
-                found.setdefault(key_hint, s)
+                # play/play_addr 键优先于泛化 url 键
+                key_bonus = 1 if "play" in key_hint.lower() else 0
+                found.append((_watermark_rank(key_hint, s), key_bonus, s))
 
     walk(obj)
-    for key in ("nwm_video_url_HQ", "nwm_video_url", "nwm_video_url_ HQ"):
-        if key in found:
-            return found[key]
-    for key, val in found.items():
-        if "play" in key or "download" in key:
-            return val
-    return next(iter(found.values()), None)
+    if not found:
+        return None
+    found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    rank, _, url = found[0]
+    return _clean_douyin_url(url) if rank == 0 else url
 
 
 def pick_ytdlp_stream(info: dict) -> tuple[str, dict] | None:
@@ -128,7 +158,18 @@ def pick_ytdlp_stream(info: dict) -> tuple[str, dict] | None:
     ]
     if muxed:
         def score(f):
+            # TikTok/Douyin 的 download 格式带水印：无水印
+            # 优先于清晰度，只有带水印时才用它。
+            marker = " ".join(
+                str(f.get(k) or "")
+                for k in ("format_id", "format_note", "format")
+            ).lower()
+            watermarked = (
+                "download" in marker or "watermark" in marker
+                or "/playwm/" in f["url"] or "logo_name=" in f["url"]
+            )
             return (
+                0 if watermarked else 1,
                 1 if f.get("ext") == "mp4" else 0,
                 f.get("height") or 0,
                 f.get("tbr") or 0,

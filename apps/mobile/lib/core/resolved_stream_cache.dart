@@ -115,6 +115,17 @@ bool isStreamDeadError(String error) {
       e.contains('gone');
 }
 
+/// 地址带已知水印标记（纯函数）：playwm/logo_name/
+/// wm_video。带水印缓存条目降级重解析（无水印优先），
+/// 重解析失败仍可作兜底，不直接删除。
+bool hasWatermarkMarker(String url) {
+  final u = url.toLowerCase();
+  return u.contains('/playwm/') ||
+      u.contains('playwm?') ||
+      u.contains('logo_name=') ||
+      u.contains('wm_video');
+}
+
 /// 频道列表质量分（纯函数，越大越好）：最高清晰度为主，
 /// 频道数/合流/备选为辅。put 防降级与备选合并用。
 int channelQualityScore(List<StreamChannel> channels) {
@@ -128,6 +139,9 @@ int channelQualityScore(List<StreamChannel> channels) {
     }
     if (c.hasSeparateAudio) bonus += 2;
     if (c.fallbackUrl.isNotEmpty) bonus += 2;
+    // 带水印主址重罚：新解析的无水印结果必须能覆盖
+    // 旧带水印条目，哪怕清晰度略低。
+    if (hasWatermarkMarker(c.url)) bonus -= 100000;
   }
   final countBonus = channels.length > 20 ? 20 : channels.length;
   return bestHeight * 100 + countBonus + bonus;
@@ -418,13 +432,20 @@ class ResolvedStreamCache {
       _entries.remove(key);
       _entries[key] = entry;
       await _persist();
+      // 带水印条目不算 fresh：先重解析找无水印档，
+      // 失败回退用它（nearExpiry 语义）。
+      final effectiveFreshness =
+          freshness == CacheFreshness.fresh &&
+                  entry.channels.any((c) => hasWatermarkMarker(c.url))
+              ? CacheFreshness.nearExpiry
+              : freshness;
       return CacheLookup(
         CachedResolvedStream(
           channels: entry.channels,
           sourceUrl: entry.sourceUrl,
           diagnostics: entry.diagnostics,
         ),
-        freshness,
+        effectiveFreshness,
         proven: entry.proven,
       );
     });

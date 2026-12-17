@@ -89,7 +89,12 @@ class WebShareResolver implements StreamResolver {
     }
     WebPageData? lastPage;
     Object? lastLoadError;
-    for (final attempt in attempts) {
+    // 首个 UA 只拿到带水印候选时先留兜底，换 UA 再找
+    // 无水印档（TikTok downloadAddr / 快手带水印 mp4Url
+    // 等）；都找不到才用带水印的，不中断播放。
+    (WebShareVideo, String)? pendingWatermarked;
+    for (var attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+      final attempt = attempts[attemptIndex];
       final ua = attempt.ua;
       final WebPageData page;
       try {
@@ -108,6 +113,12 @@ class WebShareResolver implements StreamResolver {
       }
       lastPage = page;
       final video = extractWebShareVideo(page, platform);
+      if (video != null &&
+          video.watermarkedUrls.contains(video.candidates.first) &&
+          attemptIndex + 1 < attempts.length) {
+        pendingWatermarked ??= (video, ua);
+        continue;
+      }
       if (video != null) {
         // candidates 已由 extractWebShareVideo 按统一评分
         // （webShareCandidateScore）排好序，这里直接取序，
@@ -121,9 +132,15 @@ class WebShareResolver implements StreamResolver {
         // （Facebook 只抓到 10 秒预览教训），播放层可自动
         // 换备选，而不是其余候选全部丢弃无路可退。
         var fallback = ordered.firstWhere(
-          (u) => u != chosen && isHlsUrl(u),
+          (u) =>
+              u != chosen && isHlsUrl(u) && !video.watermarkedUrls.contains(u),
           orElse: () => '',
         );
+        if (fallback.isEmpty) {
+          fallback = ordered.firstWhere(
+              (u) => u != chosen && !video.watermarkedUrls.contains(u),
+              orElse: () => '');
+        }
         if (fallback.isEmpty) {
           fallback = ordered.firstWhere((u) => u != chosen, orElse: () => '');
         }
@@ -190,6 +207,28 @@ class WebShareResolver implements StreamResolver {
           kind == WebSharePageKind.captcha) {
         break;
       }
+    }
+    if (pendingWatermarked != null) {
+      final (video, ua) = pendingWatermarked;
+      final ordered = video.candidates;
+      final chosen = ordered.first;
+      final fallback = ordered.firstWhere((u) => u != chosen, orElse: () => '');
+      return ResolvedStream(
+        channels: [
+          StreamChannel(
+            name: video.title.isNotEmpty
+                ? video.title
+                : S.tr('{p}视频', {'p': S.tr(platform.displayName)}),
+            url: chosen,
+            group: S.tr(platform.displayName),
+            headers: {'Referer': platform.referer, 'User-Agent': ua},
+            fallbackUrl: fallback,
+            durationSec: video.durationSec,
+            isLive: isLiveSourceUrl(target),
+          ),
+        ],
+        sourceUrl: target,
+      );
     }
     final failure = lastPage != null
         ? StreamSourceException(_failureMessage(platform, lastPage))
@@ -540,7 +579,8 @@ class WebShareVideo {
       {required this.candidates,
       this.title = '',
       this.durationSec = 0,
-      this.tiers = const []});
+      this.tiers = const [],
+      this.watermarkedUrls = const {}});
 
   /// 按偏好排序的候选播放地址（高清键在前）。
   final List<String> candidates;
@@ -554,6 +594,10 @@ class WebShareVideo {
   /// 页面声明的目标时长（秒，0=未知）：预览流识别用——
   /// 实际可播时长远小于目标即疑似只抓到预览片段。
   final int durationSec;
+
+  /// 已知带水印的候选（downloadAddr/playwm/logo_name 等
+  /// 标记）：排序垫底、档位不收、备选尽量不用。
+  final Set<String> watermarkedUrls;
 }
 
 /// 页面声明时长提取（纯函数）：og:video:duration 优先，
@@ -708,6 +752,16 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
 /// 平台 JSON 里常见的播放地址键（高清在前）。只认页面自己暴露的
 /// 键值，不构造、不猜测地址（Reddit HLS 派生是唯一例外且需验证）。
 const webShareVideoKeys = <String>[
+  // 平台明示无水印档最优先（TikTok/抖音系 download_no_
+  // watermark_addr、网关 nwm_*、快手 srcNoMark/mainMvUrl）
+  'download_no_watermark_addr',
+  'downloadNoWatermarkAddr',
+  'nwm_video_url_HQ',
+  'nwm_video_url',
+  'no_watermark_url',
+  'srcNoMark',
+  'srcNoWark',
+  'mainMvUrl',
   'playable_url_quality_hd',
   'hd_src_no_ratelimit',
   'hd_src',
@@ -756,15 +810,28 @@ abstract final class WebShareSourceRank {
 /// candidates 即最终播放顺序，调用方不再二次重排。
 WebShareVideo? extractWebShareVideo(
     WebPageData page, WebSharePlatform platform) {
-  final texts = [page.html, ...page.globals.values];
+  final texts = [
+    page.html,
+    ...page.globals.values,
+    // 快手移动分享页把 JSON 塞在转义字符串里
+    // (\"mainMvUrls\":[{\"url\":...}])，不解转义
+    // 键正则全部落空；补一份解转义副本参与提取。
+    for (final t in [page.html, ...page.globals.values])
+      if (t.contains(r'\"')) t.replaceAll(r'\"', '"').replaceAll(r'\/', '/'),
+  ];
   // url -> 候选元数据（最高来源档位、首次出现序号、清晰度标签）
   final found = <String, _WebShareCandidate>{};
   var sequence = 0;
   void add(String? raw, int rank,
-      {String labelHint = '', bool explicitQuality = false}) {
+      {String labelHint = '',
+      bool explicitQuality = false,
+      int watermarkClass = 1}) {
     if (raw == null) return;
     final url = unescapeWebUrl(raw);
     if (!isPlayableMediaUrl(url)) return;
+    if (watermarkClass == 1 && isWatermarkedMediaUrl(url)) {
+      watermarkClass = 0;
+    }
     final tier = qualityTierForCandidate(url, labelHint: labelHint);
     final existing = found[url];
     if (existing == null) {
@@ -775,6 +842,7 @@ WebShareVideo? extractWebShareVideo(
         label: tier?.label ?? '',
         qualityScore: tier?.score ?? 0,
         explicitQuality: explicitQuality,
+        watermarkClass: watermarkClass,
       );
     } else {
       if (rank > existing.rank) existing.rank = rank;
@@ -783,6 +851,15 @@ WebShareVideo? extractWebShareVideo(
         existing.qualityScore = tier.score;
       }
       if (explicitQuality) existing.explicitQuality = true;
+      // 同地址多来源：明示无水印(2)最强；带水印证明(0)
+      // 压过未知(1)；未知来源（文本扫描等）永不覆盖
+      // 已知档位——否则 downloadAddr 先标带水印、扫描
+      // 再以未知身份把同一地址洗白。
+      if (watermarkClass == 2) {
+        existing.watermarkClass = 2;
+      } else if (watermarkClass == 0 && existing.watermarkClass == 1) {
+        existing.watermarkClass = 0;
+      }
     }
   }
 
@@ -797,7 +874,9 @@ WebShareVideo? extractWebShareVideo(
     for (final text in texts) {
       for (final m in re.allMatches(text)) {
         add(m.group(1), WebShareSourceRank.jsonKey(i),
-            labelHint: key, explicitQuality: explicit);
+            labelHint: key,
+            explicitQuality: explicit,
+            watermarkClass: watermarkClassFor(key, m.group(1) ?? ''));
       }
     }
   }
@@ -809,6 +888,31 @@ WebShareVideo? extractWebShareVideo(
     for (final m in heightKeyRe.allMatches(text)) {
       add(m.group(5), WebShareSourceRank.jsonKey(2),
           labelHint: m.group(1) ?? '', explicitQuality: true);
+    }
+  }
+  // 1b2) 快手 mainMvUrls 数组（移动分享页无水印直链）
+  // 与小红书 originVideoKey（页面暴露的原片 key，拼
+  // 公开 CDN 域名；masterUrl 仍作备选保留在候选里）。
+  for (final text in texts) {
+    for (final m
+        in RegExp(r'"mainMvUrls"\s*:\s*\[([^\]]*)\]').allMatches(text)) {
+      for (final u
+          in RegExp(r'"url"\s*:\s*"([^"]+)"').allMatches(m.group(1)!)) {
+        add(u.group(1), WebShareSourceRank.jsonKey(1),
+            labelHint: 'mainMvUrls', watermarkClass: 2);
+      }
+    }
+    if (platform.id == 'xiaohongshu') {
+      for (final m
+          in RegExp(r'"(?:originVideoKey|origin_video_key)"\s*:\s*"([^"]+)"')
+              .allMatches(text)) {
+        final key = m.group(1)!.trim();
+        if (key.isNotEmpty && !key.contains(' ')) {
+          add('https://sns-video-bd.xhscdn.com/$key',
+              WebShareSourceRank.jsonKey(1),
+              labelHint: 'originVideoKey', watermarkClass: 2);
+        }
+      }
     }
   }
   // 1c) rendition 对象：label/quality/height 与 url 同对象
@@ -866,6 +970,10 @@ WebShareVideo? extractWebShareVideo(
   if (found.isEmpty) return null;
   final entries = found.values.toList()
     ..sort((a, b) {
+      // 无水印 > 单文件 > 来源档位 > 明确清晰度 > 画质。
+      if (a.watermarkClass != b.watermarkClass) {
+        return b.watermarkClass.compareTo(a.watermarkClass);
+      }
       // 单文件 > 来源档位 > 明确清晰度 > URL 画质猜测 > 先出现。
       // 清晰度必须参与排序：微博 mp4_1080p_mp4 的地址本身
       // 不带高度数字，只靠 URL 分会排在 720p 后面（实测低清）。
@@ -884,6 +992,10 @@ WebShareVideo? extractWebShareVideo(
     title: extractWebShareTitle(page),
     durationSec: extractWebShareDurationSec(page),
     tiers: _webShareQualityTiers(entries),
+    watermarkedUrls: {
+      for (final e in entries)
+        if (e.watermarkClass == 0) e.url,
+    },
   );
 }
 
@@ -895,6 +1007,7 @@ class _WebShareCandidate {
     this.label = '',
     this.qualityScore = 0,
     this.explicitQuality = false,
+    this.watermarkClass = 1,
   });
   final String url;
   int rank;
@@ -905,6 +1018,47 @@ class _WebShareCandidate {
   /// 来源键/对象明确声明了档位（hd 键、mp4_720p_mp4、
   /// rendition label 等），可信度高于从 URL 猜高度。
   bool explicitQuality;
+
+  /// 2=明示无水印字段，1=未知，0=已知带水印。
+  int watermarkClass;
+}
+
+/// 地址本身的水印标记（纯函数）：playwm/logo_name/
+/// wm_video 等。downloadAddr 的地址本身常无标记，
+/// 靠来源键判定（watermarkClassFor）。
+bool isWatermarkedMediaUrl(String url) {
+  final u = url.toLowerCase();
+  return u.contains('/playwm/') ||
+      u.contains('playwm?') ||
+      u.contains('logo_name=') ||
+      u.contains('wm_video') ||
+      u.contains('/watermark/');
+}
+
+/// 来源键+地址的水印档位（纯函数）：明示无水印键=2，
+/// 带水印键/标记=0，其余=1。
+int watermarkClassFor(String key, String url) {
+  final k = key.toLowerCase();
+  if (k.contains('no_watermark') ||
+      k.contains('nowatermark') ||
+      k.startsWith('nwm_') ||
+      k.contains('srcnomark') ||
+      k.contains('srcnowark') ||
+      k == 'playaddr' ||
+      k == 'mainmvurl' ||
+      k == 'mainmvurls' ||
+      k.contains('originvideokey') ||
+      k.contains('origin_video_key')) {
+    return 2;
+  }
+  if (k == 'downloadaddr' ||
+      k == 'download_addr' ||
+      k.startsWith('wm_') ||
+      (k.contains('watermark') && !k.contains('no')) ||
+      isWatermarkedMediaUrl(url)) {
+    return 0;
+  }
+  return 1;
 }
 
 /// 键名是否明确声明档位（纯函数）。
@@ -996,6 +1150,7 @@ List<WebShareQualityTier> _webShareQualityTiers(
   final byLabel = <String, _WebShareCandidate>{};
   for (final e in entries) {
     if (e.label.isEmpty || e.qualityScore <= 0) continue;
+    if (e.watermarkClass == 0) continue; // 带水印不作清晰度档
     if (isHlsUrl(e.url)) continue; // 清单自带自适应，不作固定档
     final lower = e.url.toLowerCase();
     if (lower.contains('dash_') || lower.contains('/dash/')) continue;
@@ -1064,6 +1219,7 @@ bool isPlayableMediaUrl(String url) {
   }
   // 无扩展名的已知媒体地址形态
   return u.contains('video.twimg.com/') ||
+      u.contains('sns-video') && u.contains('xhscdn.com/') ||
       u.contains('v.redd.it/') ||
       u.contains('/aweme/v1/play') ||
       (u.contains('fbcdn.net') && u.contains('/v/'));

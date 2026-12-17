@@ -29,8 +29,11 @@ import 'stream_resolver.dart';
 /// - 不伪造签名、不注入脚本改页面、不导出/读取 Cookie；
 ///   桥里只读评估页面自身数据（全局变量/<video>/资源列表）；
 /// - 水印处理（产品决策）：优先页面暴露的无水印档位
-///   （play_addr/bit_rate）；只有带水印地址时派生 play 变体，
-///   且必须验证可达才用，验证失败回退原始带水印地址；
+///   （play_addr/bit_rate/download_no_watermark_addr）；地址带
+///   playwm 或 logo_name 叠加标记时派生无标记变体，且必须
+///   验证可达才用，验证失败回退原始带水印地址；页面级
+///   <video>/资源候选无法证明无水印时不抢先定案，先试完
+///   其余页面形态拿 JSON 档位，实在没有才用它兜底；
 /// - 登录墙、验证码、私密/已删除视频提取不到就如实报错，不绕过。
 class DouyinResolver implements StreamResolver {
   const DouyinResolver();
@@ -92,6 +95,11 @@ class DouyinResolver implements StreamResolver {
     final plan = douyinAttemptPlan(target, douyinVideoIdFromUrl(target));
     DouyinPageData? lastPage;
     Object? lastLoadError;
+    // 页面级候选（<video>/已加载资源）水印状态未知：先留作
+    // 兜底，继续其余页面形态找 JSON 无水印档位（真机回归：
+    // 桌面页 <video> 是带水印 CDN 地址，抢先返回就再也
+    // 轮不到分享页 play_addr）。
+    (DouyinVideo, DouyinPageData)? pendingFallback;
     var i = 0;
     while (i < plan.length) {
       final attempt = plan[i++];
@@ -117,7 +125,21 @@ class DouyinResolver implements StreamResolver {
       final targetId =
           douyinVideoIdFromUrl(target) ?? douyinVideoIdFromUrl(page.finalUrl);
       final video = extractDouyinVideoFromPage(page, targetAwemeId: targetId);
-      if (video != null && douyinVideoMatchesTarget(video, targetId)) {
+      // 先用最终 URL 的 id 补齐策略，再决定页面级候选是否
+      // 必须兜底等待——短链首跳计划只有一条，补齐后才知道
+      // 后面还有桌面页/分享页可试。
+      final pageId = douyinVideoIdFromUrl(page.finalUrl);
+      if (pageId != null) {
+        for (final extra in douyinAttemptPlan(target, pageId)) {
+          if (!plan.any((a) => a.url == extra.url)) plan.add(extra);
+        }
+      }
+      if (video != null &&
+          douyinVideoMatchesTarget(video, targetId) &&
+          !video.provenUnwatermarked &&
+          i < plan.length) {
+        pendingFallback ??= (video, page);
+      } else if (video != null && douyinVideoMatchesTarget(video, targetId)) {
         final chosenRaw = await selectDouyinCandidate(
           video,
           (u) => _isReachable(u),
@@ -156,16 +178,36 @@ class DouyinResolver implements StreamResolver {
       if (kind == DouyinPageKind.unavailable ||
           kind == DouyinPageKind.captcha ||
           kind == DouyinPageKind.loginWall) {
+        if (pendingFallback != null) break;
         throw _DouyinFailure(kind, _failureMessage(kind, page));
       }
-      // unknown / appDownload：可能是瘦身壳页或落错页面形态，
-      // 用最终 URL 里拿到的视频 id 补齐后续策略再试。
-      final id = douyinVideoIdFromUrl(page.finalUrl);
-      if (id != null) {
-        for (final extra in douyinAttemptPlan(target, id)) {
-          if (!plan.any((a) => a.url == extra.url)) plan.add(extra);
-        }
-      }
+    }
+    if (pendingFallback != null) {
+      final (video, page) = pendingFallback;
+      final chosenRaw = await selectDouyinCandidate(
+        video,
+        (u) => _isReachable(u),
+      );
+      final chosen = await resolveDouyinPlaybackUrl(chosenRaw);
+      final fallbackRaw = douyinFallbackCandidate(video, chosenRaw);
+      final fallback = fallbackRaw.isEmpty
+          ? ''
+          : await resolveDouyinPlaybackUrl(fallbackRaw);
+      return ResolvedStream(
+        channels: [
+          StreamChannel(
+            name: video.title.isNotEmpty
+                ? video.title
+                : (page.title.isNotEmpty ? page.title : S.tr('抖音视频')),
+            url: chosen,
+            group: S.tr('抖音'),
+            headers: douyinPlaybackHeaders,
+            fallbackUrl: fallback == chosen ? '' : fallback,
+            isLive: isLiveSourceUrl(target) || isLiveStreamUrl(chosen),
+          ),
+        ],
+        sourceUrl: target,
+      );
     }
     if (lastPage != null) {
       final kind =
@@ -223,8 +265,8 @@ class DouyinResolver implements StreamResolver {
       if (head.statusCode != 405 && head.statusCode != 403) return false;
       // GET 兜底封顶：只读首块即断，忽略 Range 的 CDN
       // 不会把整文件下完（P1）。
-      final status = await cappedRangeGetStatus(url,
-          headers: douyinPlaybackHeaders);
+      final status =
+          await cappedRangeGetStatus(url, headers: douyinPlaybackHeaders);
       return status == 200 || status == 206;
     } catch (_) {
       return false;
@@ -296,7 +338,6 @@ bool isDouyinShareUrl(String url) {
       u.contains('iesdouyin.com/share/');
 }
 
-
 /// 是否跳转型抖音播放接口地址（纯函数）：aweme.snssdk.com
 /// 的 /aweme/v1/play[wm] 接口 302 到 CDN，mpv 跟跳转丢头
 /// 被拒（见 resolveDouyinPlaybackUrl）。已是 CDN 直链
@@ -359,6 +400,7 @@ class DouyinVideo {
     required this.exposedUrls,
     this.title = '',
     this.awemeId = '',
+    this.provenUnwatermarked = false,
   });
 
   /// 按偏好排序的候选地址：页面暴露的无水印档位 → 验证后可用的
@@ -375,6 +417,11 @@ class DouyinVideo {
   /// 不冒充已验证绑定。
   final String awemeId;
 
+  /// 候选来自页面 JSON 档位字段（play_addr/bit_rate 等），
+  /// 水印状态可由地址标记判定；页面级 <video>/资源候选
+  /// 为 false——CDN 直链可能已烧入水印且无标记可查。
+  final bool provenUnwatermarked;
+
   String get url => candidates.first;
 }
 
@@ -387,15 +434,38 @@ bool douyinVideoMatchesTarget(DouyinVideo video, String? targetAwemeId) {
   return video.awemeId.isEmpty || video.awemeId == targetAwemeId;
 }
 
-/// 是否带水印变体地址（playwm）。
+/// 是否带水印标记的地址：playwm 变体，或带 logo_name
+/// 叠加参数（play 地址带 logo_name 时 CDN 会叠加平台
+/// logo——2026-12 真机回归：只换 playwm 不剥 logo_name，
+/// 画面仍有水印）。
 bool isWatermarkedDouyinUrl(String url) =>
-    url.contains('/playwm/') || url.contains('playwm?');
+    url.contains('/playwm/') ||
+    url.contains('playwm?') ||
+    RegExp(r'[?&]logo_name=').hasMatch(url);
 
-/// 由带水印地址派生无水印变体（playwm→play）；非带水印返回 null。
-/// 派生地址必须经可达性验证才可使用，失败回退原地址。
+/// 剥掉 logo_name 叠加参数（纯函数）：手动拆查询串，
+/// 其余参数原样保留不重编码。
+String stripDouyinLogoParam(String url) {
+  final q = url.indexOf('?');
+  if (q < 0) return url;
+  final hash = url.indexOf('#', q);
+  final query = hash < 0 ? url.substring(q + 1) : url.substring(q + 1, hash);
+  final kept = query
+      .split('&')
+      .where((kv) => kv.isNotEmpty && !kv.startsWith('logo_name='))
+      .toList();
+  final base = url.substring(0, q);
+  final frag = hash < 0 ? '' : url.substring(hash);
+  return kept.isEmpty ? '$base$frag' : '$base?${kept.join('&')}$frag';
+}
+
+/// 由带水印地址派生无水印变体（playwm→play 并剥
+/// logo_name）；非带水印返回 null。派生地址必须经
+/// 可达性验证才可使用，失败回退原地址。
 String? deriveUnwatermarkedDouyinUrl(String url) {
   if (!isWatermarkedDouyinUrl(url)) return null;
-  return url.replaceAll('/playwm/', '/play/').replaceAll('playwm?', 'play?');
+  return stripDouyinLogoParam(
+      url.replaceAll('/playwm/', '/play/').replaceAll('playwm?', 'play?'));
 }
 
 /// 候选排序（纯函数）：primary 为 play_addr/bit_rate 档位
@@ -734,6 +804,11 @@ void _collectVideosInJson(dynamic node, List<DouyinVideo> out) {
       }
       _collectUrls(video['play_addr'], primary);
       _collectUrls(video['play_addr_h264'], primary);
+      // 平台明示的无水印下载档与 265 档也收（265 在 h264
+      // 之后，兼容性优先）；download_addr 常带水印垫底。
+      _collectUrls(video['download_no_watermark_addr'], primary);
+      _collectUrls(video['play_addr_265'], primary);
+      _collectUrls(video['play_addr_bytevc1'], primary);
       final download = <String>[];
       _collectUrls(video['download_addr'], download);
       if (primary.isNotEmpty || download.isNotEmpty) {
@@ -743,6 +818,7 @@ void _collectVideosInJson(dynamic node, List<DouyinVideo> out) {
           exposedUrls: {...primary, ...download},
           title: desc is String ? desc.trim() : '',
           awemeId: _awemeIdOf(node),
+          provenUnwatermarked: true,
         );
         final duplicate = out.any((v) =>
             v.candidates.first == candidate.candidates.first &&
@@ -830,7 +906,12 @@ DouyinVideo? _extractByRegex(String html, {String? targetAwemeId}) {
       scope = html.substring(idx, end);
     }
   }
-  for (final key in ['play_addr', 'play_addr_h264', 'download_addr']) {
+  for (final key in [
+    'download_no_watermark_addr',
+    'play_addr',
+    'play_addr_h264',
+    'download_addr'
+  ]) {
     final m = RegExp(
       '"$key"\\s*:\\s*\\{[^}]*"url_list"\\s*:\\s*\\[\\s*"([^"]+)"',
     ).firstMatch(scope);
@@ -841,9 +922,14 @@ DouyinVideo? _extractByRegex(String html, {String? targetAwemeId}) {
       return DouyinVideo(
         candidates: orderDouyinCandidates(const [], [url]),
         exposedUrls: {url},
+        provenUnwatermarked: true,
       );
     }
-    return _singleCandidate(url);
+    return DouyinVideo(
+      candidates: orderDouyinCandidates([url], const []),
+      exposedUrls: {url},
+      provenUnwatermarked: true,
+    );
   }
   return null;
 }

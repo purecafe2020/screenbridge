@@ -43,6 +43,21 @@ class DouyinExtractTest(unittest.TestCase):
         obj = {"data": {"video": {"play_addr": {"url_list": ["https://cdn.example.com/p.mp4"]}}}}
         self.assertEqual(extract_douyin_url(obj), "https://cdn.example.com/p.mp4")
 
+    def test_derives_clean_from_playwm_logo(self):
+        obj = {"data": {"video": {"download_addr": {"url_list": [
+            "https://aweme.snssdk.com/aweme/v1/playwm/?logo_name=x&video_id=a"]}}}}
+        self.assertEqual(
+            extract_douyin_url(obj),
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=a")
+
+    def test_play_addr_beats_download_addr(self):
+        obj = {"data": {"video": {
+            "download_addr": {"url_list": ["https://cdn.example.com/dl.mp4"]},
+            "play_addr": {"url_list": ["https://cdn.example.com/play.mp4"]},
+        }}}
+        self.assertEqual(extract_douyin_url(obj),
+                         "https://cdn.example.com/play.mp4")
+
     def test_none_when_no_url(self):
         self.assertIsNone(extract_douyin_url({"code": 400, "data": {}}))
 
@@ -77,6 +92,17 @@ class YtdlpPickTest(unittest.TestCase):
         self.assertIsNone(pick_ytdlp_stream(info))
 
 
+
+
+class WatermarkPickTest(unittest.TestCase):
+    def test_clean_format_beats_watermarked_download(self):
+        info = {"formats": [
+            {"url": "https://x/dl.mp4", "ext": "mp4", "height": 1080,
+             "vcodec": "avc", "acodec": "aac", "format_id": "download_addr"},
+            {"url": "https://x/play.mp4", "ext": "mp4", "height": 720,
+             "vcodec": "avc", "acodec": "aac", "format_id": "play_addr"},
+        ]}
+        self.assertEqual(pick_ytdlp_stream(info)[0], "https://x/play.mp4")
 
 
 class HlsFallbackTest(unittest.TestCase):
