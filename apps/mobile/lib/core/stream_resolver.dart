@@ -172,7 +172,7 @@ class PlatformStreamResolver implements StreamResolver {
   @override
   bool canHandle(String url) {
     final u = url.toLowerCase();
-    return isDirectMediaUrl(url) || u.contains('vimeo.com');
+    return isDirectMediaUrl(url) || u.contains('vimeo.com') || isHongguoUrl(url);
   }
 
   @override
@@ -182,6 +182,11 @@ class PlatformStreamResolver implements StreamResolver {
     if (u.contains('vimeo.com') && !isDirectMediaUrl(url)) {
       throw StreamSourceException(S.tr(
         'Vimeo 请到视频库 → 三点菜单 → Video file links → Play the video → Copy Link，复制官方 m3u8/MP4 直链再粘贴（付费账号可用）。',
+      ));
+    }
+    if (isHongguoUrl(url)) {
+      throw StreamSourceException(S.tr(
+        '红果短剧是广告模式闭源平台，剧集只在官方 App 内播放，本软件不解析。请在红果 App 内观看；自己录制/导出的文件可贴直链播放。',
       ));
     }
     if (!isDirectMediaUrl(url)) {
@@ -645,4 +650,15 @@ bool parserBodyIndicatesError(String body) {
     }
   } catch (_) {}
   return false;
+}
+
+
+/// 红果短剧链接识别（仅用于诚实拒绝）：广告模式闭源平台，
+/// 与番茄同类，永不解析、不绕广告/加密。
+bool isHongguoUrl(String url) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  return host == 'novelquickapp.com' ||
+      host.endsWith('.novelquickapp.com') ||
+      host == 'hongguoduanju.com' ||
+      host.endsWith('.hongguoduanju.com');
 }

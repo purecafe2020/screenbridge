@@ -3,6 +3,8 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +27,43 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // OS 级真全屏通道（screenbridge/window setFullScreen）
+  auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "screenbridge/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  channel->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() == "setFullScreen") {
+          bool fs = std::get<bool>(*call.arguments());
+          HWND hwnd = GetHandle();
+          static RECT saved_rect{};
+          static LONG saved_style = 0;
+          if (fs) {
+            GetWindowRect(hwnd, &saved_rect);
+            saved_style = GetWindowLong(hwnd, GWL_STYLE);
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+            SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                         mi.rcMonitor.right - mi.rcMonitor.left,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top,
+                         SWP_FRAMECHANGED);
+          } else if (saved_style != 0) {
+            SetWindowLong(hwnd, GWL_STYLE, saved_style);
+            SetWindowPos(hwnd, nullptr, saved_rect.left, saved_rect.top,
+                         saved_rect.right - saved_rect.left,
+                         saved_rect.bottom - saved_rect.top,
+                         SWP_FRAMECHANGED | SWP_NOZORDER);
+          }
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+  // 通道须与窗口同寿命：泄漏式持有（进程级单窗口）
+  static auto* keep = channel.release();
+  (void)keep;
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

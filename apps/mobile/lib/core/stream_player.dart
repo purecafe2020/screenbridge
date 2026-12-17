@@ -928,6 +928,10 @@ class StreamPlayer {
   Stream<bool> get playingStream => player.stream.playing;
   Stream<Duration> get positionStream => player.stream.position;
   Stream<Duration> get durationStream => player.stream.duration;
+  Stream<int?> get widthStream => player.stream.width;
+  Stream<int?> get heightStream => player.stream.height;
+  int? get videoWidth => player.state.width;
+  int? get videoHeight => player.state.height;
   Stream<bool> get bufferingStream => player.stream.buffering;
 
   /// 已缓冲到的位置（点播时可画缓冲段；直播通常为 0/无意义）。

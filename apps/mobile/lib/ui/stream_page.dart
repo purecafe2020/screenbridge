@@ -26,6 +26,8 @@ import '../core/parse_diagnostics.dart';
 import '../core/channel_health.dart';
 import '../core/playback_probe.dart';
 import '../core/play_history.dart';
+import '../core/player_layout.dart';
+import '../core/desktop_fullscreen.dart';
 import '../core/range_proxy.dart';
 import '../core/resolved_stream_cache.dart';
 import '../core/pricing.dart';
@@ -140,6 +142,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   // —— 播放器化（2026-12-11）：全屏 / 进度 / 倍速 / 频道切换 ——
   bool _fullscreen = false;
+  int? _videoWidth;
+  int? _videoHeight;
   bool _controlsVisible = true;
   Timer? _hideTimer; // 控制层自动隐藏
   Duration _position = Duration.zero;
@@ -397,6 +401,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _position = pos;
       }
     }));
+    _subs.add(p.widthStream.listen((w) { if (mounted && w != _videoWidth) setState(() => _videoWidth = w); }));
+    _subs.add(p.heightStream.listen((h) { if (mounted && h != _videoHeight) setState(() => _videoHeight = h); }));
     _subs.add(p.durationStream.listen((dur) {
       if (dur > Duration.zero) _playbackStarted = true;
       if (!mounted) return;
@@ -533,6 +539,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
     _setWakelock(false);
     if (_fullscreen) {
+      setDesktopFullScreen(false);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     }
@@ -2374,16 +2381,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 全屏：同一页面内切换（不推新路由，避免双 Video 控件抢同一播放器）。
   /// 横屏 + 沉浸式；退出恢复竖屏与系统栏。返回键先退全屏再退页面。
   Future<void> _toggleFullscreen() async {
+    await setDesktopFullScreen(!_fullscreen);
     if (_fullscreen) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       if (mounted) setState(() => _fullscreen = false);
     } else {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-      await SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
+      // 竖屏短视频全屏保持竖屏，横屏才转横屏（抖音教训）
+      await SystemChrome.setPreferredOrientations(
+        isPortraitVideo(_videoWidth, _videoHeight)
+            ? const [DeviceOrientation.portraitUp]
+            : const [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
       if (mounted) setState(() => _fullscreen = true);
     }
     _showControls();
@@ -3613,6 +3626,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               ),
             ),
           ),
+        // 常驻全屏按钮：控制层自动隐藏后全屏入口不能消失
+        if (!isResult && _playing && !showOverlay)
+          Positioned(
+            right: 4,
+            bottom: isLiveDuration(_duration) ? 4 : 36,
+            child: IconButton(
+              tooltip: fullscreen ? S.tr('退出全屏') : S.tr('全屏'),
+              onPressed: _toggleFullscreen,
+              icon: Icon(
+                  fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                  color: Colors.white,
+                  size: 24),
+              style: IconButton.styleFrom(backgroundColor: Colors.black45),
+            ),
+          ),
         // 播放器控制层
         if (showOverlay) _buildPlayerOverlay(fullscreen: fullscreen),
         // 结果态控制条：全屏 / 分享 / 保存 / 剪辑 / 编辑 / 返回播放
@@ -3640,7 +3668,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           // 列表同屏；大屏/默认仍为屏高 52%。
           maxHeight: maxHeight ?? MediaQuery.sizeOf(context).height * 0.52,
         ),
-        child: AspectRatio(aspectRatio: 16 / 9, child: stack),
+        child: AspectRatio(aspectRatio: playerWindowAspect(_videoWidth, _videoHeight), child: stack),
       ),
     );
   }

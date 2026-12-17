@@ -62,6 +62,7 @@ class S {
     '返回': 'Back',
     '分享': 'Share',
     '全屏': 'Fullscreen',
+    '红果短剧是广告模式闭源平台，剧集只在官方 App 内播放，本软件不解析。请在红果 App 内观看；自己录制/导出的文件可贴直链播放。': 'Hongguo is a closed ad-funded platform; episodes only play in its official app and are not parsed here. Watch in the Hongguo app; your own recorded/exported files can be pasted as direct links.',
     '截图': 'Screenshot',
     '录像': 'Record',
     '录屏': 'Record',
