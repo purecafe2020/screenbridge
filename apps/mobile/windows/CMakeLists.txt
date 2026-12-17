@@ -40,6 +40,12 @@ add_definitions(-DUNICODE -D_UNICODE)
 # and on CI's toolchain.
 add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
+# Source files are UTF-8. Without this, MSVC on a Chinese-codepage
+# (936) machine reads them as GBK and any non-ASCII character raises
+# C4819, which /WX turns into a build error (hit 2026-12-17 in
+# flutter_window.cpp). Directory scope covers runner + plugins.
+add_compile_options(/utf-8)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by

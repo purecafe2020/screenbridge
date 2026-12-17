@@ -27,7 +27,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  // OS 级真全屏通道（screenbridge/window setFullScreen）
+  // OS-level true fullscreen channel (screenbridge/window setFullScreen).
   auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "screenbridge/window",
       &flutter::StandardMethodCodec::GetInstance());
@@ -61,7 +61,7 @@ bool FlutterWindow::OnCreate() {
           result->NotImplemented();
         }
       });
-  // 通道须与窗口同寿命：泄漏式持有（进程级单窗口）
+  // Channel must outlive the window: leaked on purpose (one window).
   static auto* keep = channel.release();
   (void)keep;
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
