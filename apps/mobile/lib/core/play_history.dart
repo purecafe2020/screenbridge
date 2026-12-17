@@ -226,3 +226,34 @@ StreamChannel? matchRestoredChannel(
   }
   return channels.first;
 }
+
+/// 历史条目是否应先按原始链接重解析（纯函数）：签名直链
+/// （B站 bilivideo / YouTube googlevideo 等）数十分钟即
+/// 过期，播快照直链必失败或播错；条目超过 30 分钟且有
+/// 原始链接时重解析拿新直链。无原始链接只能播快照。
+bool shouldReResolveRecent(PlayHistoryEntry e, int nowMs) {
+  if (e.sourceUrl.isEmpty) return false;
+  final host = Uri.tryParse(e.url)?.host.toLowerCase() ?? '';
+  final signed = host.contains('bilivideo') ||
+      host.contains('googlevideo') ||
+      host.startsWith('upos-');
+  if (!signed) return false;
+  if (e.updatedAt <= 0) return true;
+  return nowMs - e.updatedAt > 30 * 60 * 1000;
+}
+
+/// 重解析后定位原来那一集（纯函数）：先按快照下标
+/// （同名多集时名字匹配会跳回第一集，下标才准），
+/// 下标处名字对不上再退回名字匹配。
+StreamChannel? matchReResolvedChannel(
+    List<StreamChannel> fresh, PlayHistoryEntry e) {
+  if (fresh.isEmpty) return null;
+  final snapIdx = e.channels.indexWhere((c) => c.url == e.url);
+  if (snapIdx >= 0 && snapIdx < fresh.length) {
+    if (fresh[snapIdx].name == e.name ||
+        e.channels[snapIdx].name == fresh[snapIdx].name) {
+      return fresh[snapIdx];
+    }
+  }
+  return matchRestoredChannel(fresh, '', e.name);
+}

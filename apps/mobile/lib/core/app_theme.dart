@@ -60,17 +60,19 @@ const _lightTokens = _Tokens(
   bad: Color(0xFFB34A38),
 );
 
+// 深色阶梯与 Earstash 对齐（2026-12-17 真机反馈：近黑太吓人）：
+// 页面底 #1E1F22 起，panel/panel2/line 逐级抬亮，不再用近黑。
 const _darkTokens = _Tokens(
   brightness: Brightness.dark,
-  bg: Color(0xFF101012),
-  panel: Color(0xFF17181A),
-  panel2: Color(0xFF1F2023),
-  line: Color(0xFF2B2C2F),
-  txt: Color(0xFFF2F2F3),
-  mut: Color(0xFF9A9BA1),
+  bg: Color(0xFF1E1F22),
+  panel: Color(0xFF28292E),
+  panel2: Color(0xFF33343A),
+  line: Color(0xFF3E3F46),
+  txt: Color(0xFFF0F0F1),
+  mut: Color(0xFFA8A9AE),
   acc: Color(0xFFF0F0F1),
   acc2: Color(0xFFC9C9CD),
-  onAcc: Color(0xFF111113),
+  onAcc: Color(0xFF17181A),
   warn: Color(0xFFE8C07D),
   bad: Color(0xFFE88D7D),
 );

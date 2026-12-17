@@ -157,6 +157,8 @@ void main() {
         if (forced) {
           expect(demuxer['demuxer-lavf-format'], 'hls');
           expect(demuxer['reset-on-next-file'], 'demuxer-lavf-format');
+        } else if (url.contains('.mp4')) {
+          expect(demuxer['demuxer-lavf-format'], 'mov');
         } else {
           expect(demuxer, isEmpty);
         }
@@ -172,7 +174,9 @@ void main() {
         'https://video-lax3-1.xx.fbcdn.net/v/t42/v.mp4',
       ]) {
         expect(
-            playbackDemuxerProperties(url, previouslyForced: true), isEmpty);
+            playbackDemuxerProperties(url, previouslyForced: true)[
+                'demuxer-lavf-format'],
+            'mov');
       }
     });
     test('外挂音轨无扩展名清单挂载前重新强制', () {

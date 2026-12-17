@@ -88,5 +88,35 @@ void main() {
           '第1集');
       expect(matchRestoredChannel(const [], 'u', 'n'), isNull);
     });
+
+    test('签名直链过期重解析判定与同名多集下标定位', () {
+      const now = 100000000;
+      const old = PlayHistoryEntry(
+          url: 'https://upos-sz.bilivideo.com/a.m4s',
+          name: '合集',
+          sourceUrl: 'https://www.bilibili.com/video/BV1HPyczvEon',
+          updatedAt: now - 31 * 60 * 1000,
+          channels: [
+            StreamChannel(name: '合集', url: 'https://upos-sz.bilivideo.com/1'),
+            StreamChannel(
+                name: '合集', url: 'https://upos-sz.bilivideo.com/a.m4s'),
+          ]);
+      expect(shouldReResolveRecent(old, now), isTrue);
+      expect(
+          shouldReResolveRecent(
+              PlayHistoryEntry(
+                  url: old.url,
+                  name: old.name,
+                  sourceUrl: old.sourceUrl,
+                  updatedAt: now),
+              now),
+          isFalse);
+      const fresh = [
+        StreamChannel(name: '合集', url: 'https://cdn/new1'),
+        StreamChannel(name: '合集', url: 'https://cdn/new2'),
+      ];
+      // 同名多集按快照下标定位第2集，不跳回第一集
+      expect(matchReResolvedChannel(fresh, old)?.url, 'https://cdn/new2');
+    });
   });
 }

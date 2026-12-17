@@ -196,6 +196,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   int? _attemptInFlightGen;
   String _lastSelectUrl = '';
   DateTime? _lastSelectAt;
+  // 最近播放恢复去重：连点/页面重建 postFrame 重复触发时
+  // 只恢复一次，防 recent-restore 连发播错/打断加载。
+  bool _recentRestoreInFlight = false;
+  String _lastRecentKey = '';
+  DateTime? _lastRecentAt;
   bool _positionAdvanced = false;
   bool _awaitingFirstFrame = false;
   double _rate = 1.0;
@@ -876,6 +881,59 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 地址栏，再播当时那一集并带断点。旧记录无快照/原始
   /// 链接时退回单条播放（直链过期则无从重解析，如实失败）。
   Future<void> _openRecentEntry(PlayHistoryEntry e) async {
+    // 去重：恢复进行中或同条目 3 秒内重复触发（连点/
+    // postFrame 重发）只执行一次，防 recent-restore 连发。
+    final key = '${e.sourceUrl}|${e.url}|${e.name}';
+    final now = DateTime.now();
+    if (_recentRestoreInFlight ||
+        (key == _lastRecentKey &&
+            _lastRecentAt != null &&
+            now.difference(_lastRecentAt!) < const Duration(seconds: 3))) {
+      _diag.log('recent-restore-ignored', 'name=${e.name}');
+      return;
+    }
+    _recentRestoreInFlight = true;
+    _lastRecentKey = key;
+    _lastRecentAt = now;
+    try {
+      await _openRecentEntryOnce(e);
+    } finally {
+      _recentRestoreInFlight = false;
+    }
+  }
+
+  Future<void> _openRecentEntryOnce(PlayHistoryEntry e) async {
+    // 签名直链过期：先按原始链接重解析拿新直链，按快照
+    // 下标定位原集；重解析失败退回快照如实尝试。
+    if (shouldReResolveRecent(e, DateTime.now().millisecondsSinceEpoch)) {
+      try {
+        final resolver = StreamResolvers.detect(e.sourceUrl);
+        if (resolver != null) {
+          final resolved = await ResolvedStreamCache.instance
+              .dedupe(e.sourceUrl, () => resolver.resolve(e.sourceUrl));
+          final fresh = resolved.channels;
+          final target = matchReResolvedChannel(fresh, e);
+          if (mounted && target != null) {
+            setState(() {
+              _channels = fresh;
+              _currentSourceUrl = e.sourceUrl;
+              _urlCtrl.text = e.sourceUrl;
+              final idx = fresh.indexOf(target);
+              _page = idx < 0 ? 0 : idx ~/ _pageSize;
+            });
+            _diag.log('recent-restore',
+                'channels=${fresh.length} source=true reResolved=true '
+                'resume=${e.positionSec}s name=${e.name}');
+            await _selectChannel(target,
+                startPosition:
+                    e.positionSec > 0 ? Duration(seconds: e.positionSec) : null);
+            return;
+          }
+        }
+      } catch (err) {
+        _diag.log('recent-re-resolve-failed', '$err');
+      }
+    }
     final restored = e.channels.isNotEmpty
         ? e.channels
         : [

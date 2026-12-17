@@ -1253,12 +1253,57 @@ bool _isM3u8Path(String url) =>
 /// mp4 等非 HLS 时不强制，免得把画面探坏——那种配对的音轨
 /// 清单靠 .m3u8 扩展名自探。合并产物是本地单文件，无音轨，
 /// 走复位分支。
+/// 单文件容器提示（纯函数）：B站 durl 等 MP4/m4s 直链探针
+/// 206 正常，mpv 却报 Failed to recognize file format——
+/// 多为上一频道强制 HLS 的 demuxer 残留（reset-on-next-file
+/// 只在文件正常结束时恢复，失败放弃时不恢复）或无扩展名
+/// 地址探测失败。按扩展名/CDN 主机显式给 mov/flv 提示，
+/// 覆盖残留；HLS 判定优先，不误伤清单。
+String? singleFileDemuxerHint(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || needsForcedHlsDemuxer(url) || _isM3u8Path(url)) {
+    return null;
+  }
+  final path = uri.path.toLowerCase();
+  if (path.endsWith('.flv')) return 'flv';
+  if (path.endsWith('.mp4') ||
+      path.endsWith('.m4s') ||
+      path.endsWith('.mov') ||
+      path.endsWith('.m4a')) {
+    return 'mov';
+  }
+  final host = uri.host.toLowerCase();
+  if (host.contains('bilivideo') || host.startsWith('upos-')) return 'mov';
+  // 抖音 play 地址无扩展名（/aweme/v1/play/?video_id=…，
+  // 探针 MP4 206、mpv format unrecognized 同形态）。
+  if (host.contains('snssdk') ||
+      host.contains('douyinvod') ||
+      host.contains('bytevod') ||
+      path.contains('/aweme/v1/play')) {
+    return 'mov';
+  }
+  return null;
+}
+
 Map<String, String> playbackDemuxerProperties(String url,
     {bool previouslyForced = false, String audioUrl = ''}) {
   final force = needsForcedHlsDemuxer(url) ||
       (audioUrl.isNotEmpty &&
           needsForcedHlsDemuxer(audioUrl) &&
           (_isM3u8Path(url) || needsForcedHlsDemuxer(url)));
+  // 外挂音轨是 HLS 清单时不给画面容器提示：属性播放器级，
+  // 强制 mov 会探坏音轨清单。
+  final hint = (force ||
+          (audioUrl.isNotEmpty &&
+              (needsForcedHlsDemuxer(audioUrl) || _isM3u8Path(audioUrl))))
+      ? null
+      : singleFileDemuxerHint(url);
+  if (hint != null) {
+    return {
+      'demuxer-lavf-format': hint,
+      'reset-on-next-file': 'demuxer-lavf-format',
+    };
+  }
   if (force) {
     // reset-on-next-file 让 mpv 在本文件结束后把格式选项
     // 自动恢复默认（未设置）。绝不能写空串复位：

@@ -153,15 +153,26 @@ void main() {
           isFalse);
       expect(
           needsForcedHlsDemuxer('https://video.twimg.com/x/pl.m3u8'), isFalse);
-      // 未强制过不写属性（不干预已验证可播路径）；强制过才复位
+      // MP4/m4s 显式 mov 提示（B站 durl 206 却 format
+      // unrecognized：覆盖上一频道 HLS 强制残留）；不写空串
       expect(
-          playbackDemuxerProperties('https://cdn.example.com/a.mp4'), isEmpty);
-      // 强制过也不写空串复位（Unknown lavf format 教训），
-      // 靠 reset-on-next-file 自动恢复
+          playbackDemuxerProperties('https://cdn.example.com/a.mp4')[
+              'demuxer-lavf-format'],
+          'mov');
       expect(
-          playbackDemuxerProperties('https://cdn.example.com/a.mp4',
-              previouslyForced: true),
-          isEmpty);
+          playbackDemuxerProperties(
+                  'https://upos-sz-mirror.bilivideo.com/x.m4s?e=1')[
+              'demuxer-lavf-format'],
+          'mov');
+      expect(
+          playbackDemuxerProperties(
+                  'https://aweme.snssdk.com/aweme/v1/play/?video_id=1')[
+              'demuxer-lavf-format'],
+          'mov');
+      expect(
+          playbackDemuxerProperties('https://cdn.example.com/a.flv')[
+              'demuxer-lavf-format'],
+          'flv');
       expect(
           playbackDemuxerProperties(
                   'https://manifest.googlevideo.com/api/manifest/hls/x')[
