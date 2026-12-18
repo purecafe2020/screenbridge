@@ -60,21 +60,23 @@ const _lightTokens = _Tokens(
   bad: Color(0xFFB34A38),
 );
 
-// 深色阶梯与 Earstash 对齐（2026-12-17 真机反馈：近黑太吓人）：
-// 页面底 #1E1F22 起，panel/panel2/line 逐级抬亮，不再用近黑。
+// 深色阶梯与 Earstash 对齐。2026-12-18 真机反馈：#1E1F22 仍太黑、
+// 搭配不舒服。改柔和石板灰阶梯：页面底 #2C2E35（亮度约为旧底
+// 2 倍），panel/panel2/line 逐级抬亮；正文/次要文字对底对比度
+// 11.7 / 7.2，过 WCAG AA。媒体区（视频/图片）仍纯黑，不在此列。
 const _darkTokens = _Tokens(
   brightness: Brightness.dark,
-  bg: Color(0xFF1E1F22),
-  panel: Color(0xFF28292E),
-  panel2: Color(0xFF33343A),
-  line: Color(0xFF3E3F46),
-  txt: Color(0xFFF0F0F1),
-  mut: Color(0xFFA8A9AE),
-  acc: Color(0xFFF0F0F1),
-  acc2: Color(0xFFC9C9CD),
-  onAcc: Color(0xFF17181A),
-  warn: Color(0xFFE8C07D),
-  bad: Color(0xFFE88D7D),
+  bg: Color(0xFF2C2E35),
+  panel: Color(0xFF363943),
+  panel2: Color(0xFF414551),
+  line: Color(0xFF545966),
+  txt: Color(0xFFECEEF3),
+  mut: Color(0xFFB9BDC9),
+  acc: Color(0xFFECEEF3),
+  acc2: Color(0xFFC9CDD8),
+  onAcc: Color(0xFF26282F),
+  warn: Color(0xFFEBC98A),
+  bad: Color(0xFFF0A08F),
 );
 
 class AppTheme {

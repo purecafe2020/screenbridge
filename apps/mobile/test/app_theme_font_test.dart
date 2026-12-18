@@ -27,13 +27,13 @@ void main() {
     });
   });
 
-  group('深色阶梯（与 Earstash 对齐，近黑太吓人）', () {
-    test('页面底 #1E1F22，panel/panel2 逐级抬亮', () {
+  group('深色阶梯（与 Earstash 对齐，柔和石板灰）', () {
+    test('页面底 #2C2E35，panel/panel2 逐级抬亮', () {
       final dark = AppTheme.dark();
-      expect(dark.scaffoldBackgroundColor, const Color(0xFF1E1F22));
-      expect(dark.colorScheme.surface, const Color(0xFF28292E));
-      expect(dark.colorScheme.surfaceContainer, const Color(0xFF33343A));
-      expect(dark.colorScheme.outline, const Color(0xFF3E3F46));
+      expect(dark.scaffoldBackgroundColor, const Color(0xFF2C2E35));
+      expect(dark.colorScheme.surface, const Color(0xFF363943));
+      expect(dark.colorScheme.surfaceContainer, const Color(0xFF414551));
+      expect(dark.colorScheme.outline, const Color(0xFF545966));
       // 阶梯单调抬亮，不回退近黑。
       expect(dark.scaffoldBackgroundColor.computeLuminance(),
           greaterThan(const Color(0xFF101012).computeLuminance()));
