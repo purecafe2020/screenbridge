@@ -76,6 +76,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   final FocusNode _urlFocus = FocusNode();
   StreamPlayer? _player;
   VideoController? _controller;
+  int _playerSerial = 0; // 每次切台重建递增，诊断可证旧句柄已销毁
   HlsRecorder? _recorder;
   final LiveClipBuffer _clipBuffer = LiveClipBuffer(); // 直播切片环形缓冲
   bool _clipping = false;
@@ -305,6 +306,27 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
   }
 
+  /// 核弹级串台修复（2026-12-19 真机：合并 231be73 后
+  /// YouTube 声音仍盖在 B站画面上）：清轨/守卫都依赖 mpv
+  /// 轨表如实报告，报告不全就清不掉。切台直接销毁整个
+  /// mpv 句柄并新建播放器+VideoController——旧外挂音轨
+  /// 随旧句柄物理消失，不存在迟到落地/残留选轨的可能。
+  /// 代价：每次切台多一次播放器创建（毫秒级），可接受。
+  void _recreatePlayer() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _subs.clear();
+    _player?.dispose();
+    _playerSerial++;
+    _videoWidth = null;
+    _videoHeight = null;
+    _isPlaying = false;
+    _buffering = false;
+    _initPlayer();
+    _diag.log('player-recreated', 'serial=$_playerSerial');
+  }
+
   void _initPlayer() {
     final p = StreamPlayer();
     _player = p;
@@ -312,13 +334,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 播放状态以播放器流为准（手写状态会在卡顿/结束时脱节）；
     // 播放中保持屏幕常亮，暂停/离开页面即释放。
     _subs.add(p.playingStream.listen((playing) {
-      if (!mounted) return;
+      if (!mounted || !identical(_player, p)) return;
       setState(() => _isPlaying = playing);
       _setWakelock(playing && _playing);
       if (playing) _armHideTimer();
       _pushBgState();
     }));
     _subs.add(p.positionStream.listen((pos) {
+      if (!identical(_player, p)) return;
       if (pos > Duration.zero) _playbackStarted = true;
       // 瞬时解码警告：位置越过出错点 20 秒即清，不挂状态区
       // （抖音恢复后播 19 分钟仍挂「正在自动恢复」教训）。
@@ -407,9 +430,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _position = pos;
       }
     }));
-    _subs.add(p.widthStream.listen((w) { if (mounted && w != _videoWidth) setState(() => _videoWidth = w); }));
-    _subs.add(p.heightStream.listen((h) { if (mounted && h != _videoHeight) setState(() => _videoHeight = h); }));
+    _subs.add(p.widthStream.listen((w) { if (mounted && identical(_player, p) && w != _videoWidth) setState(() => _videoWidth = w); }));
+    _subs.add(p.heightStream.listen((h) { if (mounted && identical(_player, p) && h != _videoHeight) setState(() => _videoHeight = h); }));
     _subs.add(p.durationStream.listen((dur) {
+      if (!identical(_player, p)) return;
       if (dur > Duration.zero) _playbackStarted = true;
       if (!mounted) return;
       setState(() => _duration = dur);
@@ -445,10 +469,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }));
     // 播放器错误：不再黑屏沉默。未开始播放时先自动回退备选地址，
     // 再不行重新解析一次拿新地址；都失败把诊断写进状态栏。
-    _subs.add(p.errorStream.listen(_onPlayerError));
+    _subs.add(p.errorStream.listen((e) {
+      if (identical(_player, p)) _onPlayerError(e);
+    }));
     // 直播卡顿看门狗：重连/放弃/恢复如实进状态区，
     // 不能让用户对着冻结画面猜（缺陷 1）。
     _subs.add(p.stallStatusStream.listen((s) {
+      if (!identical(_player, p)) return;
       if (s.isNotEmpty) _diag.log('stall-status', s);
       if (!mounted) return;
       // 看门狗同清单重连试满：清单多半已过期，重解析拿
@@ -458,13 +485,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       setState(() => _stallStatus = s);
     }));
     _subs.add(p.bufferingStream.listen((b) {
-      if (!mounted) return;
+      if (!mounted || !identical(_player, p)) return;
       setState(() => _buffering = b);
     }));
     // 缓冲进度（状态区进度条 + 播放器内缓冲条/进度条缓冲段）：
     // 只在变化够明显时重建，避免高频流拖慢整页。
     _subs.add(p.bufferStream.listen((buf) {
-      if (!mounted) return;
+      if (!mounted || !identical(_player, p)) return;
       if ((buf.inSeconds - _buffered.inSeconds).abs() >= 1 ||
           (buf == Duration.zero && _buffered != Duration.zero)) {
         setState(() => _buffered = buf);
@@ -473,7 +500,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
     }));
     _subs.add(p.bufferingPercentageStream.listen((pct) {
-      if (!mounted) return;
+      if (!mounted || !identical(_player, p)) return;
       if ((pct - _bufferingPct).abs() >= 1 || pct == 0 || pct >= 100) {
         setState(() => _bufferingPct = pct);
       } else {
@@ -484,7 +511,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 流提前 EOF（位置远未到结尾）是断流，同集重开续播，
     // 不能误判播完跳集（B站第一集播 8 分钟跳第二集教训）。
     _subs.add(p.completedStream.listen((done) {
-      if (!done || !mounted || !_playing) return;
+      if (!done || !mounted || !_playing || !identical(_player, p)) return;
       final pos = p.position;
       final dur = p.duration;
       final decision = completedDecision(position: pos, duration: dur);
@@ -1096,13 +1123,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _lastSelectUrl = selectUrl;
     _lastSelectAt = DateTime.now();
     _recordHistory(); // 先存旧频道断点
-    final player = _player;
-    if (player == null) return;
     final gen = ++_selectGen;
     bool stale() => gen != _selectGen || !mounted;
-    // await stop：unawaited 的 stop 命令可能迟到落在新
-    // open 之后，停掉新画面/留下旧音轨（串台竞态）。
-    if (!keepRecovery) await player.stop();
+    // 切台（非同频道恢复阶梯）销毁旧 mpv 句柄重建：
+    // 旧声音物理上不可能串到新画面。恢复阶梯
+    // （keepRecovery）同频道重试，复用句柄保进度/缓冲。
+    if (shouldRecreatePlayerOnSelect(keepRecovery: keepRecovery)) {
+      _recreatePlayer();
+    }
+    final player = _player;
+    if (player == null) return;
     _watchdogPrevBuffered = Duration.zero;
     _watchdogPrevPct = 0;
     _bannerPrevPosition = Duration.zero;

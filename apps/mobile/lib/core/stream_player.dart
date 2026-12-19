@@ -1094,6 +1094,12 @@ class StreamPlayer {
 
 /// 轨列表里是否有真实轨（纯函数）：media_kit 默认 Tracks
 /// 含 auto/no 占位轨，不能把占位当挂载/加载成功证据。
+/// 切台是否销毁旧播放器句柄重建（纯函数）：用户切台/
+/// 新解析选台必须重建（旧外挂音轨随句柄消失，串台
+/// 物理不可能）；同频道恢复阶梯（keepRecovery）复用。
+bool shouldRecreatePlayerOnSelect({required bool keepRecovery}) =>
+    !keepRecovery;
+
 bool hasRealTrackId(Iterable<String> ids) =>
     ids.any((id) => id != 'auto' && id != 'no' && id.isNotEmpty);
 
