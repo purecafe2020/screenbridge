@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 import 'dart:ui' as ui;
 import '../core/l10n.dart';
 
@@ -10,7 +10,7 @@ import '../core/l10n.dart';
 class Disclaimer {
   static Future<bool> shouldShow() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       return !File('${dir.path}${Platform.pathSeparator}.sb_disclaimer_accepted')
           .existsSync();
     } catch (_) {
@@ -20,7 +20,7 @@ class Disclaimer {
 
   static Future<void> accept() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File(
         '${dir.path}${Platform.pathSeparator}.sb_disclaimer_accepted',
       ).writeAsString('accepted');

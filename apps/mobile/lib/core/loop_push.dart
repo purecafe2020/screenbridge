@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'bgm_track.dart';
@@ -97,7 +97,7 @@ class LoopPlaylistStore {
   static const String _file = '.sb_loop_playlist.json';
 
   static Future<File> _f() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_file');
   }
 
@@ -134,7 +134,7 @@ class PushTargetsStore {
 
   static Future<List<Map<String, String>>> load() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_file');
       if (!f.existsSync()) return const [];
       final list = jsonDecode(f.readAsStringSync()) as List<dynamic>;
@@ -149,7 +149,7 @@ class PushTargetsStore {
 
   static Future<void> save(List<Map<String, String>> targets) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File('${dir.path}${Platform.pathSeparator}$_file')
           .writeAsString(jsonEncode(targets));
     } catch (_) {}

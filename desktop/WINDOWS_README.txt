@@ -4,6 +4,15 @@ ScreenBridge 使用与升级说明 / Read me before upgrading
 一、这是什么 / What is this
 绿色免安装版，解压即可运行，无需安装。
 Portable app. Just unzip and run screenbridge_mobile.exe. No install needed.
+注：这是普通版，数据存在系统用户目录。想让数据跟着程序文件夹走，
+请下载带 portable 字样的便携包（内含 portable.txt 标记），
+或在本目录新建一个空的 portable.txt，数据即改存同目录 portable-data 文件夹
+（全新数据，不自动迁移旧配置）。
+Note: this is the regular edition; data lives in your Windows user
+folder. For data that travels with the app folder, use the portable
+zip (contains a portable.txt marker), or create an empty portable.txt
+next to the exe — data then goes to a portable-data folder beside it
+(fresh start, old settings are not migrated automatically).
 
 二、首次运行 / First run
 Windows 可能弹出 SmartScreen 或 Defender 警告（因为程序未签名）。

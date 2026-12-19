@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'hls_playlist.dart' show HlsSourceSelection, selectHlsSource;
 
@@ -885,7 +885,7 @@ class ManualProxy {
       : null;
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_manual_proxy');
   }
 

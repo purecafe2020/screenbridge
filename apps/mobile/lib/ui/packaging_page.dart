@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:path_provider/path_provider.dart';
+import '../core/app_data.dart';
 
 import '../core/l10n.dart';
 import '../core/packaging.dart';
@@ -104,7 +104,7 @@ class _PackagingPageState extends State<PackagingPage> {
       final bytes = await File(file.path).readAsBytes();
       final out = await smartFillImageBytes(bytes,
           mode: _settings.smartFillMode);
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final cover =
           File('${dir.path}${Platform.pathSeparator}sb_cover.png');
       await cover.writeAsBytes(out, flush: true);
@@ -125,7 +125,7 @@ class _PackagingPageState extends State<PackagingPage> {
       final image = await boundary.toImage(pixelRatio: 3);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       if (bytes == null) throw Exception('render failed');
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final file = File('${dir.path}${Platform.pathSeparator}sb_cover.png');
       await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
       _settings.coverPath = file.path;

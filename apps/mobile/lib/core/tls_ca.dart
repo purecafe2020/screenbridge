@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 内置 CA 根证书包（Mozilla 根证书，curl.se 提取的 cacert.pem，
 /// MPL-2.0，约 189KB）。
@@ -34,7 +34,7 @@ Future<String?> ensureCaBundlePath({
             .load(caBundleAsset)
             .then((d) => d.buffer.asUint8List()));
     if (bytes.isEmpty) return null;
-    final dir = await (supportDir?.call() ?? getApplicationSupportDirectory());
+    final dir = await (supportDir?.call() ?? AppData.support());
     final file = File('${dir.path}/$caBundleFileName');
     int? existing;
     if (await file.exists()) existing = await file.length();

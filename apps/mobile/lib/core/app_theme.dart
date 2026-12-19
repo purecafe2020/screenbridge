@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 
@@ -436,7 +436,7 @@ class ThemePrefs {
   /// 启动时恢复用户上次选的外观（没有记录则保持默认浅色）。
   static Future<void> load() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}.sb_theme');
       if (!f.existsSync()) return;
       final v = f.readAsStringSync().trim();
@@ -469,7 +469,7 @@ class ThemePrefs {
 
   static Future<void> _persist(ThemeChoice value) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File('${dir.path}${Platform.pathSeparator}.sb_theme')
           .writeAsString(value.name);
     } catch (_) {}

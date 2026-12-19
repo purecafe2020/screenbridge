@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:path_provider/path_provider.dart';
+import '../core/app_data.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -1449,7 +1449,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           return (path: null, diagnostic: ''); // 直播外挂音轨同播
         }
         progress(S.tr('正在合并音视频（下载中）…'), null);
-        final tmp = await getTemporaryDirectory();
+        final tmp = await AppData.temporary();
         final dir = Directory('${tmp.path}${Platform.pathSeparator}merged');
         if (!dir.existsSync()) dir.createSync(recursive: true);
         final file = await StreamDownloader.downloadHlsVod(
@@ -3318,7 +3318,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       await Gal.putVideo(file.path, album: 'ScreenBridge');
       if (mounted) _toast(S.tr('录像已保存到相册 ScreenBridge'));
     } catch (_) {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final copy = await file.copy(
           '${dir.path}/stream_${DateTime.now().millisecondsSinceEpoch}.ts');
       if (mounted) {

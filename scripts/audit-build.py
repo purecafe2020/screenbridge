@@ -405,7 +405,7 @@ def audit_stream_player():
     )
     check(
         "stream_player: cache-dir under app support, disk cache gated on it",
-        "getApplicationSupportDirectory" in text
+        "AppData.support()" in text
         and "'cache-dir'" in text
         and "'cache-on-disk': 'no'" in text
         and "playbackCacheProperties" in text,
@@ -669,6 +669,68 @@ def audit_features_20261215():
           and "duplicate-select-ignored" in page)
 
 
+# ------------------------------------------------------------ portable
+def audit_portable():
+    """便携模式（2026-12-19）：数据目录统一走 core/app_data.dart。
+
+    回归风险：新代码直调 path_provider 会让那部分数据悄悄留在系统
+    目录，便携包换机器就丢；标记名/目录名与 CI 打包不一致则便携包
+    整体失效。目录名绝不能是 data（Flutter 包 data/flutter_assets）。
+    """
+    app_data = ROOT / "apps/mobile/lib/core/app_data.dart"
+    check("portable: app_data.dart exists", app_data.exists())
+    if not app_data.exists():
+        return
+    text = read(app_data)
+    check(
+        "portable: marker portable.txt + dir portable-data (not data/)",
+        "markerFileName = 'portable.txt'" in text
+        and "portableDirName = 'portable-data'" in text,
+    )
+    check(
+        "portable: exe-dir marker check + writable probe + fallback flag",
+        "Platform.resolvedExecutable" in text
+        and ".sb_write_probe" in text
+        and "portableFallbackReason" in text,
+    )
+    # 全 lib 除 app_data.dart 外不许直调三个目录 API。
+    offenders = []
+    for dart in (ROOT / "apps/mobile/lib").rglob("*.dart"):
+        if dart.name == "app_data.dart":
+            continue
+        body = read(dart)
+        for fn in ("getApplicationDocumentsDirectory",
+                   "getApplicationSupportDirectory",
+                   "getTemporaryDirectory"):
+            if fn in body:
+                offenders.append(f"{dart.name}:{fn}")
+    check(
+        "portable: no direct path_provider dir calls outside app_data.dart",
+        not offenders,
+        f"offenders={offenders}",
+    )
+    workflow = read(WORKFLOW)
+    check(
+        "portable: release.yml builds portable zip with marker + readme",
+        "screenbridge-windows-portable-unsigned.zip" in workflow
+        and "portable.txt" in workflow
+        and "PORTABLE_README.txt" in workflow
+        and "portable.txt leaked into regular bundle" in workflow,
+    )
+    check(
+        "portable: desktop/PORTABLE_README.txt exists with SmartScreen note",
+        (ROOT / "desktop/PORTABLE_README.txt").exists()
+        and "SmartScreen" in read(ROOT / "desktop/PORTABLE_README.txt"),
+    )
+    main_dart = read(ROOT / "apps/mobile/lib/main.dart")
+    check(
+        "portable: main.dart inits AppData before reading prefs",
+        "await AppData.init();" in main_dart
+        and main_dart.find("await AppData.init();")
+        < main_dart.find("S.loadPersistedLang"),
+    )
+
+
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
                  PUBSPEC, CHANGELOG, STREAM_PLAYER, MERGED_PLAYBACK,
@@ -684,6 +746,7 @@ def main():
     audit_native()
     audit_scripts()
     audit_stream_player()
+    audit_portable()
     audit_features_20261215()
     audit_version()
 

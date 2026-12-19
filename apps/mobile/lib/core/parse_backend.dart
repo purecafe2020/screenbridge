@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 响应体大小上限（字节）。播放列表/页面抓取一律流式计数、
 /// 超限即中止，绝不把无界响应整包读进内存（审计缺陷 6）。
@@ -192,7 +192,7 @@ class ParseBackend {
   }
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_parse_backend');
   }
 }

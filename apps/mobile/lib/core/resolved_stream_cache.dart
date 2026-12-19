@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'hls_recorder.dart' show StreamChannel;
 
@@ -392,7 +392,7 @@ class ResolvedStreamCache {
     this.maxBytes = kResolvedCacheMaxBytes,
   })  : _clock = clock ?? DateTime.now,
         _directoryProvider =
-            directoryProvider ?? getApplicationSupportDirectory {
+            directoryProvider ?? AppData.support {
     assert(maxEntries > 0);
     assert(maxBytes > 0);
   }

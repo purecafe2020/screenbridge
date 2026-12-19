@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 import 'parse_diagnostics.dart';
@@ -437,7 +437,7 @@ class StreamPlayer {
 
   static Future<String?> _ensureMpvCacheDir() async {
     try {
-      final support = await getApplicationSupportDirectory();
+      final support = await AppData.support();
       final dir =
           Directory('${support.path}${Platform.pathSeparator}mpv-cache');
       await dir.create(recursive: true);

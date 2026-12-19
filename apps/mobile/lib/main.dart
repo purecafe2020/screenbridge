@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/app_data.dart';
 import 'core/app_theme.dart';
 import 'core/background_audio.dart';
 import 'core/channel_fav.dart';
@@ -27,6 +28,9 @@ import 'ui/home_page.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 便携模式检测必须在任何读配置之前：exe 同目录有 portable.txt
+  // 则数据落 portable-data/，否则系统目录（见 core/app_data.dart）。
+  await AppData.init();
   S.initFromPlatform(); // 根据系统语言初始化中/英
   await S.loadPersistedLang(); // 用户手动选过的语言优先（重启保留）
   await ThemePrefs.load(); // 外观偏好（默认浅色，用户选过则重启保留）

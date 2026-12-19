@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'app_data.dart';
+
 import 'adb_bridge.dart';
 import 'version.dart';
 import '../core/l10n.dart';
@@ -133,7 +135,7 @@ class Updater {
   /// 用户根本找不到；现在目录固定、文件名就是 Release 里的原始包名，
   /// 设置页也把这个路径亮出来（见「更新包保存位置」）。
   static Future<Directory> defaultUpdateDir() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await AppData.documents();
     final dir =
         Directory('${docs.path}${Platform.pathSeparator}updates');
     if (!dir.existsSync()) dir.createSync(recursive: true);
@@ -156,7 +158,7 @@ class Updater {
 
   static Future<void> loadCustomDir() async {
     try {
-      final docs = await getApplicationDocumentsDirectory();
+      final docs = await AppData.documents();
       final f = File('${docs.path}${Platform.pathSeparator}$_dirFile');
       if (f.existsSync()) _customDir = (await f.readAsString()).trim();
     } catch (_) {}
@@ -166,7 +168,7 @@ class Updater {
   static Future<void> setCustomDir(String path) async {
     _customDir = path.trim();
     try {
-      final docs = await getApplicationDocumentsDirectory();
+      final docs = await AppData.documents();
       final f = File('${docs.path}${Platform.pathSeparator}$_dirFile');
       if (_customDir.isEmpty) {
         if (f.existsSync()) await f.delete();

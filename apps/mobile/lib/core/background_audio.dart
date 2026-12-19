@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 熄屏/后台播放（v0.17）：系统媒体会话 + 前台服务通知。
 ///
@@ -19,7 +19,7 @@ class BgPlayPrefs {
   static bool enabled = true;
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_bgplay');
   }
 

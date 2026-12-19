@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 源流地址历史：解析成功的地址自动留存，下次点一下就填回，不用每次粘贴。
 /// 免费版与注册版都可用（基础体验，不收费）。
@@ -17,7 +17,7 @@ class UrlHistory {
 
   static Future<void> load() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_file');
       if (!f.existsSync()) return;
       final data = jsonDecode(f.readAsStringSync());
@@ -48,7 +48,7 @@ class UrlHistory {
 
   static Future<void> _persist() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_file');
       await f.writeAsString(jsonEncode(_items));
     } catch (_) {}

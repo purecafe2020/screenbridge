@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'hls_recorder.dart' show StreamChannel;
 
@@ -120,7 +120,7 @@ class PlayHistory {
   static List<PlayHistoryEntry> items = const [];
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_play_history');
   }
 

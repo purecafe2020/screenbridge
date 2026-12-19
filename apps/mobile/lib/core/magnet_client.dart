@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 import 'parse_backend.dart';
@@ -384,7 +384,7 @@ class MagnetConsent {
   static bool get consented => _consented;
 
   static Future<File> _f() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_file');
   }
 

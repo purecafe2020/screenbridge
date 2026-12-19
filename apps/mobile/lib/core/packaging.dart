@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'smart_fill.dart';
 
@@ -88,7 +88,7 @@ class PackagingStore {
   static const String _file = '.sb_packaging.json';
 
   static Future<File> _f() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_file');
   }
 

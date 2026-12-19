@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import '../core/app_data.dart';
 
 import '../core/image_edit.dart';
 import '../core/l10n.dart';
@@ -192,7 +192,7 @@ class _ImageEditorPageState extends State<ImageEditorPage> {
     setState(() => _busy = true);
     await _ensureBase();
     final png = await renderFinalImage(_baseBytes!, _edit);
-    final dir = await getTemporaryDirectory();
+    final dir = await AppData.temporary();
     final file = File(
       '${dir.path}${Platform.pathSeparator}edited_${DateTime.now().millisecondsSinceEpoch}.png',
     );

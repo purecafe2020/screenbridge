@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'disclaimer.dart';
 import 'license.dart';
@@ -58,7 +58,7 @@ class Watermark {
   }
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_watermark');
   }
 }

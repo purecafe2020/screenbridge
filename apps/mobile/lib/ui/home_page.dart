@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../core/adb_bridge.dart';
+import '../core/app_data.dart';
 import '../core/app_theme.dart';
 import '../core/disclaimer.dart';
 
@@ -52,6 +53,18 @@ class _HomePageState extends State<HomePage> {
     Disclaimer.shouldShow().then((show) {
       if (show && mounted) Disclaimer.show(context, onAccepted: () {});
     });
+    // 便携模式回退提示：检测到 portable.txt 但目录不可写、已回退
+    // 系统目录时明说，别让用户以为数据在 portable-data/ 里。
+    if (AppData.portableFallbackReason != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(S.tr(
+              '检测到 portable.txt，但程序目录不可写，数据已回退到系统目录。请把程序移到可写文件夹（如桌面/文档）再运行。')),
+          duration: const Duration(seconds: 8),
+        ));
+      });
+    }
     // 延迟检查更新，避免和发现/连接抢资源；失败时会静默跳过
     Future<void>.delayed(const Duration(seconds: 4), () {
       if (!mounted) return;

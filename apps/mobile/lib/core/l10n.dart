@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 轻量多语言：中文原文作 key，英文环境查表翻译。
 ///
@@ -31,7 +31,7 @@ class S {
 
   static Future<void> _persistLang(String value) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File('${dir.path}${Platform.pathSeparator}.sb_lang')
           .writeAsString(value);
     } catch (_) {}
@@ -40,7 +40,7 @@ class S {
   /// 启动时恢复用户上次手动选的语言（没有记录则保持系统语言推断）。
   static Future<void> loadPersistedLang() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}.sb_lang');
       if (!f.existsSync()) return;
       final v = f.readAsStringSync().trim();
@@ -73,6 +73,8 @@ class S {
     '错误': 'Error',
     '成功': 'Success',
     '关于': 'About',
+    '检测到 portable.txt，但程序目录不可写，数据已回退到系统目录。请把程序移到可写文件夹（如桌面/文档）再运行。':
+        'portable.txt found, but the app folder is not writable, so data fell back to the system folder. Move the app to a writable folder (e.g. Desktop/Documents) and run it again.',
     '设置': 'Settings',
     // —— v0.22 界面改版 ——
     '外观': 'Appearance',

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 按时间段定时录制（Pro，与既有「延迟+时长」定时录制同一门控：
 /// 手动录制免费、定时录制注册版，防批量滥用且与推流门控一致）。
@@ -155,7 +155,7 @@ class RecordScheduleStore {
   static List<RecordSchedule> get items => List.unmodifiable(_items);
 
   static Future<File> _file() async {
-    final dir = await getApplicationSupportDirectory();
+    final dir = await AppData.support();
     return File('${dir.path}${Platform.pathSeparator}.sb_record_schedules');
   }
 

@@ -7,7 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 
@@ -73,7 +73,7 @@ class License {
 
   static Future<void> load() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final raw = File('${dir.path}${Platform.pathSeparator}.sb_license')
           .readAsStringSync()
           .trim();
@@ -273,7 +273,7 @@ class License {
     } catch (_) {}
     // 2) 退回本地持久化随机 ID
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_deviceFile');
       if (f.existsSync()) {
         final v = f.readAsStringSync().trim();
@@ -290,7 +290,7 @@ class License {
 
   static Future<void> _save(String value) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File('${dir.path}${Platform.pathSeparator}.sb_license')
           .writeAsString(value);
     } catch (_) {}

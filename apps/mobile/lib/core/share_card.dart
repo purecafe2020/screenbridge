@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 分享卡模板风格。设计原则：内容是主角，署名是用户自己的名字，
 /// 不再默认打产品大名——用户愿意分享的是自己的内容，不是广告。
@@ -26,7 +26,7 @@ class ShareCardPrefs {
   static ShareCardStyle style = ShareCardStyle.light;
 
   static Future<File> _f() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_file');
   }
 

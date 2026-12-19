@@ -155,12 +155,30 @@ jobs:
             exit 1
           }
 
-      - name: Zip release
+      - name: Zip release (+ portable variant)
         shell: pwsh
         run: |
           $release = "apps/mobile/build/windows/x64/runner/Release"
+          # 普通版先打包：数据存系统用户目录，包内绝不能有 portable.txt。
+          if (Test-Path "$release/portable.txt") {
+            Write-Host "::error::portable.txt leaked into regular bundle"
+            exit 1
+          }
           Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-unsigned.zip" -Force
           Write-Host ("zip MB=" + [math]::Round((Get-Item "screenbridge-windows-unsigned.zip").Length/1MB, 1))
+          # 便携版：同内容 + portable.txt 标记 + 便携说明。标记在 exe
+          # 同目录时数据落 portable-data/（见 lib/core/app_data.dart）。
+          # 打完即删标记/说明，后续签名与普通版流程不受影响。
+          @(
+            'ScreenBridge portable marker: keep this file next to the exe.'
+            'With it, all data is stored in the portable-data folder here.'
+            'Delete this file to return to the system user folder.'
+            'See PORTABLE_README.txt.'
+          ) | Set-Content "$release/portable.txt" -Encoding utf8
+          Copy-Item "desktop/PORTABLE_README.txt" "$release/" -Force
+          Compress-Archive -Path "$release/*" -DestinationPath "screenbridge-windows-portable-unsigned.zip" -Force
+          Write-Host ("portable zip MB=" + [math]::Round((Get-Item "screenbridge-windows-portable-unsigned.zip").Length/1MB, 1))
+          Remove-Item "$release/portable.txt", "$release/PORTABLE_README.txt" -Force
 
       - name: Stage Windows artifact + checksum
         if: startsWith(github.ref, 'refs/tags/v')
@@ -168,17 +186,30 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path staging -Force | Out-Null
           $name = "screenbridge-windows-${{ github.ref_name }}.zip"
+          $portableName = "screenbridge-windows-portable-${{ github.ref_name }}.zip"
           Copy-Item "screenbridge-windows-unsigned.zip" "staging/$name" -Force
+          Copy-Item "screenbridge-windows-portable-unsigned.zip" "staging/$portableName" -Force
           $hash = (Get-FileHash "staging/$name" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name" | Set-Content "staging/SHA256SUMS-windows.txt"
+          $portableHash = (Get-FileHash "staging/$portableName" -Algorithm SHA256).Hash.ToLower()
+          @("$hash  $name", "$portableHash  $portableName") |
+            Set-Content "staging/SHA256SUMS-windows.txt"
           Get-ChildItem staging | Select-Object Name, Length
 
+      # SignPath 的输入就是这个 artifact，保持只有普通版 zip 不变；
+      # 便携包单独上传，不进签名流程（与普通版同为未签名 exe）。
       - name: Upload unsigned artifact
         id: unsigned
         uses: actions/upload-artifact@v4
         with:
           name: screenbridge-windows-unsigned
           path: screenbridge-windows-unsigned.zip
+          retention-days: 1
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenbridge-windows-portable-unsigned
+          path: screenbridge-windows-portable-unsigned.zip
           retention-days: 1
 
       # SignPath is configured via repository variables/secrets:
@@ -221,6 +252,11 @@ jobs:
             exit 0
           }
           gh release upload "${{ github.ref_name }}" $files.FullName --clobber
+          # 便携包不进签名流程，单独挂上（exe 与普通版相同，未签名）。
+          $portable = Get-ChildItem -Path "staging" -File -Filter "*portable*.zip"
+          if ($portable.Count -gt 0) {
+            gh release upload "${{ github.ref_name }}" $portable.FullName --clobber
+          }
 
       # Without SignPath configured, still publish a usable (unsigned)
       # release. The Android job attaches its APK to the same release.

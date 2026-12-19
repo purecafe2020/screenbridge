@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'hls_playlist.dart';
 import 'hls_recorder.dart'
@@ -27,7 +27,7 @@ class DownloadGuard {
   static bool needsConsent(bool consented) => !consented;
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_consentFile');
   }
 
@@ -113,7 +113,7 @@ class DownloadQuota {
   static int get bytesToday => _state.rolled(todayKey()).bytes;
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_quotaFile');
   }
 
@@ -170,7 +170,7 @@ class StreamDownloader {
 
   /// 下载文件的固定目录：应用文档目录下 downloads/（路径会亮给用户）。
   static Future<Directory> downloadDir() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await AppData.documents();
     final dir = Directory('${docs.path}${Platform.pathSeparator}downloads');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;

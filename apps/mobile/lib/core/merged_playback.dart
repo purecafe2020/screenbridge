@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'flv_muxer.dart';
 import 'hls_recorder.dart';
@@ -234,7 +234,7 @@ class MergedPlayback {
   static const int maxTrackBytes = 384 * 1024 * 1024;
 
   static Future<Directory> _cacheDir() async {
-    final tmp = await getTemporaryDirectory();
+    final tmp = await AppData.temporary();
     final dir = Directory('${tmp.path}${Platform.pathSeparator}merged');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;

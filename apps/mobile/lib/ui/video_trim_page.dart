@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:path_provider/path_provider.dart';
+import '../core/app_data.dart';
 
 import '../core/l10n.dart';
 import '../core/video_trim.dart';
@@ -112,7 +112,7 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
   Future<void> _export() async {
     setState(() => _busy = true);
     try {
-      final dir = await getTemporaryDirectory();
+      final dir = await AppData.temporary();
       final dst =
           '${dir.path}${Platform.pathSeparator}trimmed_${DateTime.now().millisecondsSinceEpoch}.mp4';
       await VideoTrimmer.trim(srcPath: widget.path, dstPath: dst, range: _range);

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'adb_bridge.dart';
 import 'flv_muxer.dart';
@@ -41,7 +41,7 @@ class RelayConsent {
   static bool get consented => _consented;
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_consentFile');
   }
 
@@ -68,7 +68,7 @@ class PushTargetStore {
 
   static Future<String> loadServer() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_file');
       if (f.existsSync()) return f.readAsStringSync().trim();
     } catch (_) {}
@@ -77,7 +77,7 @@ class PushTargetStore {
 
   static Future<void> saveServer(String serverUrl) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       await File('${dir.path}${Platform.pathSeparator}$_file')
           .writeAsString(serverUrl.trim());
     } catch (_) {}

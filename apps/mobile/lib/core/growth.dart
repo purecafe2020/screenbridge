@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 早期推广入口（点 Star / 分享推广）的封存机制。
 ///
@@ -39,7 +39,7 @@ class Growth {
       'ScreenBridge：手机直连电视/投影，零安装截图录屏；源流解析、整文件下载、一键多平台分发。开源免费，推荐给你：$repoUrl';
 
   static Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_cacheFile');
   }
 

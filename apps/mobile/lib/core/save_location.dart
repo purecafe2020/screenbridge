@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 import 'license.dart';
@@ -24,7 +24,7 @@ class SaveLocation {
 
   static Future<void> load() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_modeFile');
       if (!f.existsSync()) return;
       final parts = f.readAsStringSync().trim().split('|');
@@ -71,7 +71,7 @@ class SaveLocation {
 
   static Future<void> _persist() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_modeFile');
       await f.writeAsString('$_mode|$_customName');
     } catch (_) {}

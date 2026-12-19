@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 作品墙：记录每次"分享过什么"。只存极小缩略图 + 时间 + 来源，
 /// 不存原图/原视频（那是分享后按设置项决定删或留的，见 keepLocal）。
@@ -106,7 +106,7 @@ class ShareGallery {
   // —— 内部 ——
 
   static Future<Directory> _dir() async {
-    final d = await getApplicationDocumentsDirectory();
+    final d = await AppData.documents();
     return d;
   }
 

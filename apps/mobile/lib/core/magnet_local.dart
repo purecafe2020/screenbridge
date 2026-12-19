@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'l10n.dart';
 import 'magnet_client.dart' show MagnetFile, MagnetTask, isMagnetMediaFile;
@@ -33,7 +33,7 @@ class MagnetLocal {
   static String get downloadDirPath => _downloadDir?.path ?? '';
 
   static Future<File> _recordsFile() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}.sb_magnet_tasks.json');
   }
 
@@ -43,7 +43,7 @@ class MagnetLocal {
     if (_started) return;
     _started = true;
     try {
-      final docs = await getApplicationDocumentsDirectory();
+      final docs = await AppData.documents();
       _downloadDir = Directory(
           '${docs.path}${Platform.pathSeparator}magnet_downloads');
       _resumeDir =

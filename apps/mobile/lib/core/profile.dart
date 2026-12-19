@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 /// 个人资料：昵称 + 签名。入口在主页右上角「我的」。
 ///
@@ -31,7 +31,7 @@ class Profile {
   }
 
   static Future<File> _f() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await AppData.documents();
     return File('${dir.path}${Platform.pathSeparator}$_file');
   }
 

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'app_data.dart';
 
 import 'hls_recorder.dart';
 
@@ -19,7 +19,7 @@ class ChannelFav {
 
   static Future<void> load() async {
     try {
-      final d = await getApplicationDocumentsDirectory();
+      final d = await AppData.documents();
       final f = File('${d.path}${Platform.pathSeparator}$_file');
       if (f.existsSync()) {
         final list = jsonDecode(f.readAsStringSync()) as List<dynamic>;
@@ -43,7 +43,7 @@ class ChannelFav {
 
   static Future<void> _save() async {
     try {
-      final d = await getApplicationDocumentsDirectory();
+      final d = await AppData.documents();
       final f = File('${d.path}${Platform.pathSeparator}$_file');
       await f.writeAsString(jsonEncode(_keys.toList()));
     } catch (_) {}
