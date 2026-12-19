@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -562,26 +563,73 @@ bool _biliCandidateReachable(int status) =>
 /// 403、backup 本可播也会整集失败。
 Future<BiliChainProbeResult> probeBiliCandidateChain(
   List<String> candidates,
-  BiliCandidateProbe probe,
-) async {
-  final statuses = await Future.wait(candidates.map((u) async {
-    try {
-      return await probe(u);
-    } catch (_) {
-      return 0;
+  BiliCandidateProbe probe, {
+  Duration deadline = const Duration(milliseconds: 2500),
+}) async {
+  // 不等最慢镜像：主地址可达立即收工；已有可达备选时
+  // 最多等 deadline，慢镜像（如 akamai 超时）记 timeout
+  // 仍保留作备选。旧版 Future.wait 等全部候选，21 集
+  // 解析被单个慢镜像拖到 12s（2026-12-19 VM 实测）。
+  final statuses = List<int?>.filled(candidates.length, null);
+  final done = Completer<void>();
+  var pending = candidates.length;
+  void finish() {
+    if (!done.isCompleted) done.complete();
+  }
+
+  void check() {
+    if (pending == 0) return finish();
+    if (statuses.isNotEmpty &&
+        statuses.first != null &&
+        _biliCandidateReachable(statuses.first!)) {
+      finish();
     }
-  }));
+  }
+
+  for (var i = 0; i < candidates.length; i++) {
+    () async {
+      try {
+        statuses[i] = await probe(candidates[i]);
+      } catch (_) {
+        statuses[i] = 0;
+      }
+      pending--;
+      check();
+    }();
+  }
+  if (candidates.isEmpty) finish();
+  await done.future.timeout(deadline, onTimeout: () {
+    // 已有可达就收工；一个可达都没有则继续等全部探完
+    // （或各自超时），避免把慢但可达误判全灭触发重解析。
+    if (!statuses.any((s) => s != null && _biliCandidateReachable(s))) {
+      return Future.wait([
+        for (var i = 0; i < candidates.length; i++)
+          if (statuses[i] == null)
+            Future.doWhile(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+              return statuses[i] == null;
+            }),
+      ]).then((_) {});
+    }
+  });
   final reachable = <String>[];
+  final unknown = <String>[];
   final failed = <String>[];
   final diag = <String>[];
   for (var i = 0; i < candidates.length; i++) {
     final host = Uri.tryParse(candidates[i])?.host ?? 'unknown';
     final status = statuses[i];
-    diag.add(status == 0 ? '$host=unreachable' : '$host=$status');
-    (_biliCandidateReachable(status) ? reachable : failed).add(candidates[i]);
+    if (status == null) {
+      diag.add('$host=timeout');
+      unknown.add(candidates[i]);
+    } else {
+      diag.add(status == 0 ? '$host=unreachable' : '$host=$status');
+      (_biliCandidateReachable(status) ? reachable : failed)
+          .add(candidates[i]);
+    }
   }
   return BiliChainProbeResult(
-    ordered: [...reachable, ...failed],
+    ordered: [...reachable, ...unknown, ...failed],
     diagnostic: diag.join(','),
     anyReachable: reachable.isNotEmpty,
   );
@@ -940,10 +988,10 @@ class _BiliApi {
       final req = http.Request('GET', Uri.parse(url))
         ..followRedirects = false
         ..headers.addAll({...biliPlaybackHeaders, 'Range': 'bytes=0-4095'});
-      final res = await req.send().timeout(const Duration(seconds: 4));
+      final res = await req.send().timeout(const Duration(milliseconds: 2500));
       final status = res.statusCode;
       try {
-        await res.stream.first.timeout(const Duration(seconds: 2));
+        await res.stream.first.timeout(const Duration(seconds: 1));
       } catch (_) {
         // 空体/已取消：状态码已拿到即可
       }

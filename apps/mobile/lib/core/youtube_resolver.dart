@@ -89,13 +89,22 @@ class YoutubeResolver implements StreamResolver {
       {int? maxHeight,
       bool backendFallback = true,
       Set<String> excludeClients = const {}}) async {
-    final id = extractYoutubeVideoId(url);
+    var id = extractYoutubeVideoId(url);
+    // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
+    await installEgressProxyOverride();
+    if (id == null && isYoutubeChannelLiveUrl(url)) {
+      // @频道/live 没有视频 ID：取频道直播页 canonical
+      // 指向的当前直播（公开页面，只取 ID 后走游客路线）。
+      id = await fetchYoutubeChannelLiveVideoId(url);
+      if (id == null) {
+        throw StreamSourceException(S.tr(
+            '这个频道当前似乎没有在直播，或直播页打不开。请确认开播后再贴，或贴具体直播链接。'));
+      }
+    }
     if (id == null) {
       throw StreamSourceException(
           S.tr('没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
-    // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
-    await installEgressProxyOverride();
     final api = _YoutubeApi();
     // 全部客户端的候选都留着：首选声音轨下载/挂载失败时，
     // 备选链要能换另一客户端的配对、另一声音格式或带声音
@@ -319,6 +328,50 @@ String? extractYoutubeVideoId(String text) {
           r'([A-Za-z0-9_-]{11})')
       .firstMatch(t);
   return m?.group(1);
+}
+
+/// 频道直播页链接（@handle/live、/channel/UC…/live、
+/// /c/名/live、/user/名/live）：无视频 ID，需先取当前直播。
+bool isYoutubeChannelLiveUrl(String text) {
+  final uri = Uri.tryParse(text.trim());
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  if (host != 'youtube.com' && !host.endsWith('.youtube.com')) return false;
+  final seg = uri.pathSegments;
+  if (seg.length == 2 && seg[0].startsWith('@') && seg[1] == 'live') {
+    return seg[0].length > 1;
+  }
+  return seg.length == 3 &&
+      (seg[0] == 'channel' || seg[0] == 'c' || seg[0] == 'user') &&
+      seg[1].isNotEmpty &&
+      seg[2] == 'live';
+}
+
+/// 从频道直播页 HTML 取当前直播 ID：只认 canonical /
+/// og:url（页面里其它 videoId 是推荐位，不能乱取）。
+String? extractYoutubeChannelLiveVideoId(String html) {
+  for (final m in RegExp(
+          r'(?:rel="canonical"[^>]*href|property="og:url"[^>]*content)="([^"]+)"')
+      .allMatches(html)) {
+    final id = extractYoutubeVideoId(m.group(1)!);
+    if (id != null) return id;
+  }
+  return null;
+}
+
+/// 取频道直播页并提取当前直播 ID；失败返回 null。
+Future<String?> fetchYoutubeChannelLiveVideoId(String url) async {
+  try {
+    final res = await http.get(Uri.parse(url.trim()), headers: const {
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      'Accept-Language': 'en-US,en;q=0.9',
+    }).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    return extractYoutubeChannelLiveVideoId(res.body);
+  } catch (_) {
+    return null;
+  }
 }
 
 /// 解析出的可播放流（纯函数，可单测）。

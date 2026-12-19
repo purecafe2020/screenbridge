@@ -38,6 +38,45 @@ void main() {
       expect(r.diagnostic, isNot(contains('secret')));
     });
 
+    test('主可达不等慢 backup：立即收工，慢镜像记 timeout 保留备选', () async {
+      final sw = Stopwatch()..start();
+      final r = await probeBiliCandidateChain(
+        const [
+          'https://hw.example.com/a',
+          'https://akam.example.com/a',
+        ],
+        (u) async {
+          if (u.contains('akam')) {
+            await Future<void>.delayed(const Duration(seconds: 5));
+          }
+          return 206;
+        },
+      );
+      expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(r.ordered.first, contains('hw.example.com'));
+      expect(r.diagnostic, contains('akam.example.com=timeout'));
+    });
+
+    test('主慢、backup 可达：deadline 收工不等主超时', () async {
+      final sw = Stopwatch()..start();
+      final r = await probeBiliCandidateChain(
+        const [
+          'https://akam.example.com/a',
+          'https://hw.example.com/a',
+        ],
+        (u) async {
+          if (u.contains('akam')) {
+            await Future<void>.delayed(const Duration(seconds: 5));
+          }
+          return 206;
+        },
+        deadline: const Duration(milliseconds: 300),
+      );
+      expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(r.ordered.first, contains('hw.example.com'));
+      expect(r.diagnostic, contains('akam.example.com=timeout'));
+    });
+
     test('探针抛错按不可达记，不拖垮整链', () async {
       final r = await probeBiliCandidateChain(
         const ['https://a.example.com/x', 'https://b.example.com/x'],

@@ -63,6 +63,25 @@ expect(extractYoutubeVideoId(''), isNull);
 });
 });
 
+group('channel live url', () {
+test('@handle/live 与 channel/c/user 形态识别', () {
+expect(isYoutubeChannelLiveUrl('https://www.youtube.com/@LofiGirl/live'), isTrue);
+expect(isYoutubeChannelLiveUrl('https://www.youtube.com/channel/UC123/live'), isTrue);
+expect(isYoutubeChannelLiveUrl('https://www.youtube.com/c/name/live'), isTrue);
+expect(isYoutubeChannelLiveUrl('https://www.youtube.com/@LofiGirl'), isFalse);
+expect(isYoutubeChannelLiveUrl('https://www.youtube.com/live/zSKxseO-hto'), isFalse);
+expect(isYoutubeChannelLiveUrl('https://example.com/@x/live'), isFalse);
+});
+test('只认 canonical/og:url，不取推荐位 videoId', () {
+expect(
+extractYoutubeChannelLiveVideoId(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=4t4AQ15yj1M">'
+'"videoId":"aaaaaaaaaaa"'),
+'4t4AQ15yj1M');
+expect(extractYoutubeChannelLiveVideoId('"videoId":"aaaaaaaaaaa"'), isNull);
+});
+});
+
 group('parseYoutubePlayerResponse', () {
 test('picks the best muxed mp4 stream (720p) and skips ciphered ones',
 () {
