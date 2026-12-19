@@ -63,5 +63,5 @@ checks are unchanged and still apply on another machine.
 This tool uses ADB and needs JDK 21 installed (set JAVA_HOME).
 
 八、客服 / Support
-付款或激活遇到问题：admin@879879.xyz
-Payment or activation issues: admin@879879.xyz
+付款或激活遇到问题：admin@lnjianlong.com
+Payment or activation issues: admin@lnjianlong.com

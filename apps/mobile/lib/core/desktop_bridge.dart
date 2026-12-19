@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import '../core/l10n.dart';
+import 'app_data.dart';
 
 /// Windows 桌面端的 ADB 桥。
 ///
@@ -146,7 +147,7 @@ class DesktopBridge {
     final raw = await _get('/capture');
     final bytes = base64Decode(raw);
 
-    final dir = await Directory.systemTemp.createTemp('screenbridge_desktop_');
+    final dir = await AppData.createTemp('screenbridge_desktop_');
     final file = File('${dir.path}${Platform.pathSeparator}capture.png');
     await file.writeAsBytes(bytes);
 

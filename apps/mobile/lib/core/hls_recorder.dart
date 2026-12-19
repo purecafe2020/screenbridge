@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import '../core/l10n.dart';
+import 'app_data.dart';
 import 'hls_playlist.dart';
 import 'ts_muxer.dart';
 
@@ -721,7 +722,7 @@ class HlsRecorder {
     _startOffsetSec = startOffsetSec;
     if (_running) throw StreamSourceException(S.tr('已经在录制中'));
 
-    _workDir = await Directory.systemTemp.createTemp('screenbridge_hls_');
+    _workDir = await AppData.createTemp('screenbridge_hls_');
     _segments = 0;
     _bytes = 0;
     _isLive = true;

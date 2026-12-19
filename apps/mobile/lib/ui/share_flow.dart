@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
+import '../core/app_data.dart';
 import '../core/distribution.dart';
 import '../core/l10n.dart';
 import '../core/profile.dart';
@@ -111,7 +112,7 @@ class ShareFlow {
         date: cardDate,
         forceCard: forceCard,
       );
-      final dir = await Directory.systemTemp.createTemp('sb_card_');
+      final dir = await AppData.createTemp('sb_card_');
       final cardPath = '${dir.path}${Platform.pathSeparator}card.png';
       await File(cardPath).writeAsBytes(cardBytes);
       return cardPath;
@@ -171,7 +172,7 @@ class ShareFlow {
       if (!isVideo && bytes != null) {
         plan = await planImageDistribution(
             png: bytes, caption: caption, channels: channels);
-        final dir = await Directory.systemTemp.createTemp('sb_dist_');
+        final dir = await AppData.createTemp('sb_dist_');
         final ts = DateTime.now().millisecondsSinceEpoch;
         for (final item in plan) {
           final v = item.variantPng;

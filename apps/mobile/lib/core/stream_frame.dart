@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'adb_bridge.dart';
+import 'app_data.dart';
 import 'hls_playlist.dart';
 import 'hls_recorder.dart';
 import '../core/l10n.dart';
@@ -64,7 +65,7 @@ class StreamFrameGrabber {
           bytes = await decryptAes128Segment(
               bytes, keyRes.bodyBytes, key, segment.sequence);
         }
-        final dir = await Directory.systemTemp.createTemp('screenbridge_frame_');
+        final dir = await AppData.createTemp('screenbridge_frame_');
         final file = File('${dir.path}${Platform.pathSeparator}segment.ts');
         await file.writeAsBytes(bytes);
         final decoded = await AdbBridge().decodeVideoFrame(file.path);

@@ -2604,8 +2604,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       }
       final marked = await Watermark.apply(raw);
       if (!await Gal.hasAccess()) await Gal.requestAccess();
-      final out = File(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      final out = await AppData.tempFile(
         'sb_stream_${DateTime.now().millisecondsSinceEpoch}.png',
       );
       await out.writeAsBytes(marked);

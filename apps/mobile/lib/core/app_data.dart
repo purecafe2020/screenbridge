@@ -126,8 +126,34 @@ class AppData {
   /// 原 getTemporaryDirectory 的统一入口：
   /// 便携时为 portable-data/tmp/（不往系统临时目录留痕迹），
   /// 否则系统临时目录（行为不变）。
-  static Future<Directory> temporary() =>
-      _resolve('tmp', _debugTemporaryProvider ?? getTemporaryDirectory);
+  static Future<Directory> temporary() async {
+    try {
+      return await _resolve(
+          'tmp', _debugTemporaryProvider ?? getTemporaryDirectory);
+    } catch (_) {
+      // 无 Flutter binding 的纯 Dart/单测环境里 path_provider 通道
+      // 不可用；临时目录回退系统临时目录即可（原 systemTemp 行为），
+      // 不能让录制/切片因此整体失败。便携模式不走这里（_resolve
+      // 命中 portable-data 时不调系统提供者）。
+      return Directory.systemTemp;
+    }
+  }
+
+  /// Directory.systemTemp.createTemp 的便携感知替代：便携时子目录
+  /// 建在 portable-data/tmp/ 下，不往系统临时目录留痕迹；非便携时
+  /// 与 systemTemp.createTemp 行为一致（系统临时目录下随机子目录）。
+  static Future<Directory> createTemp(String prefix) async {
+    final base = await temporary();
+    return base.createTemp(prefix);
+  }
+
+  /// 临时文件路径的便携感知替代（原
+  /// '\${Directory.systemTemp.path}/name' 拼接）：便携时落在
+  /// portable-data/tmp/ 下。只拼路径不建文件，调用方自行写入。
+  static Future<File> tempFile(String name) async {
+    final base = await temporary();
+    return File('${base.path}${Platform.pathSeparator}$name');
+  }
 
   static Future<Directory> _resolve(
     String? subdir,

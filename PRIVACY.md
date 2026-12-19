@@ -65,7 +65,7 @@ ScreenBridge（以下简称"本应用"）是一款把安卓电视 / 投影画面
 ## 六、政策更新与联系
 
 本政策如有变更，会在本页面更新并注明日期。
-如对隐私有任何疑问，请联系：admin@879879.xyz，
+如对隐私有任何疑问，请联系：admin@lnjianlong.com，
 或在 GitHub 仓库提交 Issue：
 https://github.com/purecafe2020/screenbridge
 
@@ -92,5 +92,5 @@ other links are sent only to a self-hosted backend **you** configure
 (never to us), and playlists are fetched by your device directly;
 (5) reading the repo's public GitHub star count.
 
-Contact: admin@879879.xyz ·
+Contact: admin@lnjianlong.com ·
 https://github.com/purecafe2020/screenbridge

@@ -701,11 +701,12 @@ def audit_portable():
         body = read(dart)
         for fn in ("getApplicationDocumentsDirectory",
                    "getApplicationSupportDirectory",
-                   "getTemporaryDirectory"):
+                   "getTemporaryDirectory",
+                   "Directory.systemTemp"):
             if fn in body:
                 offenders.append(f"{dart.name}:{fn}")
     check(
-        "portable: no direct path_provider dir calls outside app_data.dart",
+        "portable: no direct path_provider/systemTemp dir calls outside app_data.dart",
         not offenders,
         f"offenders={offenders}",
     )
@@ -723,6 +724,14 @@ def audit_portable():
         and "SmartScreen" in read(ROOT / "desktop/PORTABLE_README.txt"),
     )
     main_dart = read(ROOT / "apps/mobile/lib/main.dart")
+    support = read(ROOT / "apps/mobile/lib/core/support.dart")
+    check(
+        "support email is admin@lnjianlong.com (not old 879879)",
+        "admin@lnjianlong.com" in support and "879879" not in support
+        and "879879" not in read(ROOT / "PRIVACY.md")
+        and "879879" not in read(ROOT / "desktop/PORTABLE_README.txt")
+        and "879879" not in read(ROOT / "desktop/WINDOWS_README.txt"),
+    )
     check(
         "portable: main.dart inits AppData before reading prefs",
         "await AppData.init();" in main_dart

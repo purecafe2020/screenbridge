@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'app_data.dart';
 import 'hls_playlist.dart';
 import 'hls_recorder.dart' show StreamSourceException;
 import 'ts_demuxer.dart';
@@ -131,7 +132,7 @@ class LiveClipBuffer {
     _running = true;
     lastError = null;
     _client = http.Client();
-    _dir = await Directory.systemTemp.createTemp('screenbridge_clip_');
+    _dir = await AppData.createTemp('screenbridge_clip_');
     unawaited(_loop(playlistUrl, headers));
   }
 
@@ -266,8 +267,7 @@ class LiveClipBuffer {
     final start = selectClipWindowStart(durations, targetSec);
     final actual = clipWindowSeconds(durations, start);
     final ext = _isFmp4 ? 'mp4' : 'ts';
-    final out = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+    final out = await AppData.tempFile(
       'sb_clip_${DateTime.now().millisecondsSinceEpoch}.$ext',
     );
     final videoBuilder = BytesBuilder();

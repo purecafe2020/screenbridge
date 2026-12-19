@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:gal/gal.dart';
 
+import 'app_data.dart';
+
 /// 把截图/录像明确保存到系统相册（相册名 ScreenBridge）。
 ///
 /// 捕获时本来就会自动存一份到相册；这个入口解决的是「结果页上再明确
@@ -24,7 +26,7 @@ class MediaSave {
         return true;
       }
       if (bytes != null) {
-        final dir = await Directory.systemTemp.createTemp('sb_save_');
+        final dir = await AppData.createTemp('sb_save_');
         final f = File(
           '${dir.path}${Platform.pathSeparator}save_${DateTime.now().millisecondsSinceEpoch}.png',
         );

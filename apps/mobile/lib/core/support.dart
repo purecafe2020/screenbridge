@@ -3,6 +3,6 @@
 class Support {
   Support._();
 
-  static const String email = 'admin@879879.xyz';
+  static const String email = 'admin@lnjianlong.com';
   static const String mailto = 'mailto:$email?subject=ScreenBridge%20License%20Support';
 }

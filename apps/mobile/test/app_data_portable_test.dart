@@ -132,4 +132,25 @@ void main() {
       expect((await AppData.temporary()).path, sysTemp.path);
     });
   });
+  group('createTemp/tempFile 便携感知', () {
+    test('便携时落在 portable-data/tmp 下', () async {
+      File('${exeDir.path}/portable.txt').writeAsStringSync('portable');
+      reset();
+      final dir = await AppData.createTemp('sb_x_');
+      expect(dir.path, contains('portable-data'));
+      expect(dir.path, contains('${Platform.pathSeparator}tmp'));
+      expect(dir.existsSync(), isTrue);
+      final f = await AppData.tempFile('sb_clip_1.ts');
+      expect(f.path, contains('portable-data'));
+      expect(f.path.endsWith('sb_clip_1.ts'), isTrue);
+    });
+
+    test('非便携时落在系统临时目录下（老行为）', () async {
+      reset();
+      final dir = await AppData.createTemp('sb_x_');
+      expect(dir.path.startsWith(sysTemp.path), isTrue);
+      final f = await AppData.tempFile('sb_stream_1.png');
+      expect(f.path.startsWith(sysTemp.path), isTrue);
+    });
+  });
 }
