@@ -20,6 +20,7 @@ import '../core/license.dart';
 import '../core/live_clip.dart';
 import '../core/magnet_client.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
+import '../core/media_cache.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
 import '../core/parse_diagnostics.dart';
@@ -196,9 +197,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   int? _attemptInFlightGen;
   String _lastSelectUrl = '';
   DateTime? _lastSelectAt;
-  // 最近播放恢复去重：连点/页面重建 postFrame 重复触发时
-  // 只恢复一次，防 recent-restore 连发播错/打断加载。
-  bool _recentRestoreInFlight = false;
+  // 最近播放恢复代次：新点击作废旧恢复（旧重解析迟到
+  // 不得抢播）；同条目 3 秒内连点去重。
+  int _recentGen = 0;
   String _lastRecentKey = '';
   DateTime? _lastRecentAt;
   bool _positionAdvanced = false;
@@ -883,39 +884,64 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 地址栏，再播当时那一集并带断点。旧记录无快照/原始
   /// 链接时退回单条播放（直链过期则无从重解析，如实失败）。
   Future<void> _openRecentEntry(PlayHistoryEntry e) async {
-    // 去重：恢复进行中或同条目 3 秒内重复触发（连点/
-    // postFrame 重发）只执行一次，防 recent-restore 连发。
+    // 同条目 3 秒内连点去重；点不同条目不被在途恢复
+    // 挡住——新点击作废旧恢复，旧重解析迟到不抢播。
     final key = '${e.sourceUrl}|${e.url}|${e.name}';
     final now = DateTime.now();
-    if (_recentRestoreInFlight ||
-        (key == _lastRecentKey &&
-            _lastRecentAt != null &&
-            now.difference(_lastRecentAt!) < const Duration(seconds: 3))) {
+    if (key == _lastRecentKey &&
+        _lastRecentAt != null &&
+        now.difference(_lastRecentAt!) < const Duration(seconds: 3)) {
       _diag.log('recent-restore-ignored', 'name=${e.name}');
       return;
     }
-    _recentRestoreInFlight = true;
     _lastRecentKey = key;
     _lastRecentAt = now;
-    try {
-      await _openRecentEntryOnce(e);
-    } finally {
-      _recentRestoreInFlight = false;
-    }
+    final gen = ++_recentGen;
+    _parseGen++; // 作废在途解析，旧结果不覆盖本次恢复
+    _selectGen++; // 作废在途选台
+    // 立即停旧画面并明示状态：重解析慢时旧内容继续播
+    // 会让用户以为点了 A 却在播 B（串台观感）。
+    _recordHistory();
+    unawaited(_player?.stop() ?? Future<void>.value());
+    setState(() {
+      _playing = false;
+      _isPlaying = false;
+      _selected = null;
+      _stage = PlaybackStage.parsing;
+      _status = S.tr('正在恢复「{name}」…', {'name': e.name});
+      if (e.sourceUrl.isNotEmpty) _urlCtrl.text = e.sourceUrl;
+    });
+    await _openRecentEntryOnce(e, gen);
   }
 
-  Future<void> _openRecentEntryOnce(PlayHistoryEntry e) async {
+  Future<void> _openRecentEntryOnce(PlayHistoryEntry e, int gen) async {
+    bool stale() => gen != _recentGen || !mounted;
+    // 已缓存离线文件优先：断网也能播，不走重解析。
+    final cachedPath = await MediaCache.localPathFor(cacheKeyFor(
+        sourceUrl: e.sourceUrl, name: e.name, url: e.url));
+    if (stale()) return;
+    if (cachedPath != null) {
+      _diag.log('recent-restore', 'offline-cache name=${e.name}');
+      await _selectChannel(
+        StreamChannel(name: e.name, url: cachedPath, group: S.tr('离线缓存')),
+        startPosition:
+            e.positionSec > 0 ? Duration(seconds: e.positionSec) : null,
+      );
+      return;
+    }
     // 签名直链过期：先按原始链接重解析拿新直链，按快照
-    // 下标定位原集；重解析失败退回快照如实尝试。
+    // 下标定位原集；重解析失败/定位不到退回快照如实尝试，
+    // 绝不播重解析列表的第一条冒充（点 A 出 B）。
     if (shouldReResolveRecent(e, DateTime.now().millisecondsSinceEpoch)) {
       try {
         final resolver = StreamResolvers.detect(e.sourceUrl);
         if (resolver != null) {
           final resolved = await ResolvedStreamCache.instance
               .dedupe(e.sourceUrl, () => resolver.resolve(e.sourceUrl));
+          if (stale()) return;
           final fresh = resolved.channels;
           final target = matchReResolvedChannel(fresh, e);
-          if (mounted && target != null) {
+          if (target != null) {
             setState(() {
               _channels = fresh;
               _currentSourceUrl = e.sourceUrl;
@@ -931,11 +957,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                     e.positionSec > 0 ? Duration(seconds: e.positionSec) : null);
             return;
           }
+          _diag.log('recent-re-resolve-unmatched', 'name=${e.name}');
         }
       } catch (err) {
+        if (stale()) return;
         _diag.log('recent-re-resolve-failed', '$err');
       }
     }
+    if (stale()) return;
     final restored = e.channels.isNotEmpty
         ? e.channels
         : [
@@ -950,8 +979,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               durationSec: e.durationSec,
             )
           ];
-    final target = matchRestoredChannel(restored, e.url, e.name) ??
-        restored.first;
+    final matched = matchRestoredChannel(restored, e.url, e.name);
+    // 快照里找不到原集（url+name 都对不上）就播条目本身，
+    // 不播快照第一条冒充。
+    final target = (matched != null &&
+            (matched.url == e.url || matched.name == e.name))
+        ? matched
+        : StreamChannel(
+            name: e.name,
+            url: e.url,
+            logo: e.logo,
+            headers: e.headers,
+            audioUrl: e.audioUrl,
+            audioHeaders: e.audioHeaders,
+            fallbackUrl: e.fallbackUrl,
+            durationSec: e.durationSec,
+          );
     setState(() {
       _channels = restored;
       _currentSourceUrl = e.sourceUrl;
@@ -3105,7 +3148,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   /// 解析结果整文件下载：直链文件直接完整下载到本机（不截图不录屏）；
   /// HLS 播放列表不是文件，如实引导走录像（同一条完整保存管线）。
-  Future<void> _downloadChannel(StreamChannel c) async {
+  Future<void> _downloadChannel(StreamChannel c, {bool toCache = false}) async {
     if (c.isPending) {
       _toast(S.tr('先点选播放解析这一集，再下载'));
       return;
@@ -3220,7 +3263,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ),
     );
     try {
-      final dir = await StreamDownloader.downloadDir();
+      final dir = toCache
+          ? await MediaCache.cacheDir()
+          : await StreamDownloader.downloadDir();
       final file = c.hasSeparateAudio &&
               !StreamDownloader.isPlaylistUrl(c.url)
           ? await StreamDownloader.downloadMergedPair(
@@ -3267,7 +3312,18 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       await DownloadQuota.record(await file.length());
       final partialNote = formatPartialDeliveryNote(hlsRecorder.stats,
           diagnostic: hlsRecorder.lastFailureDiagnostic);
-      await _finishDownload(file, partialNote: partialNote);
+      if (toCache) {
+        await MediaCache.register(
+          key: cacheKeyFor(
+              sourceUrl: _currentSourceUrl, name: c.name, url: c.url),
+          name: c.name,
+          file: file,
+          sourceUrl: _currentSourceUrl,
+        );
+        _toast(S.tr('已缓存到离线文件夹，断网也能播：{p}', {'p': file.path}));
+      } else {
+        await _finishDownload(file, partialNote: partialNote);
+      }
       if (!mounted) return;
       // 下载完直接进结果态：可继续全屏/分享/剪辑，用的是原始文件
       Uint8List? thumb;
@@ -3282,7 +3338,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _previewIsVideo = true;
         if (thumb != null) _previewBytes = thumb;
         _mediaState = _MediaState.result;
-        _status = partialNote.isEmpty
+        _status = toCache
+            ? S.tr('缓存完成，断网也能播')
+            : partialNote.isEmpty
             ? S.tr('下载完成')
             : S.tr(
                 '下载部分完成：{note}（文件：{p}）', {'note': partialNote, 'p': file.path});
@@ -4368,6 +4426,24 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  icon: Icon(
+                      MediaCache.isCached(cacheKeyFor(
+                              sourceUrl: _currentSourceUrl,
+                              name: c.name,
+                              url: c.url))
+                          ? Icons.offline_pin
+                          : Icons.download_for_offline_outlined,
+                      size: 20),
+                  tooltip: S.tr('缓存离线看'),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 36, height: 36),
+                  onPressed: (_recording || _downloading)
+                      ? null
+                      : () => _downloadChannel(c, toCache: true),
+                ),
+                IconButton(
                   icon: const Icon(Icons.download_outlined, size: 20),
                   tooltip: S.tr('下载文件'),
                   visualDensity: VisualDensity.compact,
@@ -4747,6 +4823,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!compact && MediaCache.items.isNotEmpty) _buildCacheRow(),
         if (!compact && PlayHistory.items.isNotEmpty) _buildRecentRow(),
         if (fill) Expanded(child: body) else body,
       ],
@@ -4788,6 +4865,81 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         visualDensity: VisualDensity.compact,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+  }
+
+
+  /// 离线缓存：点条目直接播本地文件（断网可用），× 删除缓存。
+  Widget _buildCacheRow() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
+      child: SizedBox(
+        height: 32,
+        child: Row(
+          children: [
+            Tooltip(
+              message: S.tr('离线缓存'),
+              child: Icon(Icons.offline_pin,
+                  size: 16, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: 4),
+            Text('${MediaCache.items.length}',
+                style: Theme.of(context).textTheme.labelSmall),
+            const SizedBox(width: 6),
+            Expanded(
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: MediaCache.items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final e = MediaCache.items[i];
+                  Future<void> remove() async {
+                    await MediaCache.remove(e.key);
+                    if (mounted) setState(() {});
+                  }
+
+                  return InkWell(
+                    onTap: () async {
+                      final path = await MediaCache.localPathFor(e.key);
+                      if (path == null) {
+                        _toast(S.tr('缓存文件不在了，已从列表移除'));
+                        await remove();
+                        return;
+                      }
+                      _recentGen++;
+                      await _selectChannel(StreamChannel(
+                          name: e.name,
+                          url: path,
+                          group: S.tr('离线缓存')));
+                    },
+                    onLongPress: remove,
+                    onSecondaryTap: remove,
+                    child: Chip(
+                      avatar: const Icon(Icons.offline_pin, size: 14),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 110),
+                        child: Text(e.name,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall),
+                      ),
+                      deleteIcon: const Icon(Icons.close, size: 14),
+                      deleteIconColor: scheme.onSurfaceVariant,
+                      onDeleted: remove,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize:
+                          MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

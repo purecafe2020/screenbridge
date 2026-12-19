@@ -13,6 +13,7 @@ import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/live_push.dart';
+import 'core/media_cache.dart';
 import 'core/parse_backend.dart';
 import 'core/playback_probe.dart';
 import 'core/play_history.dart';
@@ -75,6 +76,7 @@ Future<void> main(List<String> args) async {
   await Updater.loadCustomDir(); // 加载更新包自定义保存位置
   await BgPlayPrefs.load(); // 加载熄屏播放开关偏好
   await PlayHistory.load(); // 加载断点续播/最近播放
+  await MediaCache.load(); // 加载离线缓存文件夹与索引
   await initBackgroundAudio(); // 熄屏/后台播放媒体会话（仅 Android）
   unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 

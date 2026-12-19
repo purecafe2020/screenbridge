@@ -244,7 +244,10 @@ bool shouldReResolveRecent(PlayHistoryEntry e, int nowMs) {
 
 /// 重解析后定位原来那一集（纯函数）：先按快照下标
 /// （同名多集时名字匹配会跳回第一集，下标才准），
-/// 下标处名字对不上再退回名字匹配。
+/// 下标处名字对不上再退回名字匹配。名字也对不上返回
+/// null——绝不退回第一条：条目的 sourceUrl 若与内容
+/// 对不上（如旧记录串了），播第一条就是点 A 出 B 的
+/// 串台；返回 null 让上层退回快照直链如实尝试。
 StreamChannel? matchReResolvedChannel(
     List<StreamChannel> fresh, PlayHistoryEntry e) {
   if (fresh.isEmpty) return null;
@@ -255,5 +258,8 @@ StreamChannel? matchReResolvedChannel(
       return fresh[snapIdx];
     }
   }
-  return matchRestoredChannel(fresh, '', e.name);
+  for (final c in fresh) {
+    if (c.name == e.name) return c;
+  }
+  return null;
 }

@@ -13,6 +13,7 @@ import '../core/parse_backend.dart';
 import '../core/playback_probe.dart' show ManualProxy;
 import '../core/self_host.dart';
 import '../core/web_page.dart';
+import '../core/media_cache.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/growth.dart';
@@ -245,6 +246,44 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+
+
+  /// 离线缓存文件夹：Windows 选文件夹 / 恢复默认。
+  Future<void> _enterCacheDir() async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(S.tr('离线缓存文件夹')),
+        children: [
+          if (Platform.isWindows)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'pick'),
+              child: Text(S.tr('选择文件夹…')),
+            ),
+          if (MediaCache.isCustomDir)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'reset'),
+              child: Text(S.tr('恢复默认位置')),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('取消')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'pick') {
+      final path = await Updater.pickDirectoryWindows();
+      if (path != null && path.isNotEmpty) {
+        await MediaCache.setCustomDir(path);
+        if (mounted) setState(() {});
+      }
+    } else if (action == 'reset') {
+      await MediaCache.useDefaultDir();
+      if (mounted) setState(() {});
+    }
   }
 
   /// 保存位置：注册版可授权自定义文件夹，免费版固定相册。
@@ -703,6 +742,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? const Icon(Icons.chevron_right)
                   : const Icon(Icons.lock_outline, size: 18),
               onTap: _enterSaveLocation,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 离线缓存文件夹：用户指定，缓存文件断网可播
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.offline_pin_outlined),
+              title: Text(S.tr('离线缓存文件夹')),
+              subtitle: FutureBuilder<String>(
+                future: MediaCache.cacheDirPath(),
+                builder: (_, snap) => Text(S.tr(
+                    '当前：{p}（{n} 个文件，约 {gb} GB）', {
+                  'p': snap.data ?? '…',
+                  'n': '${MediaCache.items.length}',
+                  'gb': (MediaCache.totalBytes / 1073741824)
+                      .toStringAsFixed(2),
+                })),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _enterCacheDir,
             ),
           ),
           const SizedBox(height: 16),
