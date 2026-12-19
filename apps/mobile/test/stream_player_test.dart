@@ -511,4 +511,16 @@ void main() {
       expect(d, contains('proxy=registry:127.0.0.1'));
     });
   });
+  group('externalAudioTrackIds 切源清外挂轨', () {
+    test('uri/external-audio 轨摘除，内部轨保留', () {
+      expect(
+          externalAudioTrackIds([
+            (id: '1', title: null, uri: false),
+            (id: '2', title: 'external-audio', uri: true),
+            (id: 'auto', title: null, uri: false),
+            (id: '3', title: 'x', uri: true),
+          ]),
+          ['2', '3']);
+    });
+  });
 }

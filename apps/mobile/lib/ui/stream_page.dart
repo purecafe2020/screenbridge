@@ -685,6 +685,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   Future<void> _parse({bool afterYuanbaoLogin = false}) async {
     final gen = ++_parseGen;
+    _selectGen++; // 新解析作废在途选台，旧 open 不得迟到上屏
+    unawaited(_player?.stop() ?? Future<void>.value());
     bool stale() => gen != _parseGen || !mounted;
     // 诊断在入口就清：早期返回（非法地址/DRM 引导/免费
     // 门控）也不能带着上一轮日志误导复制诊断（P1）。
@@ -970,6 +972,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 替换占位（保持列表位置），再播放；失败保留占位可重试。
   Future<void> _resolvePendingChannel(StreamChannel c) async {
     if (_parsing) return;
+    final selectGenAtStart = _selectGen;
+    final parseGenAtStart = _parseGen;
     setState(() {
       _parsing = true;
       _stage = PlaybackStage.parsing;
@@ -1001,6 +1005,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           ];
         }
       });
+      // 解析期间用户已切台/新解析：只更新列表，不抢播。
+      if (_selectGen != selectGenAtStart || _parseGen != parseGenAtStart) {
+        _diag.log('pending-resolve-stale', 'name=${c.name}');
+        return;
+      }
       await _selectChannel(resolved.channels.first);
     } catch (e) {
       if (mounted) {
@@ -1048,6 +1057,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     if (player == null) return;
     final gen = ++_selectGen;
     bool stale() => gen != _selectGen || !mounted;
+    if (!keepRecovery) unawaited(player.stop());
     _watchdogPrevBuffered = Duration.zero;
     _watchdogPrevPct = 0;
     _bannerPrevPosition = Duration.zero;
@@ -1222,7 +1232,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         overrides: overrides,
         isLive: c.effectiveIsLive,
       );
-      await player.play();
+      if (!stale()) await player.play();
       if (_attemptInFlightGen == gen) _attemptInFlightGen = null;
       // 先记诊断再判 stale：被看门狗/切台抢先的尝试也必须
       // 留下形态/耗时/audioOk，不能静默消失（真机降级
