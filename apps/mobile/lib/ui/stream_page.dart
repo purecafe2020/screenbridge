@@ -1057,7 +1057,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     if (player == null) return;
     final gen = ++_selectGen;
     bool stale() => gen != _selectGen || !mounted;
-    if (!keepRecovery) unawaited(player.stop());
+    // await stop：unawaited 的 stop 命令可能迟到落在新
+    // open 之后，停掉新画面/留下旧音轨（串台竞态）。
+    if (!keepRecovery) await player.stop();
     _watchdogPrevBuffered = Duration.zero;
     _watchdogPrevPct = 0;
     _bannerPrevPosition = Duration.zero;
@@ -1242,7 +1244,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           'variant=${player.lastVariant} proxy=${player.lastProxyDescription} '
           'headers=${player.lastHeaderNames} '
           'audioPreset=${player.lastAudioPresetDiagnostic} '
-          'audioAttach=${player.lastAudioAttachDiagnostic} audioOk=$audioOk '
+          'audioAttach=${player.lastAudioAttachDiagnostic} '
+          'audioIdentity=${player.lastAudioIdentityDiagnostic} audioOk=$audioOk '
           'rangeProxy=${player.lastRangeProxyUsed} '
           'stale=${stale()}');
       if (stale()) return;

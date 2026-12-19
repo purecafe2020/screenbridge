@@ -511,6 +511,32 @@ void main() {
       expect(d, contains('proxy=registry:127.0.0.1'));
     });
   });
+  group('track-list 原始轨表外挂轨身份', () {
+    test('只提取 external 音轨，带 filename 身份', () {
+      final tracks = externalAudioTracksFromTrackListJson(
+          '[{"id":1,"type":"video","external":false},'
+          '{"id":1,"type":"audio","external":false,"title":"内部"},'
+          '{"id":2,"type":"audio","external":true,"title":"x",'
+          '"external-filename":"http://127.0.0.1:9/abc-token"},'
+          '{"id":1,"type":"sub","external":true}]');
+      expect(tracks.length, 1);
+      expect(tracks.single.id, '2');
+      expect(tracks.single.filename, 'http://127.0.0.1:9/abc-token');
+    });
+    test('畸形 JSON 返回空不抛错', () {
+      expect(externalAudioTracksFromTrackListJson('nope'), isEmpty);
+      expect(externalAudioTracksFromTrackListJson('{}'), isEmpty);
+    });
+    test('filename 身份：精确/路径尾段认，空与异址不认', () {
+      expect(externalFilenameMatches('http://a/x', 'http://a/x'), isTrue);
+      expect(
+          externalFilenameMatches(
+              'http://127.0.0.1:1/tok12345', 'http://127.0.0.1:2/tok12345'),
+          isTrue);
+      expect(externalFilenameMatches('', 'http://a/x'), isFalse);
+      expect(externalFilenameMatches('http://a/y', 'http://a/x'), isFalse);
+    });
+  });
   group('externalAudioTrackIds 切源清外挂轨', () {
     test('uri/external-audio 轨摘除，内部轨保留', () {
       expect(

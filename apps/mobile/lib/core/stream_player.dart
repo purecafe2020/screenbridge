@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -143,6 +144,10 @@ class StreamPlayer {
   /// UI 必须呈现，不能只报「声音轨加载失败」。
   String lastAudioAttachDiagnostic = '';
 
+  /// 音轨身份诊断（代次/期望外挂轨是否命中/清掉的旧轨 id，
+  /// 不含地址）：串台复现时据此判定声音到底是谁的。
+  String lastAudioIdentityDiagnostic = '';
+
   /// 打开一个流地址并开始播放。master playlist 由 libmpv 自己选码率。
   /// [headers] 透传给 libmpv（如 B 站 CDN 要求的 Referer 防盗链头）。
   ///
@@ -200,8 +205,14 @@ class StreamPlayer {
     final gen = ++_openGen;
     _recentLogs.clear(); // 日志环按 open 清空：诊断不串上一频道
     lastVariant = variant;
+    // 切源第一步先摘旧外挂轨+aid 复位：旧轨若留到新文件
+    // 加载后，mpv 自动选轨可能优先选它（画面 A 声音 B）。
+    await _clearExternalAudioTracks();
+    if (gen != _openGen) return false;
     final egressProxy = await _applyNetworkProperties(url, variant);
+    if (gen != _openGen) return false;
     await _applyTlsProperties(tlsVerify);
+    if (gen != _openGen) return false;
     final merged = mergePlaybackHeaders(headers, audioHeaders);
     // User-Agent / Referer 必须走 mpv 专用属性：塞进
     // http-header-fields 会与 mpv 自己发的那份重复，抖音 CDN /
@@ -224,10 +235,12 @@ class StreamPlayer {
       ...split.rest.keys,
     ];
     await _applyHeaderProperties(split);
+    if (gen != _openGen) return false;
     await _applyDemuxerProperties(url, audioUrl, overrides);
     await _applyPlaylistAndCacheProperties(url, audioUrl, overrides);
     await _applyLiveProperties(request);
     await _applyHwdecProperties(overrides);
+    if (gen != _openGen) return false;
     // 外挂音轨优先走 open 前预置 audio-files：mpv 在加载
     // 画面文件时一并挂音轨，避开 audio-add 命令时机问题
     // （画面未加载完发命令被拒，media_kit command
@@ -260,32 +273,30 @@ class StreamPlayer {
       playAudioUrl = await BoundedRangeProxy.instance
           .register(audioUrl, proxyHeaders, proxyUrl: egressProxy, role: 'audio');
     }
-    _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
+    final preset = await _applyAudioFilesProperty(playAudioUrl);
     // 代次守卫：属性/代理注册期间用户已切台，旧 open 不得
-    // 再把旧地址塞给播放器覆盖新频道。
+    // 再把旧地址塞给播放器覆盖新频道；预置结果按代次记，
+    // 不写共享字段被新代次误读。
     if (gen != _openGen) return false;
     await player.open(
         Media(playUrl, httpHeaders: split.rest.isEmpty ? null : split.rest));
     lastAudioAttachDiagnostic = '';
     if (playAudioUrl.isEmpty) {
-      // 合一流：清掉上一频道外挂音轨残留并复位 aid，
-      // 延迟再扫一次（旧 audio-add 命令可能迟到落地）。
-      await _clearExternalAudioTracks();
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 800),
-          () async {
-        if (gen == _openGen &&
-            (_lastOpenRequest?.audioUrl.isEmpty ?? true)) {
-          await _clearExternalAudioTracks();
-        }
-      }));
-      return true;
+      // 合一流守卫：新文件加载期间旧外挂轨可能迟到出现
+      // （audio-files 预置轨标题不是 external-audio，旧清
+      // 轨逻辑认不出它）。3 秒内反复按 mpv 原始轨表摘除
+      // 全部 external 音轨并 aid=auto，直到确认为空。
+      final removed = await _guardMuxedAudio(gen);
+      lastAudioIdentityDiagnostic =
+          'gen=$gen muxed externalRemoved=${removed.join(',')}';
+      return gen == _openGen;
     }
     // 画面先播起来再挂音轨：挂载验证最长数秒，不能让画面
     // 等声音（合流黑屏缓冲的体感来源之一）。
     try {
       await player.play();
     } catch (_) {}
-    final ok = await _attachExternalAudio(playAudioUrl, gen);
+    final ok = await _attachExternalAudio(playAudioUrl, gen, preset: preset);
     if (!ok && gen == _openGen) {
       // 音轨挂不上也不能把画面卡住：确保画面继续播，UI 如实提示无声。
       try {
@@ -474,14 +485,6 @@ class StreamPlayer {
     }
   }
 
-  bool _audioFilePreset = false;
-
-  /// audio-files 表里当前是否有本播放器预置的音轨。
-  /// 无外挂音轨时只有此前预置过才需要 clr 清表；从未
-  /// 预置却每次 open 都发 change-list clr，是与成功路径
-  /// （preset ok 出画）不同的多余命令，失败诊断恒为
-  /// cleared（2026-12-16 真机对照），一并去掉。
-  bool _audioFilesPresetActive = false;
 
   /// audio-file 预置写入/回读诊断（复制诊断用，不含完整地址）。
   String lastAudioPresetDiagnostic = '';
@@ -505,11 +508,10 @@ class StreamPlayer {
     final platform = player.platform;
     if (platform is! NativePlayer) return false;
     final u = audioUrl.trim();
-    if (u.isEmpty && !_audioFilesPresetActive) {
-      // 表本来就是空的：不发 clr，形态与从未预置一致。
-      lastAudioPresetDiagnostic = 'audio-files none';
-      return false;
-    }
+    // 每次 open 无条件 clr：_audioFilesPresetActive 是本地
+    // 记账，上一代次迟到写入/恢复重开都可能让它与 mpv
+    // 表不一致；表里残留旧地址会在新文件加载时被 mpv
+    // 重新挂上，正是串台来源之一。clr 无副作用。
     try {
       // 用 change-list 命令清表 + append 原始地址。mpv 手册
       // List Options：列表选项运行时用 change-list 改，
@@ -528,11 +530,9 @@ class StreamPlayer {
         await platform.command(cmd);
       }
       if (u.isEmpty) {
-        _audioFilesPresetActive = false;
         lastAudioPresetDiagnostic = 'audio-files cleared';
         return false;
       }
-      _audioFilesPresetActive = true;
       // 回读验证预置真的写进去了（写失败被 catch 吞掉时
       // 不能假装预置成功，须落到 audio-add 阶梯）。
       try {
@@ -563,25 +563,83 @@ class StreamPlayer {
   /// 2. 旧等待条件同样被占位轨秒满足，audio-add 在文件
   ///    加载完成前发出，mpv 可能丢弃。必须等真实画面轨/
   ///    时长/位置出现再挂。
-  /// 摘掉全部外挂音轨并 aid 复位 auto（内部轨自动选中）。
-  Future<void> _clearExternalAudioTracks() async {
+  /// mpv 原始轨表（track-list JSON）：media_kit 的 Tracks
+  /// 解析丢弃 external/external-filename，预置音轨在它眼里
+  /// 与内部轨无异——旧清轨只认标题 external-audio，预置
+  /// 挂上的旧声音因此清不掉（2026-12-19 B站画面配外来
+  /// 声音）。身份判定必须读原始轨表。
+  Future<List<ExternalAudioTrackInfo>> _externalAudioTracks() async {
     final platform = player.platform;
-    if (platform is! NativePlayer) return;
+    if (platform is! NativePlayer) return const [];
     try {
-      final ids = externalAudioTrackIds(player.state.tracks.audio
-          .map((t) => (id: t.id, title: t.title, uri: t.uri)));
-      for (final id in ids) {
+      final json = await platform.getProperty('track-list');
+      final fromJson = externalAudioTracksFromTrackListJson(json);
+      if (fromJson.isNotEmpty) return fromJson;
+    } catch (_) {}
+    // 原始轨表读不到时退回标题判定（audio-add 轨）。
+    return [
+      for (final t in player.state.tracks.audio)
+        if (t.title != null && t.title!.startsWith('external-audio'))
+          ExternalAudioTrackInfo(id: t.id, title: t.title, filename: ''),
+    ];
+  }
+
+  /// 摘掉全部外挂音轨并 aid 复位 auto（内部轨自动选中）。
+  /// 返回摘掉的轨 id（诊断用）。[keepFilename] 非空时保留
+  /// 该地址的外挂轨（本代次期望音轨），只摘别人的。
+  Future<List<String>> _clearExternalAudioTracks(
+      {String keepFilename = ''}) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return const [];
+    final removed = <String>[];
+    try {
+      for (final t in await _externalAudioTracks()) {
+        if (keepFilename.isNotEmpty &&
+            externalFilenameMatches(t.filename, keepFilename)) {
+          continue;
+        }
         try {
-          await platform.command(['audio-remove', id]);
+          await platform.command(['audio-remove', t.id]);
+          removed.add(t.id);
         } catch (_) {}
       }
       await platform.setProperty('aid', 'auto');
     } catch (_) {}
+    return removed;
   }
 
-  Future<bool> _attachExternalAudio(String audioUrl, int gen) async {
-    bool audioPresent() =>
-        hasRealTrackId(player.state.tracks.audio.map((t) => t.id));
+  /// 合一流守卫：文件加载窗口内反复摘外挂轨，直到轨表
+  /// 确认无 external 音轨或超时。旧 audio-add/audio-files
+  /// 迟到落地都在这个窗口内被截住。
+  Future<List<String>> _guardMuxedAudio(int gen) async {
+    final removed = <String>[];
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (true) {
+      if (gen != _openGen) break;
+      removed.addAll(await _clearExternalAudioTracks());
+      final left = await _externalAudioTracks();
+      if (left.isEmpty) break;
+      if (DateTime.now().isAfter(deadline)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return removed;
+  }
+
+  Future<bool> _attachExternalAudio(String audioUrl, int gen,
+      {bool preset = false}) async {
+    // 成功只认本代次期望音轨：轨表里有任意真实音轨不算
+    // （那可能是上一频道的残留，正是串台形态）。预置轨
+    // 按 external-filename 认地址，audio-add 轨按本代次
+    // 唯一标题认。
+    Future<bool> audioPresent() async {
+      for (final t in await _externalAudioTracks()) {
+        if (externalFilenameMatches(t.filename, audioUrl) ||
+            t.title == 'external-audio-$gen') {
+          return true;
+        }
+      }
+      return false;
+    }
     bool videoLoaded() =>
         hasRealTrackId(player.state.tracks.video.map((t) => t.id)) ||
         player.state.duration > Duration.zero ||
@@ -589,18 +647,19 @@ class StreamPlayer {
     // audio-files 预置成功时音轨随画面一并加载：先等真实
     // 音轨出现（与画面加载同一窗口），出现即成功，不再发
     // audio-add 命令；没出现才落到下面的命令阶梯。
-    if (_audioFilePreset) {
+    if (preset) {
       final presetDeadline = DateTime.now().add(const Duration(seconds: 8));
       while (DateTime.now().isBefore(presetDeadline)) {
         if (gen != _openGen) return false;
-        if (audioPresent()) {
+        if (await audioPresent()) {
+          await _clearExternalAudioTracks(keepFilename: audioUrl);
           lastAudioAttachDiagnostic = '';
           return true;
         }
         if (videoLoaded()) break;
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
-      if (audioPresent()) {
+      if (await audioPresent()) {
         lastAudioAttachDiagnostic = '';
         return true;
       }
@@ -640,40 +699,53 @@ class StreamPlayer {
       );
       return false;
     }
+    // 挂载前先摘别人的外挂轨：残留轨在场时 aid 可能仍指
+    // 着它，新轨挂上也不出声/串声。
+    final foreign = await _clearExternalAudioTracks(keepFilename: audioUrl);
+    lastAudioIdentityDiagnostic =
+        'gen=$gen pair foreignRemoved=${foreign.join(',')}';
     var rejected = false;
     for (var attempt = 0; attempt < 3; attempt++) {
       if (gen != _openGen) return false;
-      if (audioPresent()) {
+      if (await audioPresent()) {
         lastAudioAttachDiagnostic = '';
         return true;
       }
       try {
         await player.setAudioTrack(
-          AudioTrack.uri(audioUrl, title: 'external-audio'),
+          AudioTrack.uri(audioUrl, title: 'external-audio-$gen'),
         );
       } catch (_) {
         rejected = true;
         // mpv 拒绝时下面轨列表验证会判失败，走重试/如实返回
       }
       if (gen != _openGen) {
-        // audio-add 迟到落地到新频道文件上：新频道是合一流
-        // 时立刻摘掉，防旧声音串台。
-        if (_lastOpenRequest?.audioUrl.isEmpty ?? true) {
-          await _clearExternalAudioTracks();
+        // audio-add 迟到落地到新频道文件上：只摘本代次这条
+        // （按唯一标题），不误伤新代次自己的音轨；新代次
+        // 合一流守卫/期望轨校验还会再兜一层。
+        final platform = player.platform;
+        if (platform is NativePlayer) {
+          for (final t in await _externalAudioTracks()) {
+            if (t.title == 'external-audio-$gen') {
+              try {
+                await platform.command(['audio-remove', t.id]);
+              } catch (_) {}
+            }
+          }
         }
         return false;
       }
       final deadline = DateTime.now().add(const Duration(seconds: 4));
       while (DateTime.now().isBefore(deadline)) {
         if (gen != _openGen) return false;
-        if (audioPresent()) {
+        if (await audioPresent()) {
           lastAudioAttachDiagnostic = '';
           return true;
         }
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
-    final ok = audioPresent();
+    final ok = await audioPresent();
     lastAudioAttachDiagnostic = ok
         ? ''
         : formatAudioAttachDiagnostic(
@@ -693,6 +765,11 @@ class StreamPlayer {
     _userPaused = true;
     try {
       await player.stop();
+    } catch (_) {}
+    // 清 audio-files 表：否则下一次 loadfile（恢复/备选）
+    // 会把上一频道外挂地址重新挂上。
+    try {
+      await _applyAudioFilesProperty('');
     } catch (_) {}
   }
 
@@ -1431,6 +1508,54 @@ List<String> externalAudioTrackIds(
           t.id != 'no')
         t.id,
   ];
+}
+
+/// 原始轨表里的外挂音轨身份（纯数据）。
+class ExternalAudioTrackInfo {
+  const ExternalAudioTrackInfo(
+      {required this.id, this.title, required this.filename});
+  final String id;
+  final String? title;
+  final String filename;
+}
+
+/// 从 mpv track-list JSON 提取 external 音轨（纯函数）。
+/// media_kit Tracks 丢弃 external 标记，只能读原始表：
+/// type=audio 且 external=true 的条目，带 external-filename
+/// 作身份。JSON 畸形/非数组返回空，不抛错。
+List<ExternalAudioTrackInfo> externalAudioTracksFromTrackListJson(
+    String json) {
+  try {
+    final decoded = jsonDecode(json);
+    if (decoded is! List) return const [];
+    return [
+      for (final e in decoded)
+        if (e is Map &&
+            e['type'] == 'audio' &&
+            e['external'] == true &&
+            e['id'] != null)
+          ExternalAudioTrackInfo(
+            id: '${e['id']}',
+            title: e['title']?.toString(),
+            filename: e['external-filename']?.toString() ?? '',
+          ),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// external-filename 是否就是期望地址（纯函数）：mpv 可能
+/// 对地址做轻微规范化，精确相等或路径尾段（代理 token）
+/// 相同即认；空文件名不认（身份不明不能当成功证据）。
+bool externalFilenameMatches(String filename, String expected) {
+  final f = filename.trim();
+  final e = expected.trim();
+  if (f.isEmpty || e.isEmpty) return false;
+  if (f == e) return true;
+  final fp = Uri.tryParse(f)?.path ?? '';
+  final ep = Uri.tryParse(e)?.path ?? '';
+  return ep.length > 8 && fp == ep;
 }
 
 bool isExternalAudioError(String error) {
