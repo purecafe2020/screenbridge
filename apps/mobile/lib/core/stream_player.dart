@@ -254,11 +254,11 @@ class StreamPlayer {
         (audioUrl.isNotEmpty && viaProxy(audioUrl));
     if (viaProxy(url)) {
       playUrl = await BoundedRangeProxy.instance
-          .register(url, proxyHeaders, proxyUrl: egressProxy);
+          .register(url, proxyHeaders, proxyUrl: egressProxy, role: 'video');
     }
     if (audioUrl.isNotEmpty && viaProxy(audioUrl)) {
       playAudioUrl = await BoundedRangeProxy.instance
-          .register(audioUrl, proxyHeaders, proxyUrl: egressProxy);
+          .register(audioUrl, proxyHeaders, proxyUrl: egressProxy, role: 'audio');
     }
     _audioFilePreset = await _applyAudioFilesProperty(playAudioUrl);
     // 代次守卫：属性/代理注册期间用户已切台，旧 open 不得

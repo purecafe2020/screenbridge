@@ -205,7 +205,7 @@ void main() {
       // 403 重试参数形态 + 错位丢弃重拉 + 空块重拉，
       // 其余 7 块直达：req=13，206 共 12 次
       expect(proxy.diagnosticsSnapshot(), [
-        'range-proxy#1 host=127.0.0.1 req=13 status={206:12,403:1} '
+        'range-proxy#1 role=video host=127.0.0.1 req=13 status={206:12,403:1} '
             'retry=1 cont=0 empty=1 misalign=1 cursor=10000 '
             'sent=10000 lastErr=none'
       ]);
@@ -223,7 +223,7 @@ void main() {
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
       expect(bytes, data);
       expect(proxy.diagnosticsSnapshot(), [
-        'range-proxy#1 host=127.0.0.1 req=11 status={206:11} '
+        'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=1 empty=0 misalign=0 cursor=10000 '
             'sent=10000 lastErr=none'
       ]);
@@ -234,7 +234,7 @@ void main() {
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=5500-');
       expect(bytes, data.sublist(5500));
       expect(proxy.diagnosticsSnapshot(), [
-        'range-proxy#1 host=127.0.0.1 req=6 status={206:5,416:1} '
+        'range-proxy#1 role=video host=127.0.0.1 req=6 status={206:5,416:1} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
             'sent=4500 lastErr=none'
       ]);
@@ -245,7 +245,7 @@ void main() {
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
       expect(bytes, data);
       expect(proxy.diagnosticsSnapshot(), [
-        'range-proxy#1 host=127.0.0.1 req=11 status={206:11} '
+        'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=0 empty=0 misalign=1 cursor=10000 '
             'sent=10000 lastErr=none'
       ]);
@@ -257,7 +257,7 @@ void main() {
       expect(bytes, data);
       // 10 块数据 + EOF 处头形态/参数形态各一次 416
       expect(proxy.diagnosticsSnapshot(), [
-        'range-proxy#1 host=127.0.0.1 req=12 status={206:10,416:2} '
+        'range-proxy#1 role=video host=127.0.0.1 req=12 status={206:10,416:2} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
             'sent=10000 lastErr=none'
       ]);
@@ -268,6 +268,36 @@ void main() {
       expect(bytes, data.sublist(9500));
       expect(proxy.diagnosticsSnapshot().single, contains('req=2'));
       expect(proxy.diagnosticsSnapshot().single, contains('sent=500'));
+    });
+
+    test('audio 角色失败诊断带 role/host/status，不含签名', () async {
+      // 上游对一切请求 403：audio-only 轨失败必须能从
+      // snapshot 分清是声音轨、哪个 host、什么状态码。
+      final proxy = BoundedRangeProxy(chunkBytes: 1000, firstChunkBytes: 1000);
+      final dead = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      dead.listen((req) async {
+        req.response.statusCode = 403;
+        await req.response.close();
+      });
+      try {
+        final url = await proxy.register(
+            'http://127.0.0.1:${dead.port}/audio?sig=secret', const {},
+            role: 'audio');
+        final client = HttpClient();
+        final req = await client.getUrl(Uri.parse(url));
+        req.headers.set('Range', 'bytes=0-');
+        final res = await req.close();
+        await res.drain<void>();
+        client.close(force: true);
+        final line = proxy.diagnosticsSnapshot().single;
+        expect(line, contains('role=audio'));
+        expect(line, contains('host=127.0.0.1'));
+        expect(line, contains('403:2')); // 首块同形态重试一次
+        expect(line, contains('lastErr=status-403'));
+        expect(line, isNot(contains('secret')));
+      } finally {
+        await dead.close(force: true);
+      }
     });
 
     test('客户端断开立即收尾，不再逐块拉上游', () async {

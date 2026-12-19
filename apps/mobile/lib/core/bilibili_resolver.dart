@@ -80,6 +80,7 @@ class BilibiliResolver implements StreamResolver {
     // ?p=N 单集路径解析替换。显式 p= 仍只解该集。
     if (biliExplicitPart(url) == null && view.pages.length > 20) {
       final channels = <StreamChannel>[];
+      var firstPartDiagnostics = '';
       try {
         final first = await collectBiliPartChannels(
           title: view.title,
@@ -90,6 +91,7 @@ class BilibiliResolver implements StreamResolver {
           explicitPart: true,
         );
         channels.addAll(first.channels);
+        firstPartDiagnostics = first.diagnostics;
       } catch (_) {
         channels.add(biliPendingChannel(
             title: view.title, bvid: targetBvid, page: view.pages.first));
@@ -115,7 +117,10 @@ class BilibiliResolver implements StreamResolver {
         durationSec: first.durationSec,
         pendingSourceUrl: first.pendingSourceUrl,
       );
-      return ResolvedStream(channels: channels, sourceUrl: url);
+      return ResolvedStream(
+          channels: channels,
+          sourceUrl: url,
+          diagnostics: firstPartDiagnostics);
     }
     // 多 P 部分成功：单集失败跳过并注明，不再一集失败
     // 整单全灭；全部失败才抛错（转交解析服务）。
@@ -128,7 +133,10 @@ class BilibiliResolver implements StreamResolver {
             api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
       explicitPart: biliExplicitPart(url) != null,
     );
-    return ResolvedStream(channels: result.channels, sourceUrl: url);
+    return ResolvedStream(
+        channels: result.channels,
+        sourceUrl: url,
+        diagnostics: result.diagnostics);
   }
 
   /// 手动跟随 b23.tv 跳转（最多 3 跳），返回最终地址；失败返回 null。
@@ -437,12 +445,28 @@ class BiliSegment {
   final List<String> backupUrls;
   final int lengthMs;
   final int sizeBytes;
+
+  /// 本段完整候选链：主地址 + 全部 backup 镜像（去重保序）。
+  /// 探针/备选都必须看整条链，只看主地址会让 backup 成为
+  /// 不可达代码（Earstash 2026-12-18 教训 1：主镜像 403、
+  /// backup 206 时旧逻辑直接失败）。
+  List<String> get candidates {
+    final out = <String>[];
+    for (final u in [url, ...backupUrls]) {
+      if (u.isNotEmpty && !out.contains(u)) out.add(u);
+    }
+    return out;
+  }
 }
 
 /// 一个分集的完整单文件流：全部 durl 分段（按段序）。
 class BiliPlayStream {
-  const BiliPlayStream(this.segments);
+  const BiliPlayStream(this.segments, {this.diagnostics = ''});
   final List<BiliSegment> segments;
+
+  /// 候选链探针诊断（host=status 逐候选，不含签名 URL），
+  /// 供复制诊断定位是哪个镜像被拒。
+  final String diagnostics;
 
   String get firstUrl => segments.first.url;
 }
@@ -513,13 +537,113 @@ BiliPlayStream parseBiliPlayStream(Map<String, dynamic> json) {
 String parseBiliPlayUrl(Map<String, dynamic> json) =>
     parseBiliPlayStream(json).firstUrl;
 
+/// 候选探针：返回 HTTP 状态码，0=不可达/超时。注入以便单测。
+typedef BiliCandidateProbe = Future<int> Function(String url);
+
+/// 一条候选链的探针结果：可达候选排前（保原序）、不可达
+/// 排后作备选；[diagnostic] 逐候选 host=status（不可达记
+/// host=unreachable），绝不含签名 URL/路径。
+class BiliChainProbeResult {
+  const BiliChainProbeResult({
+    required this.ordered,
+    required this.diagnostic,
+    required this.anyReachable,
+  });
+  final List<String> ordered;
+  final String diagnostic;
+  final bool anyReachable;
+}
+
+bool _biliCandidateReachable(int status) =>
+    status == 200 || status == 206 || (status >= 300 && status < 400);
+
+/// 探整条候选链（主地址 + 全部 backup 镜像），并发探、
+/// 逐 host 记诊断（教训 1）。只探主地址时主镜像被本出口
+/// 403、backup 本可播也会整集失败。
+Future<BiliChainProbeResult> probeBiliCandidateChain(
+  List<String> candidates,
+  BiliCandidateProbe probe,
+) async {
+  final statuses = await Future.wait(candidates.map((u) async {
+    try {
+      return await probe(u);
+    } catch (_) {
+      return 0;
+    }
+  }));
+  final reachable = <String>[];
+  final failed = <String>[];
+  final diag = <String>[];
+  for (var i = 0; i < candidates.length; i++) {
+    final host = Uri.tryParse(candidates[i])?.host ?? 'unknown';
+    final status = statuses[i];
+    diag.add(status == 0 ? '$host=unreachable' : '$host=$status');
+    (_biliCandidateReachable(status) ? reachable : failed).add(candidates[i]);
+  }
+  return BiliChainProbeResult(
+    ordered: [...reachable, ...failed],
+    diagnostic: diag.join(','),
+    anyReachable: reachable.isNotEmpty,
+  );
+}
+
+/// 解析一集并验证候选链（教训 1+3）：
+/// 1. fetch 拿 durl 分段，逐段探整条候选链，可达镜像
+///    顶到主地址位、其余可达作备选；
+/// 2. 任一段全候选不可达时不原样重解析（同指纹只会重摇
+///    同一镜像、还招 -412）——先 [resetGuest] 丢游客指纹/
+///    WBI 密钥让镜像分配可变，只重置一次、重解析一次；
+/// 3. 重置已用过或重解析后仍全不可达：如实抛错，带逐
+///    host/status 诊断（无签名 URL）。公开游客路线不变，
+///    不绕会员/地区/付费。
+Future<BiliPlayStream> resolveBiliPlayStreamChain({
+  required Future<BiliPlayStream> Function() fetch,
+  required BiliCandidateProbe probe,
+  required bool Function() resetGuest,
+}) async {
+  for (var attempt = 0; attempt < 2; attempt++) {
+    final stream = await fetch();
+    final results = await Future.wait(stream.segments
+        .map((seg) => probeBiliCandidateChain(seg.candidates, probe)));
+    final diagnostic =
+        'bili-chain ${results.map((r) => r.diagnostic).join(' | ')}';
+    if (results.every((r) => r.anyReachable)) {
+      return BiliPlayStream(
+        [
+          for (var i = 0; i < stream.segments.length; i++)
+            BiliSegment(
+              order: stream.segments[i].order,
+              url: results[i].ordered.first,
+              backupUrls: results[i].ordered.skip(1).toList(),
+              lengthMs: stream.segments[i].lengthMs,
+              sizeBytes: stream.segments[i].sizeBytes,
+            ),
+        ],
+        diagnostics: diagnostic,
+      );
+    }
+    // 全候选不可达：丢指纹重摇镜像只做一次；重置机会
+    // 已用掉就不再原样重解析，直接如实失败。
+    if (attempt == 0 && resetGuest()) continue;
+    throw StreamSourceException(S.tr(
+      'B 站播放地址的全部镜像都无法连接（{d}），可能是当前网络出口被拒，请换网络或稍后再试。',
+      {'d': diagnostic},
+    ));
+  }
+  throw StateError('unreachable');
+}
+
 /// 多 P 收集结果：成功频道 + 被跳过的分集说明。
 class BiliMultiPartResult {
   const BiliMultiPartResult({
     required this.channels,
     required this.skippedParts,
     required this.note,
+    this.diagnostics = '',
   });
+
+  /// 逐集候选链探针诊断汇总（host=status，无签名 URL）。
+  final String diagnostics;
 
   final List<StreamChannel> channels;
 
@@ -649,8 +773,16 @@ Future<BiliMultiPartResult> collectBiliPartChannels({
       durationSec: first.durationSec,
     );
   }
+  final diagnostics = streams
+      .whereType<BiliPlayStream>()
+      .map((st) => st.diagnostics)
+      .where((d) => d.isNotEmpty)
+      .join('; ');
   return BiliMultiPartResult(
-      channels: channels, skippedParts: skipped, note: note);
+      channels: channels,
+      skippedParts: skipped,
+      note: note,
+      diagnostics: diagnostics);
 }
 
 /// 长合集占位频道（纯函数）：集名+时长先行，源链接带
@@ -681,6 +813,22 @@ class _BiliApi {
   String? _buvid4;
   String? _mixinKey;
   DateTime? _keyAt;
+
+  /// 游客指纹重置只做一次（教训 3）：全候选不可达时丢
+  /// buvid/WBI 密钥让镜像分配可变；多 P 共用本实例，
+  /// 重置后其余集下次请求自动重新取指纹，已发出的请求
+  /// 头不受影响。
+  bool _guestResetDone = false;
+
+  bool _resetGuestOnce() {
+    if (_guestResetDone) return false;
+    _guestResetDone = true;
+    _buvid3 = null;
+    _buvid4 = null;
+    _mixinKey = null;
+    _keyAt = null;
+    return true;
+  }
 
   Map<String, String> get _headers => {
         'User-Agent': ua,
@@ -785,7 +933,35 @@ class _BiliApi {
     return parseBiliLiveChannels(json, roomId);
   }
 
-  Future<BiliPlayStream> playStream(String bvid, int cid) async {
+  /// 候选镜像探针：与播放同头（Referer/UA 一致，教训 2）
+  /// 的有界 Range 首字节请求，只回状态码（0=不可达）。
+  Future<int> _probeCandidate(String url) async {
+    try {
+      final req = http.Request('GET', Uri.parse(url))
+        ..followRedirects = false
+        ..headers.addAll({...biliPlaybackHeaders, 'Range': 'bytes=0-4095'});
+      final res = await req.send().timeout(const Duration(seconds: 4));
+      final status = res.statusCode;
+      try {
+        await res.stream.first.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // 空体/已取消：状态码已拿到即可
+      }
+      return status;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<BiliPlayStream> playStream(String bvid, int cid) {
+    return resolveBiliPlayStreamChain(
+      fetch: () => _fetchPlayStream(bvid, cid),
+      probe: _probeCandidate,
+      resetGuest: _resetGuestOnce,
+    );
+  }
+
+  Future<BiliPlayStream> _fetchPlayStream(String bvid, int cid) async {
     final mixin = await _ensureMixinKey();
     final signed = WbiSigner.sign(
       {'bvid': bvid, 'cid': cid, 'qn': 80, 'fnval': 1, 'fnver': 0, 'fourk': 1},

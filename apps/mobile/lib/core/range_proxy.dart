@@ -241,8 +241,13 @@ class _StreamStats {
 }
 
 class _Entry {
-  _Entry(this.seq, this.url, this.headers, this.proxyUrl);
+  _Entry(this.seq, this.url, this.headers, this.proxyUrl, this.role);
   final int seq;
+
+  /// 流角色：video / audio。双轨同走代理时诊断必须能
+  /// 分清是哪条轨失败（audio-only 失败曾与画面轨混在一
+  /// 起无法定位，2026-12-18 教训 5）。
+  final String role;
   final String url;
   final Map<String, String> headers;
 
@@ -344,7 +349,7 @@ class BoundedRangeProxy {
   /// [proxyUrl] 为上游出口代理（系统代理决策结果），
   /// 与 mpv 直连时本应走的出口保持一致。
   Future<String> register(String url, Map<String, String> headers,
-      {String? proxyUrl}) async {
+      {String? proxyUrl, String role = 'video'}) async {
     try {
       if (_server == null) {
         _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -354,7 +359,8 @@ class BoundedRangeProxy {
       final rand = Random.secure();
       final token =
           '$seq-${List.generate(4, (_) => rand.nextInt(1 << 32).toRadixString(16)).join()}';
-      final entry = _Entry(seq, url, sanitizedProxyHeaders(headers), proxyUrl);
+      final entry =
+          _Entry(seq, url, sanitizedProxyHeaders(headers), proxyUrl, role);
       _entries[token] = entry;
       _recent.add(entry);
       while (_recent.length > maxEntries) {
@@ -372,7 +378,7 @@ class BoundedRangeProxy {
   }
 
   /// 每条有过上游请求的注册流一行计数诊断，格式如
-  /// `range-proxy#3 host=rr1---sn-x.googlevideo.com req=12
+  /// `range-proxy#3 role=audio host=rr1---sn-x.googlevideo.com req=12
   /// status={206:10,403:1,416:1} retry=1 cont=2 empty=0
   /// misalign=1 cursor=4194304 sent=8388608 lastErr=none`。
   /// 只含 host 与计数/状态码/异常类型，不含 URL 路径、
@@ -384,7 +390,8 @@ class BoundedRangeProxy {
       if (s.requests == 0) continue;
       final codes = s.statusCounts.keys.toList()..sort();
       final status = codes.map((c) => '$c:${s.statusCounts[c]}').join(',');
-      lines.add('range-proxy#${entry.seq} host=${entry.host} '
+      lines.add('range-proxy#${entry.seq} role=${entry.role} '
+          'host=${entry.host} '
           'req=${s.requests} status={$status} retry=${s.retries} '
           'cont=${s.continuations} empty=${s.emptyChunks} '
           'misalign=${s.misaligned} cursor=${s.cursor} '
