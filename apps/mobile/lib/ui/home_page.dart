@@ -793,11 +793,20 @@ class _HomePageState extends State<HomePage> {
         children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(S.tr('最近播放'),
+            child: Row(children: [
+              Expanded(child: Text(S.tr('最近播放'),
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    color: Theme.of(context).colorScheme.onSurfaceVariant))),
+              TextButton(
+                onPressed: () async {
+                  await PlayHistory.clear();
+                  if (mounted) setState(() {});
+                },
+                child: Text(S.tr('清空')),
+              ),
+            ]),
           ),
           SizedBox(
             height: 36,
@@ -822,6 +831,11 @@ class _HomePageState extends State<HomePage> {
                       label.length > 24 ? '${label.substring(0, 24)}…' : label,
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
+                    deleteIcon: const Icon(Icons.close, size: 14),
+                    onDeleted: () async {
+                      await PlayHistory.remove(e.url);
+                      if (mounted) setState(() {});
+                    },
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     visualDensity: VisualDensity.compact,
                   ),

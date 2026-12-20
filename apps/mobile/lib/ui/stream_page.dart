@@ -21,6 +21,7 @@ import '../core/live_clip.dart';
 import '../core/magnet_client.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
 import '../core/media_cache.dart';
+import '../core/obs_relay.dart';
 import '../core/media_save.dart';
 import '../core/parse_backend.dart';
 import '../core/parse_diagnostics.dart';
@@ -134,7 +135,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   static const double _hPad = 12;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showFavOnly = false; // 只看收藏
-  bool _recentExpanded = false; // 最近播放展开全部（默认横滚一行）
   bool _statusExpanded = false; // 状态文本默认 3 行，点一下展开看全诊断
 
   // 结果预览：截图字节（已打水印）或录像首帧
@@ -2828,6 +2828,59 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     }
   }
 
+  ObsRelay? _obsRelay;
+
+  /// 交付 OBS 原型：本地回环中继带请求头代理当前源，
+  /// OBS 媒体源填本地地址；场景/录制/推流由 OBS 做。
+  Future<void> _openObsHandoff() async {
+    final channel = _selected;
+    if (channel == null) {
+      _toast(S.tr('先点一个频道'));
+      return;
+    }
+    final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
+    await _obsRelay?.stop();
+    try {
+      _obsRelay = await ObsRelay.start(
+          sourceUrl: url, headers: channel.headers);
+    } catch (e) {
+      _toast(S.tr('本地中继启动失败：{e}', {'e': '$e'}));
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr('交付 OBS')),
+        content: SelectableText(S.tr(
+            '在 OBS 添加「媒体源」，取消「本地文件」，填入：\n{u}\n\n保持本软件运行；停止交付后该地址失效。录制与推流在 OBS 里完成。',
+            {'u': _obsRelay!.obsUrl})),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(
+                  ClipboardData(text: _obsRelay!.obsUrl));
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: Text(S.tr('复制地址')),
+          ),
+          TextButton(
+            onPressed: () async {
+              await _obsRelay?.stop();
+              _obsRelay = null;
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: Text(S.tr('停止交付')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.tr('关闭')),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 转推入口（注册版）：把当前解析的直播流推到用户自己的直播间。
   void _openRelay() {
     final channel = _selected;
@@ -4225,8 +4278,26 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             child: PopupMenuButton<String>(
               tooltip: S.tr('更多'),
               padding: EdgeInsets.zero,
-              onSelected: (_) => _openRelay(),
+              onSelected: (v) => v == 'obs' ? _openObsHandoff() : _openRelay(),
               itemBuilder: (_) => [
+                PopupMenuItem<String>(
+                  value: 'obs',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cast_connected, size: 18),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          S.tr('交付 OBS（本地中继）'),
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 PopupMenuItem<String>(
                   value: 'relay',
                   child: Row(
@@ -4854,51 +4925,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!compact && MediaCache.items.isNotEmpty) _buildCacheRow(),
-        if (!compact && PlayHistory.items.isNotEmpty) _buildRecentRow(),
         if (fill) Expanded(child: body) else body,
       ],
     );
   }
-
-  /// 最近播放：默认横滚一行（全部条目可滚到，不再只露
-  /// 前 3 条），点展开换行显示全部；每条带小 × 单条删除
-  /// （右键/长按同样删除，Windows 与安卓都可用），
-  /// 清空全部保留。点条目带断点续播。
-  Widget _recentChip(PlayHistoryEntry e) {
-    final label = e.positionSec > 0
-        ? '${e.name} · ${formatPlaybackTime(Duration(seconds: e.positionSec))}'
-        : e.name;
-    Future<void> remove() async {
-      await PlayHistory.remove(e.url);
-      if (mounted) setState(() {});
-    }
-
-    return InkWell(
-      onTap: () => _openRecentEntry(e),
-      onLongPress: remove,
-      onSecondaryTap: remove,
-      child: Chip(
-        avatar: const Icon(Icons.play_arrow, size: 14),
-        label: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 110),
-          child: Text(
-            label,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-        ),
-        deleteIcon: const Icon(Icons.close, size: 14),
-        deleteIconColor: Theme.of(context).colorScheme.onSurfaceVariant,
-        onDeleted: remove,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        visualDensity: VisualDensity.compact,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-    );
-  }
-
 
   /// 离线缓存：点条目直接播本地文件（断网可用），× 删除缓存。
   Widget _buildCacheRow() {
@@ -4970,86 +5000,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildRecentRow() {
-    final scheme = Theme.of(context).colorScheme;
-    final items = PlayHistory.items;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: 32,
-            child: Row(
-              children: [
-                Tooltip(
-                  message: S.tr('最近播放'),
-                  child: Icon(Icons.history,
-                      size: 16, color: scheme.onSurfaceVariant),
-                ),
-                const SizedBox(width: 4),
-                Text('${items.length}',
-                    style: Theme.of(context).textTheme.labelSmall),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _recentExpanded
-                      ? const SizedBox.shrink()
-                      : ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: items.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(width: 6),
-                          itemBuilder: (_, i) => _recentChip(items[i]),
-                        ),
-                ),
-                if (items.length > 3)
-                  TextButton(
-                    onPressed: () =>
-                        setState(() => _recentExpanded = !_recentExpanded),
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: Text(
-                        S.tr(_recentExpanded ? '收起' : '展开全部'),
-                        maxLines: 1,
-                        softWrap: false),
-                  ),
-                TextButton(
-                  onPressed: () async {
-                    await PlayHistory.clear();
-                    if (mounted) {
-                      setState(() => _recentExpanded = false);
-                    }
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor: scheme.error,
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(S.tr('清空'), maxLines: 1, softWrap: false),
-                ),
-              ],
-            ),
-          ),
-          if (_recentExpanded)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 2),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [for (final e in items) _recentChip(e)],
-              ),
-            ),
-        ],
       ),
     );
   }

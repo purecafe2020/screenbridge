@@ -73,10 +73,7 @@ class License {
 
   static Future<void> load() async {
     try {
-      final dir = await AppData.documents();
-      final raw = File('${dir.path}${Platform.pathSeparator}.sb_license')
-          .readAsStringSync()
-          .trim();
+      final raw = await _readLicenseWithMigration();
       if (raw.startsWith(_gumroadMark)) {
         current = pro; // Gumroad 已联网验证过的缓存
       } else if (raw.startsWith(_serverMark)) {
@@ -96,6 +93,35 @@ class License {
         if (await verify(raw.substring(_offlineMark.length))) current = pro;
       }
     } catch (_) {}
+  }
+
+  /// 读授权凭证；主目录没有时去备选目录找回（普通包↔便携包
+  /// 升级换形态时凭证留在另一处，v0.28 便携包首跑即此问题），
+  /// 找到后连同设备标识拷回主目录，之后不再依赖备选位置。
+  static Future<String> _readLicenseWithMigration() async {
+    final candidates = await AppData.documentsCandidates();
+    for (final dir in candidates) {
+      final f = File('${dir.path}${Platform.pathSeparator}.sb_license');
+      if (!f.existsSync()) continue;
+      final raw = f.readAsStringSync().trim();
+      if (raw.isEmpty) continue;
+      if (dir.path != candidates.first.path) {
+        try {
+          await candidates.first.create(recursive: true);
+          await f.copy(
+              '${candidates.first.path}${Platform.pathSeparator}.sb_license');
+          final dev =
+              File('${dir.path}${Platform.pathSeparator}$_deviceFile');
+          if (dev.existsSync()) {
+            await dev.copy(
+                '${candidates.first.path}${Platform.pathSeparator}$_deviceFile');
+          }
+          debugPrint('[License] migrated from ${dir.path}');
+        } catch (_) {}
+      }
+      return raw;
+    }
+    return '';
   }
 
   /// 激活：按码类型分流。
@@ -275,9 +301,18 @@ class License {
     try {
       final dir = await AppData.documents();
       final f = File('${dir.path}${Platform.pathSeparator}$_deviceFile');
-      if (f.existsSync()) {
-        final v = f.readAsStringSync().trim();
-        if (v.isNotEmpty) return v;
+      // 备选目录（普通包↔便携包）里的旧设备标识优先找回，
+      // 同机换包形态不算新设备、不多占激活名额。
+      for (final cand in await AppData.documentsCandidates()) {
+        final cf =
+            File('${cand.path}${Platform.pathSeparator}$_deviceFile');
+        if (!cf.existsSync()) continue;
+        final v = cf.readAsStringSync().trim();
+        if (v.isEmpty) continue;
+        if (cand.path != dir.path) {
+          try { await cf.copy(f.path); } catch (_) {}
+        }
+        return v;
       }
       final id =
           '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}';

@@ -41,6 +41,16 @@ class ChannelFav {
     await _save();
   }
 
+  static Future<void> removeKey(String k) async {
+    _keys = Set<String>.from(_keys)..remove(k);
+    await _save();
+  }
+
+  static Future<void> clear() async {
+    _keys = const {};
+    await _save();
+  }
+
   static Future<void> _save() async {
     try {
       final d = await AppData.documents();

@@ -14,6 +14,8 @@ import '../core/playback_probe.dart' show ManualProxy;
 import '../core/self_host.dart';
 import '../core/web_page.dart';
 import '../core/media_cache.dart';
+import '../core/channel_fav.dart';
+import '../core/play_history.dart';
 import '../core/save_location.dart';
 import '../core/share_gallery.dart';
 import '../core/growth.dart';
@@ -569,6 +571,90 @@ class _SettingsPageState extends State<SettingsPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+
+  /// 收藏 / 缓存 / 历史记录：用户自己管理，逐条删或清空。
+  Future<void> _recordsDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(S.tr('收藏与缓存记录')),
+          content: SizedBox(
+            width: 420,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(S.tr('收藏（{n}）', {'n': '${ChannelFav.keys.length}'}),
+                    style: Theme.of(ctx).textTheme.titleSmall),
+                for (final k in ChannelFav.keys)
+                  ListTile(
+                    dense: true,
+                    title: Text(k.split('|').first,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () async {
+                        await ChannelFav.removeKey(k);
+                        setLocal(() {});
+                      },
+                    ),
+                  ),
+                const Divider(),
+                Text(S.tr('离线缓存（{n}）', {'n': '${MediaCache.items.length}'}),
+                    style: Theme.of(ctx).textTheme.titleSmall),
+                for (final e in MediaCache.items)
+                  ListTile(
+                    dense: true,
+                    title: Text(e.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                        '${(e.sizeBytes / 1048576).toStringAsFixed(1)} MB'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () async {
+                        await MediaCache.remove(e.key);
+                        setLocal(() {});
+                      },
+                    ),
+                  ),
+                const Divider(),
+                Text(S.tr('播放历史（{n}）', {'n': '${PlayHistory.items.length}'}),
+                    style: Theme.of(ctx).textTheme.titleSmall),
+                for (final e in PlayHistory.items)
+                  ListTile(
+                    dense: true,
+                    title: Text(e.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () async {
+                        await PlayHistory.remove(e.url);
+                        setLocal(() {});
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await PlayHistory.clear();
+                setLocal(() {});
+              },
+              child: Text(S.tr('清空历史')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(S.tr('关闭')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -762,6 +848,21 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: _enterCacheDir,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.bookmarks_outlined),
+              title: Text(S.tr('收藏与缓存记录')),
+              subtitle: Text(S.tr('收藏 {f} · 缓存 {c} · 历史 {h}，可逐条删除',
+                  {
+                    'f': '${ChannelFav.keys.length}',
+                    'c': '${MediaCache.items.length}',
+                    'h': '${PlayHistory.items.length}',
+                  })),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _recordsDialog,
             ),
           ),
           const SizedBox(height: 16),

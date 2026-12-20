@@ -29,9 +29,10 @@ import 'package:path_provider/path_provider.dart';
 /// 回退系统目录继续跑，并把原因记进 [portableFallbackReason]，
 /// 首页启动时弹一条提示（见 home_page），不让用户以为数据在便携目录里。
 ///
-/// 注意：便携模式是全新数据，不自动迁移系统目录里的旧配置/授权
-/// （自动拷贝等于悄悄复制授权文件）。需要带走旧数据时手动把旧
-/// 数据目录内容拷进 portable-data/ 即可，文件名布局相同。
+/// 注意：便携模式不自动迁移系统目录里的旧配置；唯一例外是授权
+/// 凭证与设备标识（见 License.load）：同机升级到便携包时从系统
+/// 目录找回并拷入 portable-data，避免已注册用户升级后变免费版。
+/// 设备标识一并迁移，服务端仍算同一台设备，不多占名额。
 class AppData {
   AppData._();
 
@@ -117,6 +118,30 @@ class AppData {
   /// 便携时为 portable-data/，否则系统文档目录（行为不变）。
   static Future<Directory> documents() => _resolve(
       null, _debugDocumentsProvider ?? getApplicationDocumentsDirectory);
+
+  /// documents 的全部候选位置（主目录在前）：便携目录与系统文档
+  /// 目录互为备选。升级换包形态（普通包↔便携包）时授权文件可能
+  /// 留在另一处，License 靠它找回，避免注册信息「丢失」。
+  static Future<List<Directory>> documentsCandidates() async {
+    final dirs = <Directory>[];
+    void add(Directory d) {
+      if (!dirs.any((e) => e.path == d.path)) dirs.add(d);
+    }
+    add(await documents());
+    try {
+      add(await (_debugDocumentsProvider ??
+          getApplicationDocumentsDirectory)());
+    } catch (_) {}
+    // exe 同目录 portable-data（无标记跑普通包时也查，防便携数据孤儿）
+    if (_debugIsWindows ?? Platform.isWindows) {
+      final exeDir =
+          File(_debugExecutablePath ?? Platform.resolvedExecutable)
+              .parent
+              .path;
+      add(Directory('$exeDir${Platform.pathSeparator}$portableDirName'));
+    }
+    return dirs;
+  }
 
   /// 原 getApplicationSupportDirectory 的统一入口：
   /// 便携时为 portable-data/support/，否则系统支持目录（行为不变）。
