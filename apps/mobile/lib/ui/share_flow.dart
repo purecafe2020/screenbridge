@@ -501,6 +501,50 @@ class ShareFlow {
   }
 }
 
+/// 分享渠道中性图标格：与首页/捕获条同一套中性灰阶——
+/// surfaceContainer 底 + outlineVariant 描边 + 圆角 10
+/// （按钮圆角），字形用 onSurfaceVariant；只有选中/当前态
+/// 才用 primary。不用品牌色圆头像（与整体 UI 不一致，
+/// 东培 2026-12-21 反馈重做）。
+Widget _neutralMark(
+  BuildContext ctx, {
+  required Widget child,
+  bool selected = false,
+  double size = 32,
+}) {
+  final cs = Theme.of(ctx).colorScheme;
+  return Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: selected ? cs.primary : cs.surfaceContainer,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(
+          color: selected ? cs.primary : cs.outlineVariant),
+    ),
+    child: IconTheme.merge(
+      data: IconThemeData(
+          color: selected ? cs.onPrimary : cs.onSurfaceVariant),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+          color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
+        ),
+        child: child,
+      ),
+    ),
+  );
+}
+
+/// 渠道字形格（平台首字/字母，中性色）。
+Widget _channelMark(BuildContext ctx, ShareChannel ch,
+        {bool selected = false, double size = 32}) =>
+    _neutralMark(ctx,
+        selected: selected, size: size, child: Text(ch.initial));
+
 /// 分发第一步（可多选）：写文案 + 勾选平台。
 /// 选 1 个 = 走原单平台流程；选多个 = 一键备齐 + 发布队列。
 class _ShareSheet extends StatefulWidget {
@@ -745,7 +789,11 @@ class _ShareSheetState extends State<_ShareSheet> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: cs.onSurface),
+              style: TextStyle(
+                fontSize: 11,
+                color: cs.onSurface,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+              ),
             ),
             if (hint.isNotEmpty)
               Text(
@@ -764,15 +812,11 @@ class _ShareSheetState extends State<_ShareSheet> {
   Widget _channelTile(BuildContext ctx, ShareChannel ch) {
     final cs = Theme.of(ctx).colorScheme;
     if (ch.isSave) {
-      // 保存是动作不是渠道：中性色 + 下载图标，点按即存，不参与多选。
+      // 保存是动作不是渠道：中性图标格 + 下载图标，点按即存，不参与多选。
       return _tileShell(
         ctx,
-        avatar: CircleAvatar(
-          radius: 15,
-          backgroundColor: cs.surfaceContainerHighest,
-          child: Icon(Icons.download_outlined,
-              size: 16, color: cs.onSurfaceVariant),
-        ),
+        avatar: _neutralMark(ctx,
+            child: const Icon(Icons.download_outlined, size: 16)),
         label: ch.name(S.lang),
         onTap: _save,
       );
@@ -784,25 +828,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       avatar: Stack(
         clipBehavior: Clip.none,
         children: [
-          Container(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: cs.outlineVariant),
-            ),
-            child: CircleAvatar(
-              radius: 15,
-              backgroundColor:
-                  picked ? ch.color : ch.color.withValues(alpha: 0.55),
-              child: Text(
-                ch.initial,
-                style: TextStyle(
-                  color: ch.onColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
+          _channelMark(ctx, ch, selected: picked),
           if (picked)
             Positioned(
               right: -3,
@@ -833,18 +859,13 @@ class _ShareSheetState extends State<_ShareSheet> {
   }
 
   Widget _moreTile(BuildContext ctx) {
-    final cs = Theme.of(ctx).colorScheme;
     return _tileShell(
       ctx,
-      avatar: CircleAvatar(
-        radius: 15,
-        backgroundColor: cs.surfaceContainerHighest,
-        child: Icon(
-          _showAll ? Icons.expand_less : Icons.more_horiz,
-          size: 16,
-          color: cs.onSurfaceVariant,
-        ),
-      ),
+      avatar: _neutralMark(ctx,
+          child: Icon(
+            _showAll ? Icons.expand_less : Icons.more_horiz,
+            size: 16,
+          )),
       label: _showAll ? S.tr('收起') : S.tr('更多'),
       onTap: () => setState(() => _showAll = !_showAll),
     );
@@ -1187,15 +1208,8 @@ class _QueueSheetState extends State<_QueueSheet> {
                         widget.sourceAspect!, item.channel.videoAspect);
                 return ListTile(
                   dense: true,
-                  leading: CircleAvatar(
-                    radius: 16,
-                    backgroundColor: item.channel.color,
-                    child: Text(
-                      item.channel.initial,
-                      style:
-                          TextStyle(color: item.channel.onColor, fontSize: 12),
-                    ),
-                  ),
+                  leading: _channelMark(ctx, item.channel,
+                      selected: isCurrent),
                   title: Text(item.channel.name(S.lang)),
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -24,7 +24,8 @@ class LivePushPage extends StatefulWidget {
         sourceUrl = null,
         sourceHeaders = const {},
         sourceName = '',
-        startOffsetSec = 0;
+        startOffsetSec = 0,
+        guideId = null;
 
   const LivePushPage.relay({
     super.key,
@@ -32,6 +33,7 @@ class LivePushPage extends StatefulWidget {
     this.sourceHeaders = const {},
     this.sourceName = '',
     this.startOffsetSec = 0,
+    this.guideId,
   }) : kind = PushSourceKind.relayStream;
 
   final PushSourceKind kind;
@@ -41,6 +43,10 @@ class LivePushPage extends StatefulWidget {
 
   /// 点播转推起始位置（秒，当前播放点）；直播忽略。
   final double startOffsetSec;
+
+  /// OBS 面板选的官方平台 id（rtmp_push_guide 条目）；
+  /// 非空时进页自动打开推流地址指南并展开该平台。
+  final String? guideId;
 
   @override
   State<LivePushPage> createState() => _LivePushPageState();
@@ -68,6 +74,26 @@ class _LivePushPageState extends State<LivePushPage> {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _session != null) setState(() {});
     });
+    // 从 OBS 面板选了官方平台进来：直接展开该平台的
+    // 推流地址获取指南，省得再点一次「如何获取」。
+    if (widget.guideId != null && _session == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showGuide();
+      });
+    }
+  }
+
+  void _showGuide() {
+    showRtmpPushGuide(
+      context,
+      initialEntryId: widget.guideId,
+      onUse: (server, key) {
+        if (server.isNotEmpty) _serverCtrl.text = server;
+        if (key.isNotEmpty) _keyCtrl.text = key;
+        setState(() => _error = null);
+        _toast(S.tr('已填入推流地址'));
+      },
+    );
   }
 
   @override
@@ -238,17 +264,7 @@ class _LivePushPageState extends State<LivePushPage> {
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton.icon(
-              onPressed: active
-                  ? null
-                  : () => showRtmpPushGuide(
-                        context,
-                        onUse: (server, key) {
-                          if (server.isNotEmpty) _serverCtrl.text = server;
-                          if (key.isNotEmpty) _keyCtrl.text = key;
-                          setState(() => _error = null);
-                          _toast(S.tr('已填入推流地址'));
-                        },
-                      ),
+              onPressed: active ? null : _showGuide,
               icon: const Icon(Icons.help_outline, size: 18),
               label: Text(S.tr('如何获取推流地址')),
             ),

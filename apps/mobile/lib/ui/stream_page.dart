@@ -34,6 +34,7 @@ import '../core/range_proxy.dart';
 import '../core/resolved_stream_cache.dart';
 import '../core/pricing.dart';
 import '../core/record_schedule.dart';
+import '../core/rtmp_push_guide.dart';
 import '../core/save_location.dart';
 import '../core/stream_download.dart';
 import '../core/stream_player.dart';
@@ -2839,7 +2840,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   ObsRelay? _obsRelay;
   bool _obsBusy = false;
 
-  /// 一键交付 OBS：点捕获条「OBS」即起本地中继 + 自动复制
+  /// 一键交付 OBS：OBS 面板首行点按即起本地中继 + 自动复制
   /// 固定地址 + toast，不再弹对话框迷宫。已在交付时再点 =
   /// 原地换源到当前频道（地址不变）并重新复制地址；切台时
   /// 上游自动跟随（见 _selectChannel）。停止在常驻状态条。
@@ -2955,8 +2956,94 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     );
   }
 
+  /// OBS 多选面板（东培 2026-12-21）：捕获条「OBS」点按打开，
+  /// 第一行交付 OBS 本地中继（固定地址，点按即交付/换源+
+  /// 复制，保持一键速度），下方官方平台推流（自己的直播间，
+  /// 点平台进转推页并自动展开该平台推流地址指南）。原捕获条
+  /// 「更多」里只有转推一项、与首页推流重复，已删除整格；
+  /// 首页推流入口不变。交付中状态条照常。
+  void _showObsSheet() {
+    final delivering = _obsRelay != null;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  leading: Icon(delivering
+                      ? Icons.cast_connected
+                      : Icons.cast_outlined),
+                  title: Text(delivering
+                      ? S.tr('交付 OBS（交付中）')
+                      : S.tr('交付 OBS（推荐）')),
+                  subtitle: Text(delivering
+                      ? S.tr('点按换源到当前频道并复制地址，OBS 地址不变')
+                      : S.tr('本地中继固定地址 {u}，点按复制，OBS 媒体源填一次即可',
+                          {'u': ObsRelay.fixedObsUrl})),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _deliverToObs();
+                  },
+                ),
+                if (delivering)
+                  ListTile(
+                    leading: const Icon(Icons.stop_circle_outlined),
+                    title: Text(S.tr('停止交付')),
+                    subtitle: Text(S.tr('停止本地中继，OBS 画面随即中断')),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _stopObsDelivery();
+                    },
+                  ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+                  child: Text(
+                    S.tr('官方平台推流（自己的直播间）'),
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Text(
+                    S.tr(
+                        '只用你自己账号的推流地址推流；推流码等同密码，不要分享给任何人，泄露后立即回后台重置。'),
+                    style:
+                        TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+                for (final e in rtmpPushGuideEntries)
+                  ListTile(
+                    leading: const Icon(Icons.podcasts_outlined),
+                    title: Text(S.tr(e.name)),
+                    subtitle: Text(S.tr(e.example)),
+                    trailing: const Icon(Icons.chevron_right, size: 18),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openRelay(guideId: e.id);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// 转推入口（注册版）：把当前解析的直播流推到用户自己的直播间。
-  void _openRelay() {
+  /// [guideId] 为 OBS 面板选的官方平台，进页自动展开其地址指南。
+  void _openRelay({String? guideId}) {
     final channel = _selected;
     if (channel == null) {
       _toast(S.tr('先点一个频道'));
@@ -2974,6 +3061,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           sourceUrl: url,
           sourceHeaders: channel.headers,
           sourceName: channel.name,
+          guideId: guideId,
           // 点播从当前播放点推（直播忽略偏移走直播边缘）
           startOffsetSec:
               isLiveDuration(_duration) ? 0 : _position.inSeconds.toDouble(),
@@ -4296,10 +4384,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 捕获动作条（窗口下方常驻）：六等分图标+短标签——
-  /// 截图 / 录像 / 切片 / OBS / 下载 / 更多。OBS 一键交付
-  /// 常驻可见不进「更多」；下载复用频道行的整文件下载
-  /// （当前选中频道）；官方转推收进「更多」，不丢动作。
+  /// 捕获动作条（窗口下方常驻）：五等分图标+短标签——
+  /// 截图 / 录像 / 切片 / OBS / 下载。OBS 点按开多选面板
+  /// （交付 OBS 首行一键 + 官方平台推流在下，见
+  /// _showObsSheet）；原「更多」只有转推、与首页推流重复，
+  /// 已删整格。下载复用频道行的整文件下载（当前选中频道）。
   /// 定时录制入口暂时收起，服务器版再启用（引擎与已有任务照常
   /// 运行，见 _showScheduleDialog 上方注释）。
   Widget _buildCaptureBar() {
@@ -4346,7 +4435,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   : Icons.cast_outlined,
               label: _obsRelay != null ? S.tr('交付中') : 'OBS',
               primary: true,
-              onTap: _obsBusy ? null : _deliverToObs,
+              onTap: _obsBusy ? null : _showObsSheet,
             ),
           ),
           const SizedBox(width: 6),
@@ -4357,44 +4446,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               onTap: (_recording || _downloading || _selected == null)
                   ? null
                   : () => _downloadChannel(_selected!),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: PopupMenuButton<String>(
-              tooltip: S.tr('更多'),
-              padding: EdgeInsets.zero,
-              onSelected: (v) => _openRelay(),
-              itemBuilder: (_) => [
-                PopupMenuItem<String>(
-                  value: 'relay',
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.podcasts, size: 18),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          S.tr('转推到我的直播间'),
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              child: Semantics(
-                button: true,
-                label: S.tr('更多'),
-                child: ExcludeSemantics(
-                  child: _actionTileVisual(
-                    icon: Icons.more_horiz,
-                    label: S.tr('更多'),
-                  ),
-                ),
-              ),
             ),
           ),
         ],

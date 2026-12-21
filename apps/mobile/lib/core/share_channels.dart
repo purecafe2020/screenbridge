@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 /// 话题在文案里的写法，按平台惯例分三种。
 enum CaptionStyle {
   /// 纯文本：话题直接跟在正文后（微信/QQ/X/YouTube 等）。
@@ -25,8 +23,6 @@ class ShareChannel {
     this.nameJa = '',
     this.nameKo = '',
     required this.initial,
-    required this.color,
-    this.onColor = const Color(0xFFFFFFFF),
     required this.domestic,
     this.androidPackage,
     this.webUrl,
@@ -47,11 +43,10 @@ class ShareChannel {
   /// 多数平台名本身就是拉丁品牌名，不需要本地化。
   final String nameJa;
   final String nameKo;
-  final String initial; // 圆形头像里的字母/字
-  final Color color;
 
-  /// 头像字母色（KakaoTalk 黄底需深字，其余白字）。
-  final Color onColor;
+  /// 中性图标格里的字母/字（不带品牌色，与全 App 中性
+  /// 灰阶 UI 一致；平台识别靠字形 + 下方平台名）。
+  final String initial;
   final bool domestic; // true=国内平台，false=海外平台
   final String? androidPackage; // 有则优先拉起该 App
   final String? webUrl; // PC 端 / App 未装时打开网页版发布页
@@ -96,7 +91,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '微信',
     nameEn: 'WeChat',
     initial: '微',
-    color: Color(0xFF07C160),
     domestic: true,
     androidPackage: 'com.tencent.mm',
     noteZh: '打开微信后选“发送给朋友”',
@@ -109,7 +103,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '朋友圈',
     nameEn: 'Moments',
     initial: '圈',
-    color: Color(0xFF1AAD19),
     domestic: true,
     androidPackage: 'com.tencent.mm',
     noteZh: '打开微信后选“分享到朋友圈”（素材已在相册，可选九宫格）',
@@ -122,7 +115,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'QQ',
     nameEn: 'QQ',
     initial: 'Q',
-    color: Color(0xFF12B7F5),
     domestic: true,
     androidPackage: 'com.tencent.mobileqq',
   ),
@@ -131,7 +123,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '微博',
     nameEn: 'Weibo',
     initial: '博',
-    color: Color(0xFFE6162D),
     domestic: true,
     androidPackage: 'com.sina.weibo',
     webUrl: 'https://weibo.com',
@@ -142,7 +133,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '小红书',
     nameEn: 'RedNote',
     initial: '书',
-    color: Color(0xFFFF2442),
     domestic: true,
     androidPackage: 'com.xingin.xhs',
     webUrl: 'https://creator.xiaohongshu.com',
@@ -154,7 +144,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '抖音',
     nameEn: 'Douyin',
     initial: '抖',
-    color: Color(0xFF000000),
     domestic: true,
     androidPackage: 'com.ss.android.ugc.aweme',
     webUrl: 'https://creator.douyin.com',
@@ -166,7 +155,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'B站',
     nameEn: 'Bilibili',
     initial: 'B',
-    color: Color(0xFFFB7299),
     domestic: true,
     androidPackage: 'tv.danmaku.bili',
     webUrl: 'https://member.bilibili.com/platform/upload',
@@ -178,7 +166,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'X (推特)',
     nameEn: 'X (Twitter)',
     initial: 'X',
-    color: Color(0xFF000000),
     domestic: false,
     androidPackage: 'com.twitter.android',
     webUrl: 'https://x.com/compose/post',
@@ -188,7 +175,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'Facebook',
     nameEn: 'Facebook',
     initial: 'f',
-    color: Color(0xFF1877F2),
     domestic: false,
     androidPackage: 'com.facebook.katana',
     webUrl: 'https://www.facebook.com',
@@ -198,7 +184,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'Instagram',
     nameEn: 'Instagram',
     initial: 'IG',
-    color: Color(0xFFE4405F),
     domestic: false,
     androidPackage: 'com.instagram.android',
     webUrl: 'https://www.instagram.com',
@@ -210,7 +195,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'Threads',
     nameEn: 'Threads',
     initial: '@',
-    color: Color(0xFF333333),
     domestic: false,
     androidPackage: 'com.instagram.threadsapp',
     webUrl: 'https://www.threads.net',
@@ -220,7 +204,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'YouTube',
     nameEn: 'YouTube',
     initial: '▶',
-    color: Color(0xFFFF0000),
     domestic: false,
     androidPackage: 'com.google.android.youtube',
     webUrl: 'https://studio.youtube.com',
@@ -233,7 +216,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'Telegram',
     nameEn: 'Telegram',
     initial: 'T',
-    color: Color(0xFF2AABEE),
     domestic: false,
     androidPackage: 'org.telegram.messenger',
     webUrl: 'https://web.telegram.org',
@@ -243,7 +225,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'WhatsApp',
     nameEn: 'WhatsApp',
     initial: 'W',
-    color: Color(0xFF25D366),
     domestic: false,
     androidPackage: 'com.whatsapp',
     webUrl: 'https://web.whatsapp.com',
@@ -253,7 +234,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'Reddit',
     nameEn: 'Reddit',
     initial: 'r',
-    color: Color(0xFFFF4500),
     domestic: false,
     androidPackage: 'com.reddit.frontpage',
     webUrl: 'https://www.reddit.com/submit',
@@ -263,7 +243,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'LINE',
     nameEn: 'LINE',
     initial: 'L',
-    color: Color(0xFF06C755),
     domestic: false,
     androidPackage: 'jp.naver.line.android',
     webUrl: 'https://line.me',
@@ -273,8 +252,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: 'KakaoTalk',
     nameEn: 'KakaoTalk',
     initial: 'K',
-    color: Color(0xFFFEE500),
-    onColor: Color(0xFF3C1E1E),
     domestic: false,
     androidPackage: 'com.kakao.talk',
     webUrl: 'https://www.kakaocorp.com',
@@ -285,7 +262,6 @@ const List<ShareChannel> shareChannels = [
     nameEn: 'Naver',
     nameKo: '네이버',
     initial: 'N',
-    color: Color(0xFF03C75A),
     domestic: false,
     androidPackage: 'com.nhn.android.search',
     webUrl: 'https://www.naver.com',
@@ -303,7 +279,6 @@ const List<ShareChannel> shareChannels = [
     nameJa: '保存',
     nameKo: '저장',
     initial: '↓',
-    color: Color(0xFF55565B),
     domestic: false,
     noteZh: '把成品存入相册',
     noteEn: 'Save the finished media to your album',
@@ -313,7 +288,6 @@ const List<ShareChannel> shareChannels = [
     nameZh: '领英',
     nameEn: 'LinkedIn',
     initial: 'in',
-    color: Color(0xFF0A66C2),
     domestic: false,
     androidPackage: 'com.linkedin.android',
     webUrl: 'https://www.linkedin.com/feed',

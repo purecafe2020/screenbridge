@@ -619,7 +619,7 @@ class _HomePageState extends State<HomePage> {
             ListTile(
               leading: const Icon(Icons.cast_connected),
               title: Text(S.tr('交付 OBS（推荐）')),
-              subtitle: Text(S.tr('选一个频道播放，点捕获条「OBS」一键复制固定地址 {u}，OBS 媒体源填一次即可',
+              subtitle: Text(S.tr('选一个频道播放，点捕获条「OBS」→「交付 OBS」复制固定地址 {u}，OBS 媒体源填一次即可',
                   {'u': ObsRelay.fixedObsUrl})),
               onTap: () async {
                 Navigator.pop(ctx);

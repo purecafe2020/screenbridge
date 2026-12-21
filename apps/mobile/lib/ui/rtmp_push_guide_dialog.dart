@@ -11,17 +11,22 @@ import '../core/rtmp_push_guide.dart';
 Future<void> showRtmpPushGuide(
   BuildContext context, {
   required void Function(String server, String key) onUse,
+  String? initialEntryId,
 }) {
   return showDialog<void>(
     context: context,
-    builder: (_) => _RtmpPushGuideDialog(onUse: onUse),
+    builder: (_) =>
+        _RtmpPushGuideDialog(onUse: onUse, initialEntryId: initialEntryId),
   );
 }
 
 class _RtmpPushGuideDialog extends StatefulWidget {
-  const _RtmpPushGuideDialog({required this.onUse});
+  const _RtmpPushGuideDialog({required this.onUse, this.initialEntryId});
 
   final void Function(String server, String key) onUse;
+
+  /// OBS 面板选的平台：打开即展开该条目。
+  final String? initialEntryId;
 
   @override
   State<_RtmpPushGuideDialog> createState() => _RtmpPushGuideDialogState();
@@ -165,6 +170,8 @@ class _RtmpPushGuideDialogState extends State<_RtmpPushGuideDialog> {
               const SizedBox(height: 6),
               for (final e in rtmpPushGuideEntries)
                 ExpansionTile(
+                  key: ValueKey(e.id),
+                  initiallyExpanded: e.id == widget.initialEntryId,
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: const EdgeInsets.only(bottom: 8),
                   title: Text(S.tr(e.name)),

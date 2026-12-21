@@ -94,8 +94,8 @@ class S {
     '零安装抓大屏 · 源流解析 · OBS 交付': 'Zero-install capture · Stream parsing · OBS handoff',
     'OBS 交付优先': 'OBS handoff first',
     '交付 OBS（推荐）': 'Send to OBS (recommended)',
-    '选一个频道播放，点捕获条「OBS」一键复制固定地址 {u}，OBS 媒体源填一次即可':
-        'Play a channel, tap OBS in the capture bar to copy the fixed address {u}; enter it once as an OBS media source',
+    '选一个频道播放，点捕获条「OBS」→「交付 OBS」复制固定地址 {u}，OBS 媒体源填一次即可':
+        'Play a channel, tap OBS in the capture bar, then Send to OBS, to copy the fixed address {u}; enter it once as an OBS media source',
     '播单推流（官方 RTMP）': 'Playlist push (official RTMP)',
     '无人直播，推到自己直播间的推流地址':
         'Unattended live to your own stream key',
@@ -118,6 +118,14 @@ class S {
     '（固定端口被占用）': ' (fixed port taken)',
     '复制地址': 'Copy address',
     '停止交付': 'Stop',
+    '交付 OBS（交付中）': 'Send to OBS (live)',
+    '点按换源到当前频道并复制地址，OBS 地址不变':
+        'Tap to switch the source to this channel and copy the address; the OBS address stays the same',
+    '本地中继固定地址 {u}，点按复制，OBS 媒体源填一次即可':
+        'Local relay at the fixed address {u}; tap to copy and enter it once as an OBS media source',
+    '停止本地中继，OBS 画面随即中断':
+        'Stops the local relay; the OBS picture ends right away',
+    '官方平台推流（自己的直播间）': 'Push to an official platform (your own live room)',
     '抓大屏': 'Capture TV',
     '截图 · 录像': 'Screenshot · Record',
     '源流解析': 'Parse streams',
