@@ -8,6 +8,8 @@ import 'hls_recorder.dart'
     show HlsRecorder, StreamChannel, StreamSegmentStats, StreamSourceException;
 import 'l10n.dart';
 import 'merged_playback.dart';
+import 'pull_pacer.dart';
+import 'range_proxy.dart' show needsBoundedRangeProxy;
 
 /// 整文件下载的安全限制（对所有用户一视同仁，不是付费墙，是防滥用）：
 /// 1. 单文件手动触发：一次只下一个，产品上不提供「全部下载/批量下载」
@@ -194,9 +196,7 @@ class StreamDownloader {
     try {
       final req = http.Request('GET', Uri.parse(url));
       if (headers.isNotEmpty) req.headers.addAll(headers);
-      final res = await c
-          .send(req)
-          .timeout(const Duration(seconds: 30));
+      final res = await c.send(req).timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) {
         throw StreamSourceException(
           S.tr('下载失败：HTTP {c}', {'c': '${res.statusCode}'}),
@@ -204,9 +204,32 @@ class StreamDownloader {
       }
       final total = res.contentLength ?? -1;
       var received = 0;
+      // googlevideo 直下限速（缓存复用本管线同受限）：
+      // 用户主动下载可比播放快，但不无限全速拉——全速
+      // 约 12.5MiB 后 403（VM 实测 2026-12-21）。逐片
+      // 预留+等待，await for 背压让发送端降速。其余
+      // CDN 不限（没这毛病，限了只拖慢用户）。
+      final hints = mediaHintsFromUrl(url);
+      final pacer = needsBoundedRangeProxy(url)
+          ? PullPacer(
+              rateBytesPerSec: downloadPaceRateBytesPerSec(
+                role: 'video',
+                totalBytes: hints.totalBytes,
+                durationSeconds: hints.durationSeconds,
+                bitrateBps: hints.bitrateBps,
+              ),
+              burstBytes: downloadPaceBurstBytes(role: 'video'),
+            )
+          : null;
       final sink = file.openWrite();
       try {
         await for (final chunk in res.stream) {
+          if (pacer != null) {
+            final wait = pacer.reserve(chunk.length);
+            if (wait > Duration.zero) {
+              await Future<void>.delayed(wait);
+            }
+          }
           sink.add(chunk);
           received += chunk.length;
           onProgress?.call(received, total);
@@ -261,11 +284,9 @@ class StreamDownloader {
 
       final masterText = await fetchText(url);
       final selection = selectHlsSource(masterText, url);
-      final mediaText = selection == null
-          ? masterText
-          : await fetchText(selection.videoUrl);
-      final media = parseMediaPlaylist(
-          mediaText, selection?.videoUrl ?? url);
+      final mediaText =
+          selection == null ? masterText : await fetchText(selection.videoUrl);
+      final media = parseMediaPlaylist(mediaText, selection?.videoUrl ?? url);
       return !media.endList;
     } on StreamSourceException {
       rethrow;
@@ -325,12 +346,11 @@ class StreamDownloader {
     bool Function()? isCancelled,
   }) async {
     if (await probeHlsIsLive(url, headers: headers)) {
-      throw StreamSourceException(
-          S.tr('这是直播流，没有完整文件可下载；点「录像」可保存正在播的内容'));
+      throw StreamSourceException(S.tr('这是直播流，没有完整文件可下载；点「录像」可保存正在播的内容'));
     }
     final rec = recorder ?? HlsRecorder();
-    final recorded = await rec.start(url, headers: headers,
-        onProgress: onProgress);
+    final recorded =
+        await rec.start(url, headers: headers, onProgress: onProgress);
     if (isCancelled?.call() ?? false) {
       if (recorded.existsSync()) {
         await recorded.delete().catchError((_) => recorded);
@@ -339,8 +359,7 @@ class StreamDownloader {
     }
     final ext = recorded.path.split('.').last.toLowerCase();
     final base = fileName.replaceAll(RegExp(r'\.[A-Za-z0-9]{2,5}$'), '');
-    final target =
-        File('${dir.path}${Platform.pathSeparator}$base.$ext');
+    final target = File('${dir.path}${Platform.pathSeparator}$base.$ext');
     await recorded.copy(target.path);
     return target;
   }

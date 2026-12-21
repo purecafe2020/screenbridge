@@ -9,6 +9,7 @@ import 'flv_muxer.dart';
 import 'hls_recorder.dart';
 import 'l10n.dart';
 import 'mp4_demuxer.dart';
+import 'pull_pacer.dart';
 
 /// 是否 googlevideo 主机（纯函数）：这类地址对整文件
 /// open-ended GET 常直接 403（ANDROID 客户端签发地址
@@ -431,7 +432,7 @@ class MergedPlayback {
     }
 
     Future<Uint8List> readAll(http.StreamedResponse res, int? total,
-        {int alreadyReceived = 0}) async {
+        {int alreadyReceived = 0, PullPacer? pacer}) async {
       if (total != null && total > maxTrackBytes) {
         throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
             stage: MergeFailureStage.tooLarge, track: track);
@@ -440,6 +441,15 @@ class MergedPlayback {
       var received = 0;
       try {
         await for (final chunk in res.stream) {
+          // 整文件 200 形态的限速：逐片预留+等待，await
+          // for 暂停订阅形成背压，发送端随之降速——
+          // googlevideo 不许无限全速拉（403 触发线）。
+          if (pacer != null) {
+            final wait = pacer.reserve(chunk.length);
+            if (wait > Duration.zero) {
+              await Future<void>.delayed(wait);
+            }
+          }
           builder.add(chunk);
           received += chunk.length;
           if (alreadyReceived + received > maxTrackBytes) {
@@ -480,6 +490,22 @@ class MergedPlayback {
       return bytes;
     }
 
+    // googlevideo 下载限速（pull_pacer）：用户主动下载
+    // 可比播放快（约 4x 码率/默认 video 4MiB/s），但
+    // 不无限全速——全速拉约 12.5MiB 后 403（VM 实测
+    // 2026-12-21），缓存/下载与播放同受此限。突发
+    // 额度内零等待，之后拉下一块前暂停攒令牌。
+    final hints = mediaHintsFromUrl(url);
+    final pacer = PullPacer(
+      rateBytesPerSec: downloadPaceRateBytesPerSec(
+        role: track,
+        totalBytes: hints.totalBytes,
+        durationSeconds: hints.durationSeconds,
+        bitrateBps: hints.bitrateBps,
+      ),
+      burstBytes: downloadPaceBurstBytes(role: track),
+    );
+
     // googlevideo：有界 Range 分块下载。整文件 open-ended
     // GET 会被 403（ANDROID 签发地址真机实测），分块是
     // 播放器/yt-dlp 同款请求形状。头带签发客户端 UA
@@ -490,6 +516,10 @@ class MergedPlayback {
     int? total;
     var useQueryRange = false;
     while (true) {
+      final paceWait = pacer.reserve(chunkBytes);
+      if (paceWait > Duration.zero) {
+        await Future<void>.delayed(paceWait);
+      }
       final reqUrl =
           useQueryRange ? addRangeQueryParam(url, offset, chunkBytes) : url;
       final reqHeaders = {
@@ -499,12 +529,16 @@ class MergedPlayback {
       final res = await send(reqUrl, reqHeaders);
       if (res.statusCode == 403 && !useQueryRange && offset == 0) {
         await res.stream.drain<void>().catchError((_) {});
+        pacer.refund(chunkBytes); // 没拉到字节，换形态重拉不双扣
         useQueryRange = true;
         continue;
       }
       if (res.statusCode == 200 && offset == 0) {
-        // 服务器忽略 Range 整文件返回：照单全收，不拼块。
-        final bytes = await readAll(res, res.contentLength);
+        // 服务器忽略 Range 整文件返回：照单全收，不拼块
+        // （逐片限速读，见 readAll pacer）。预留的分块
+        // 额度先退还，readAll 按实际片长重新预留。
+        pacer.refund(chunkBytes);
+        final bytes = await readAll(res, res.contentLength, pacer: pacer);
         if (bytes.isEmpty) {
           throw MergedPlaybackException(S.tr('服务器没有返回内容'),
               stage: MergeFailureStage.emptyResponse, track: track);
@@ -519,13 +553,29 @@ class MergedPlayback {
         throw httpError(res.statusCode);
       }
       final range = parseContentRange(res.headers['content-range']);
-      total ??= range?.total;
+      if (total == null && range?.total != null) {
+        total = range!.total;
+        // 总长后知+时长提示：限速修正为约 4x 真实码率
+        // （4K 不被默认 4MiB/s 拖太久，低码率不全速）。
+        if (hints.durationSeconds != null) {
+          pacer.updateRate(downloadPaceRateBytesPerSec(
+            role: track,
+            totalBytes: total,
+            durationSeconds: hints.durationSeconds,
+            bitrateBps: hints.bitrateBps,
+          ));
+        }
+      }
       if (total != null && total > maxTrackBytes) {
         await res.stream.drain<void>().catchError((_) {});
         throw MergedPlaybackException(S.tr('文件太大，改用流式播放'),
             stage: MergeFailureStage.tooLarge, track: track);
       }
       final chunk = await readAll(res, total, alreadyReceived: offset);
+      // 短块（尾块/限块）退还多预留的额度，不白等。
+      if (chunk.length < chunkBytes) {
+        pacer.refund(chunkBytes - chunk.length);
+      }
       if (chunk.isEmpty) break;
       builder.add(chunk);
       offset += chunk.length;

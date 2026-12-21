@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'pull_pacer.dart';
+
 /// 有界 Range 本地代理：googlevideo（尤其 ANDROID 客户端签发）
 /// 地址只认有界 Range，mpv/ffmpeg 的开放式 bytes=0- 请求被
 /// 403/空响应（真机 2026-12-15：有界探针 206、开放探针空、
@@ -39,8 +41,16 @@ import 'dart:math';
 ///   备选链，而不是无限缓冲。
 /// - 每条注册流计数诊断（diagnosticsSnapshot）：上游
 ///   请求/状态码分布/重试/续拉/空块/错位/cursor/已发
-///   字节/最后错误，只记 host 与状态码/异常类型，
-///   不含 URL/签名/头。
+///   字节/限速等待/最后错误，只记 host 与状态码/异常
+///   类型，不含 URL/签名/头。
+/// - 播放节奏限速（2026-12-21，pull_pacer.dart）：
+///   googlevideo 全速拉约 12.5MiB 后 403（VM 实测），
+///   按约 1x+缓冲拉稳定。每条 serve 连接一个令牌桶：
+///   突发额度保起播/seek，之后上游拉取封顶约 2x 估算
+///   码率（URL dur/clen/bitrate 提示或角色默认），
+///   领先太多就暂停拉下一块。只限 googlevideo，通用
+///   中转（overrides 强开）不限——别家 CDN 没这毛病，
+///   无时长信息时限速反而可能饿死高码率源。
 
 const int kRangeProxyChunkBytes = 4 * 1024 * 1024;
 const int kRangeProxyFirstChunkBytes = 512 * 1024;
@@ -234,6 +244,11 @@ class _StreamStats {
   int cursor = 0;
   int sentBytes = 0;
 
+  /// 限速等待次数/累计毫秒（pull_pacer）：paced>0 说明
+  /// 上游拉取曾领先播放被按住，是限速在工作而非卡顿。
+  int pacedWaits = 0;
+  int pacedWaitMs = 0;
+
   /// 最后未恢复的错误：none / status-<码> / 异常类型 /
   /// client-disconnect。成功发送一块或正常播完后清回
   /// none，终局错误保留，历史由各计数体现。
@@ -241,7 +256,8 @@ class _StreamStats {
 }
 
 class _Entry {
-  _Entry(this.seq, this.url, this.headers, this.proxyUrl, this.role);
+  _Entry(this.seq, this.url, this.headers, this.proxyUrl, this.role,
+      this.durationSeconds);
   final int seq;
 
   /// 流角色：video / audio。双轨同走代理时诊断必须能
@@ -253,6 +269,10 @@ class _Entry {
 
   /// 上游出口代理（与 mpv 原本的系统代理决策一致）；null 直连。
   final String? proxyUrl;
+
+  /// 调用方已知的媒体时长（秒），限速估算码率用；
+  /// null 时靠 URL dur/clen/bitrate 提示或角色默认。
+  final double? durationSeconds;
   final _StreamStats stats = _StreamStats();
 
   /// 诊断只露 host，不露路径/签名参数。
@@ -327,7 +347,15 @@ class BoundedRangeProxy {
     this.firstChunkBytes = kRangeProxyFirstChunkBytes,
     this.maxEntries = 16,
     this.upstreamIdleTimeout = const Duration(seconds: 20),
+    this.paceRateOverrideBytesPerSec,
+    this.paceBurstOverrideBytes,
   });
+
+  /// 限速覆盖（单测注入小值验证等待；生产恒 null 走
+  /// pull_pacer 估算）。任一非 null 时对所有主机限速，
+  /// 否则只限 googlevideo。
+  final double? paceRateOverrideBytesPerSec;
+  final int? paceBurstOverrideBytes;
 
   static final BoundedRangeProxy instance = BoundedRangeProxy();
 
@@ -349,7 +377,9 @@ class BoundedRangeProxy {
   /// [proxyUrl] 为上游出口代理（系统代理决策结果），
   /// 与 mpv 直连时本应走的出口保持一致。
   Future<String> register(String url, Map<String, String> headers,
-      {String? proxyUrl, String role = 'video'}) async {
+      {String? proxyUrl,
+      String role = 'video',
+      double? durationSeconds}) async {
     try {
       if (_server == null) {
         _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -359,8 +389,8 @@ class BoundedRangeProxy {
       final rand = Random.secure();
       final token =
           '$seq-${List.generate(4, (_) => rand.nextInt(1 << 32).toRadixString(16)).join()}';
-      final entry =
-          _Entry(seq, url, sanitizedProxyHeaders(headers), proxyUrl, role);
+      final entry = _Entry(seq, url, sanitizedProxyHeaders(headers), proxyUrl,
+          role, durationSeconds);
       _entries[token] = entry;
       _recent.add(entry);
       while (_recent.length > maxEntries) {
@@ -380,7 +410,8 @@ class BoundedRangeProxy {
   /// 每条有过上游请求的注册流一行计数诊断，格式如
   /// `range-proxy#3 role=audio host=rr1---sn-x.googlevideo.com req=12
   /// status={206:10,403:1,416:1} retry=1 cont=2 empty=0
-  /// misalign=1 cursor=4194304 sent=8388608 lastErr=none`。
+  /// misalign=1 cursor=4194304 sent=8388608 paced=3
+  /// pacedMs=4200 lastErr=none`。
   /// 只含 host 与计数/状态码/异常类型，不含 URL 路径、
   /// 签名参数或请求头，可安全拼进复制诊断。
   List<String> diagnosticsSnapshot() {
@@ -395,7 +426,8 @@ class BoundedRangeProxy {
           'req=${s.requests} status={$status} retry=${s.retries} '
           'cont=${s.continuations} empty=${s.emptyChunks} '
           'misalign=${s.misaligned} cursor=${s.cursor} '
-          'sent=${s.sentBytes} lastErr=${s.lastError}');
+          'sent=${s.sentBytes} paced=${s.pacedWaits} '
+          'pacedMs=${s.pacedWaitMs} lastErr=${s.lastError}');
     }
     return lines;
   }
@@ -538,6 +570,48 @@ class BoundedRangeProxy {
   Future<void> _serveInner(HttpRequest req, _Entry entry, HttpClient client,
       RangeRequest? range, _ServeState state) async {
     final stats = entry.stats;
+    // 播放节奏限速：每条 serve 连接一个令牌桶，seek 走
+    // 新连接天然拿新突发额度（旧连接的欠账不拖累 seek
+    // 起播）；mpv 偶尔并行探针连接各拿一份突发，可接受
+    // ——探针区间小。只限 googlevideo（见类注释）。
+    final hints = mediaHintsFromUrl(entry.url);
+    final durationHint = entry.durationSeconds ?? hints.durationSeconds;
+    final pacer = (needsBoundedRangeProxy(entry.url) ||
+            paceRateOverrideBytesPerSec != null ||
+            paceBurstOverrideBytes != null)
+        ? PullPacer(
+            rateBytesPerSec: paceRateOverrideBytesPerSec ??
+                playbackPaceRateBytesPerSec(
+                  role: entry.role,
+                  totalBytes: hints.totalBytes,
+                  durationSeconds: durationHint,
+                  bitrateBps: hints.bitrateBps,
+                ),
+            burstBytes: paceBurstOverrideBytes ??
+                playbackPaceBurstBytes(
+                  role: entry.role,
+                  totalBytes: hints.totalBytes,
+                  durationSeconds: durationHint,
+                  bitrateBps: hints.bitrateBps,
+                ),
+          )
+        : null;
+    var paceRateRefined = false;
+
+    /// 拉取前预留额度：领先播放太多就在这里暂停上游
+    /// 拉取（不发请求、不占连接），等令牌攒够。等待与
+    /// 客户端断开竞速，客户端已走立即收尾不傻等。
+    /// 返回 false 表示客户端已断开，调用方收尾。
+    Future<bool> paceWait(int bytes) async {
+      if (pacer == null) return true;
+      final wait = pacer.reserve(bytes);
+      if (wait <= Duration.zero) return true;
+      stats.pacedWaits++;
+      stats.pacedWaitMs += wait.inMilliseconds;
+      await Future.any([Future<void>.delayed(wait), state.disconnected.future]);
+      return !state.clientGone;
+    }
+
     // 后缀 Range 要先知道总长：探一块 0-0 拿 Content-Range。
     int? start;
     int? endWanted;
@@ -545,6 +619,10 @@ class BoundedRangeProxy {
       start = range.start;
       endWanted = range.end;
     } else if (range is SuffixRange) {
+      if (!await paceWait(1)) {
+        stats.lastError = 'client-disconnect';
+        return;
+      }
       final HttpClientResponse? probe;
       try {
         probe = await _fetchChunk(client, entry, 0, 0);
@@ -586,12 +664,31 @@ class BoundedRangeProxy {
     var paramFirstNext = false;
     while (true) {
       stats.cursor = cursor;
-      final size = first ? firstChunkBytes : chunkBytes;
+      // 限速时分块随速率收细（audio 不全速拉满 4MiB
+      // 再长等）；video 常规速率下仍是整块，不变。
+      // 首块不超过突发额度：audio 突发下限 256KiB 小于
+      // 首块 512KiB 时若照拉，起播前先傻等数秒攒令牌。
+      final size = first
+          ? (pacer == null
+              ? firstChunkBytes
+              : min(firstChunkBytes, pacer.burstBytes))
+          : (pacer == null
+              ? chunkBytes
+              : pacedChunkBytes(
+                  rateBytesPerSec: pacer.rateBytesPerSec,
+                  maxChunkBytes: chunkBytes,
+                ));
       final chunkEnd = endWanted == null
           ? cursor + size - 1
           : (cursor + size - 1 < endWanted ? cursor + size - 1 : endWanted);
       final paramFirst = paramFirstNext;
       paramFirstNext = false;
+      // 拉取前限速：突发额度内零等待，之后平均拉取
+      // 封顶约 2x 码率，领先播放就暂停在这里。
+      if (!await paceWait(chunkEnd - cursor + 1)) {
+        stats.lastError = 'client-disconnect';
+        return;
+      }
       final HttpClientResponse? res;
       try {
         res = await _fetchChunk(client, entry, cursor, chunkEnd,
@@ -640,12 +737,31 @@ class BoundedRangeProxy {
               (crStart == null && res.contentLength > span));
       if (misaligned) {
         _discard(res);
+        // 丢弃重拉同位置：退还预留，重拉时重新预留，
+        // 不因上游坏响应双倍扣额度把播放饿住。
+        pacer?.refund(chunkEnd - cursor + 1);
         stats.misaligned++;
         paramFirstNext = !paramFirst;
         if (++consecutiveFailures > 3) return;
         continue;
       }
       final total = _totalOf(res);
+      // 总长后知（Content-Range）+ 时长提示齐了就把
+      // 限速从角色默认修正为 total/duration 的约 2x：
+      // 4K 高码率不被默认速率饿死，低码率也不全速拉。
+      if (pacer != null &&
+          !paceRateRefined &&
+          paceRateOverrideBytesPerSec == null &&
+          total != null &&
+          durationHint != null) {
+        paceRateRefined = true;
+        pacer.updateRate(playbackPaceRateBytesPerSec(
+          role: entry.role,
+          totalBytes: total,
+          durationSeconds: durationHint,
+          bitrateBps: hints.bitrateBps,
+        ));
+      }
       // 200 形态区分（整文件 vs 参数形态部分响应）见
       // upstreamSkipBytes：误判跳读会截断音轨。
       final skipBytes = upstreamSkipBytes(
@@ -817,6 +933,17 @@ class BoundedRangeProxy {
       }
       final next = cursor + sent;
       stats.cursor = next;
+      // 限速对账：实际转发与预留分块的差额补记/退还
+      // （整文件 200 实际转发远超预留要补记欠账，后续
+      // 拉取相应多等；短块/EOF 退还不白等）。
+      if (pacer != null) {
+        final diff = sent - span;
+        if (diff > 0) {
+          pacer.charge(diff);
+        } else if (diff < 0) {
+          pacer.refund(-diff);
+        }
+      }
       if ((endWanted != null && next > endWanted) ||
           (total != null && next >= total) ||
           (ignoredRange &&

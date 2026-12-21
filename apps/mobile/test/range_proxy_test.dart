@@ -207,7 +207,7 @@ void main() {
       expect(proxy.diagnosticsSnapshot(), [
         'range-proxy#1 role=video host=127.0.0.1 req=13 status={206:12,403:1} '
             'retry=1 cont=0 empty=1 misalign=1 cursor=10000 '
-            'sent=10000 lastErr=none'
+            'sent=10000 paced=0 pacedMs=0 lastErr=none'
       ]);
     });
 
@@ -225,7 +225,7 @@ void main() {
       expect(proxy.diagnosticsSnapshot(), [
         'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=1 empty=0 misalign=0 cursor=10000 '
-            'sent=10000 lastErr=none'
+            'sent=10000 paced=0 pacedMs=0 lastErr=none'
       ]);
     });
 
@@ -236,7 +236,7 @@ void main() {
       expect(proxy.diagnosticsSnapshot(), [
         'range-proxy#1 role=video host=127.0.0.1 req=6 status={206:5,416:1} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
-            'sent=4500 lastErr=none'
+            'sent=4500 paced=0 pacedMs=0 lastErr=none'
       ]);
     });
 
@@ -247,7 +247,7 @@ void main() {
       expect(proxy.diagnosticsSnapshot(), [
         'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=0 empty=0 misalign=1 cursor=10000 '
-            'sent=10000 lastErr=none'
+            'sent=10000 paced=0 pacedMs=0 lastErr=none'
       ]);
     });
 
@@ -259,7 +259,7 @@ void main() {
       expect(proxy.diagnosticsSnapshot(), [
         'range-proxy#1 role=video host=127.0.0.1 req=12 status={206:10,416:2} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
-            'sent=10000 lastErr=none'
+            'sent=10000 paced=0 pacedMs=0 lastErr=none'
       ]);
     });
 
@@ -329,6 +329,73 @@ void main() {
       final settled = upstreamRequests;
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(upstreamRequests, settled);
+    });
+
+    test('限速：突发后暂停上游拉取，数据完整且诊断计数', () async {
+      // 注入小突发/小速率：10000 字节、突发 2000、
+      // 速率 20000B/s，分块 1000。突发覆盖首块+一块，
+      // 其余 8 块每块约等 50ms，总耗时明显 > 全速。
+      final proxy = BoundedRangeProxy(
+        chunkBytes: 1000,
+        firstChunkBytes: 1000,
+        paceRateOverrideBytesPerSec: 20000,
+        paceBurstOverrideBytes: 2000,
+      );
+      final url = await proxy.register(
+          'http://127.0.0.1:${upstream.port}/audio?sig=secret', const {});
+      final client = HttpClient();
+      try {
+        final sw = Stopwatch()..start();
+        final req = await client.getUrl(Uri.parse(url));
+        req.headers.set('Range', 'bytes=0-');
+        final res = await req.close();
+        final bytes = await res.expand((c) => c).toList();
+        sw.stop();
+        expect(bytes, data);
+        // (10000-2000)/20000 = 400ms 理论下限，留余量
+        expect(sw.elapsedMilliseconds, greaterThan(250));
+        final line = proxy.diagnosticsSnapshot().single;
+        expect(line, contains('sent=10000'));
+        final paced =
+            int.parse(RegExp(r'paced=(\d+)').firstMatch(line)!.group(1)!);
+        expect(paced, greaterThan(0));
+        expect(line, contains('lastErr=none'));
+      } finally {
+        client.close(force: true);
+      }
+    });
+
+    test('限速等待中客户端断开立即收尾，不傻等不续拉', () async {
+      // 突发只够首块，速率极低：第二块要等很久，
+      // 客户端断开后应立刻收尾而非等满。
+      final proxy = BoundedRangeProxy(
+        chunkBytes: 1000,
+        firstChunkBytes: 1000,
+        paceRateOverrideBytesPerSec: 1000,
+        paceBurstOverrideBytes: 1000,
+      );
+      final url = await proxy.register(
+          'http://127.0.0.1:${upstream.port}/audio?sig=secret', const {});
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('Range', 'bytes=0-');
+      final res = await req.close();
+      final firstData = Completer<void>();
+      final sub = res.listen((_) {
+        if (!firstData.isCompleted) firstData.complete();
+      }, onError: (_) {});
+      await firstData.future;
+      await sub.cancel();
+      client.close(force: true);
+      var line = '';
+      for (var i = 0; i < 30; i++) {
+        final snap = proxy.diagnosticsSnapshot();
+        if (snap.isNotEmpty) line = snap.single;
+        if (line.contains('lastErr=client-disconnect')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(line, contains('lastErr=client-disconnect'));
+      expect(upstreamRequests, lessThan(5));
     });
   });
 }
