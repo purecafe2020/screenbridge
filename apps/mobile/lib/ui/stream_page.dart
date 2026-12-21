@@ -577,6 +577,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     }
     _recorder?.stop();
+    unawaited(_obsRelay?.stop() ?? Future<void>.value());
     _player?.dispose();
     _urlCtrl.dispose();
     _urlFocus.dispose();
@@ -1137,6 +1138,13 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _watchdogPrevPct = 0;
     _bannerPrevPosition = Duration.zero;
     final url = c.url.isEmpty ? _urlCtrl.text.trim() : c.url;
+    // OBS 交付中切台：上游原地跟随新频道，OBS 地址不变；
+    // 状态条随下面的 setState 刷新频道名，不弹 toast 打扰。
+    final obs = _obsRelay;
+    if (obs != null && url.isNotEmpty && url != obs.sourceUrl) {
+      obs.swapSource(
+          sourceUrl: url, headers: c.headers, sourceName: c.name);
+    }
     setState(() {
       _selected = c;
       _mediaState = _MediaState.player;
@@ -2829,54 +2837,120 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   }
 
   ObsRelay? _obsRelay;
+  bool _obsBusy = false;
 
-  /// 交付 OBS 原型：本地回环中继带请求头代理当前源，
-  /// OBS 媒体源填本地地址；场景/录制/推流由 OBS 做。
-  Future<void> _openObsHandoff() async {
+  /// 一键交付 OBS：点捕获条「OBS」即起本地中继 + 自动复制
+  /// 固定地址 + toast，不再弹对话框迷宫。已在交付时再点 =
+  /// 原地换源到当前频道（地址不变）并重新复制地址；切台时
+  /// 上游自动跟随（见 _selectChannel）。停止在常驻状态条。
+  Future<void> _deliverToObs() async {
+    if (_obsBusy) return;
     final channel = _selected;
     if (channel == null) {
       _toast(S.tr('先点一个频道'));
       return;
     }
     final url = channel.url.isEmpty ? _urlCtrl.text.trim() : channel.url;
-    await _obsRelay?.stop();
-    try {
-      _obsRelay = await ObsRelay.start(
-          sourceUrl: url, headers: channel.headers);
-    } catch (e) {
-      _toast(S.tr('本地中继启动失败：{e}', {'e': '$e'}));
+    if (url.isEmpty) {
+      _toast(S.tr('这个频道还没有可交付的源，先播放再点 OBS'));
       return;
     }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.tr('交付 OBS')),
-        content: SelectableText(S.tr(
-            '在 OBS 添加「媒体源」，取消「本地文件」，填入：\n{u}\n\n保持本软件运行；停止交付后该地址失效。录制与推流在 OBS 里完成。',
-            {'u': _obsRelay!.obsUrl})),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(
-                  ClipboardData(text: _obsRelay!.obsUrl));
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: Text(S.tr('复制地址')),
-          ),
-          TextButton(
-            onPressed: () async {
-              await _obsRelay?.stop();
-              _obsRelay = null;
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: Text(S.tr('停止交付')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(S.tr('关闭')),
-          ),
-        ],
+    _obsBusy = true;
+    try {
+      final existing = _obsRelay;
+      if (existing != null) {
+        final swapped = existing.sourceUrl != url;
+        existing.swapSource(
+            sourceUrl: url, headers: channel.headers, sourceName: channel.name);
+        await Clipboard.setData(ClipboardData(text: existing.obsUrl));
+        if (!mounted) return;
+        setState(() {});
+        _toast(swapped
+            ? S.tr('OBS 交付已切换到「{name}」，地址不变，已复制', {'name': channel.name})
+            : S.tr('OBS 地址已复制：{u}', {'u': existing.obsUrl}));
+        return;
+      }
+      final relay = await ObsRelay.start(
+          sourceUrl: url, headers: channel.headers, sourceName: channel.name);
+      if (!mounted) {
+        await relay.stop();
+        return;
+      }
+      setState(() => _obsRelay = relay);
+      await Clipboard.setData(ClipboardData(text: relay.obsUrl));
+      if (!mounted) return;
+      if (relay.portFallback) {
+        _toast(relay.occupiedByOwnRelay
+            ? S.tr('固定端口被旧的交付占用，已改用 {u}（已复制），OBS 里填这个地址', {'u': relay.obsUrl})
+            : S.tr('固定端口 {p} 被占用，已改用 {u}（已复制），OBS 里填这个地址',
+                {'p': '${ObsRelay.fixedPort}', 'u': relay.obsUrl}));
+      } else {
+        _toast(S
+            .tr('OBS 地址已复制：{u}，在 OBS 添加媒体源粘贴即可，之后换频道不用改', {'u': relay.obsUrl}));
+      }
+    } catch (e) {
+      if (mounted) _toast(S.tr('本地中继启动失败：{e}', {'e': '$e'}));
+    } finally {
+      _obsBusy = false;
+    }
+  }
+
+  Future<void> _stopObsDelivery() async {
+    final relay = _obsRelay;
+    if (relay == null) return;
+    setState(() => _obsRelay = null);
+    await relay.stop();
+    if (mounted) _toast(S.tr('已停止 OBS 交付'));
+  }
+
+  /// OBS 交付常驻状态条：交付中一直可见（不随捕获条隐藏），
+  /// 显示当前源频道名 + 实际地址，可复制、可停止。
+  Widget _buildObsStatusBar() {
+    final relay = _obsRelay;
+    if (relay == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final name = relay.sourceName.isEmpty ? S.tr('当前源') : relay.sourceName;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          border: Border.all(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.fiber_manual_record, size: 12, color: scheme.error),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                S.tr('OBS 交付中：{name} · {u}',
+                        {'name': name, 'u': relay.obsUrl}) +
+                    (relay.portFallback ? S.tr('（固定端口被占用）') : ''),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            IconButton(
+              tooltip: S.tr('复制地址'),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.copy, size: 18),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: relay.obsUrl));
+                if (mounted) {
+                  _toast(S.tr('OBS 地址已复制：{u}', {'u': relay.obsUrl}));
+                }
+              },
+            ),
+            TextButton(
+              onPressed: _stopObsDelivery,
+              child: Text(S.tr('停止交付')),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4222,9 +4296,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 捕获动作条（窗口下方常驻）：五等分图标+短标签——
-  /// 截图 / 录像 / 切片 / 下载 / 更多。下载复用频道行的整文件
-  /// 下载（当前选中频道）；转推收进「更多」，不丢动作。
+  /// 捕获动作条（窗口下方常驻）：六等分图标+短标签——
+  /// 截图 / 录像 / 切片 / OBS / 下载 / 更多。OBS 一键交付
+  /// 常驻可见不进「更多」；下载复用频道行的整文件下载
+  /// （当前选中频道）；官方转推收进「更多」，不丢动作。
   /// 定时录制入口暂时收起，服务器版再启用（引擎与已有任务照常
   /// 运行，见 _showScheduleDialog 上方注释）。
   Widget _buildCaptureBar() {
@@ -4266,6 +4341,17 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           const SizedBox(width: 6),
           Expanded(
             child: _buildActionTile(
+              icon: _obsRelay != null
+                  ? Icons.cast_connected
+                  : Icons.cast_outlined,
+              label: _obsRelay != null ? S.tr('交付中') : 'OBS',
+              primary: true,
+              onTap: _obsBusy ? null : _deliverToObs,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _buildActionTile(
               icon: Icons.download_outlined,
               label: S.tr('下载'),
               onTap: (_recording || _downloading || _selected == null)
@@ -4278,26 +4364,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             child: PopupMenuButton<String>(
               tooltip: S.tr('更多'),
               padding: EdgeInsets.zero,
-              onSelected: (v) => v == 'obs' ? _openObsHandoff() : _openRelay(),
+              onSelected: (v) => _openRelay(),
               itemBuilder: (_) => [
-                PopupMenuItem<String>(
-                  value: 'obs',
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.cast_connected, size: 18),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          S.tr('交付 OBS（本地中继）'),
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
                 PopupMenuItem<String>(
                   value: 'relay',
                   child: Row(
@@ -5053,6 +5121,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                         _buildInputArea(),
                         _buildMediaWindow(),
                         _buildCaptureBar(),
+                        _buildObsStatusBar(),
                         const SizedBox(height: 24),
                       ],
                     ),
@@ -5079,6 +5148,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                     _buildInputArea(compact: compact),
                     _buildMediaWindow(maxHeight: playerCap),
                     _buildCaptureBar(),
+                    _buildObsStatusBar(),
                     Expanded(
                       child: _buildChannelSection(fill: true, compact: compact),
                     ),

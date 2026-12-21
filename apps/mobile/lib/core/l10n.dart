@@ -91,7 +91,33 @@ class S {
     '粘贴': 'Paste',
     '下载': 'Download',
     '电视画面，一键到手机': 'Your TV screen, one tap to your phone',
-    '零安装抓大屏 · 源流解析 · 包装推流': 'Zero-install capture · Stream parsing · Packaged push',
+    '零安装抓大屏 · 源流解析 · OBS 交付': 'Zero-install capture · Stream parsing · OBS handoff',
+    'OBS 交付优先': 'OBS handoff first',
+    '交付 OBS（推荐）': 'Send to OBS (recommended)',
+    '选一个频道播放，点捕获条「OBS」一键复制固定地址 {u}，OBS 媒体源填一次即可':
+        'Play a channel, tap OBS in the capture bar to copy the fixed address {u}; enter it once as an OBS media source',
+    '播单推流（官方 RTMP）': 'Playlist push (official RTMP)',
+    '无人直播，推到自己直播间的推流地址':
+        'Unattended live to your own stream key',
+    '交付中': 'Live to OBS',
+    '这个频道还没有可交付的源，先播放再点 OBS':
+        'This channel has no source to hand off yet — play it first, then tap OBS',
+    'OBS 交付已切换到「{name}」，地址不变，已复制':
+        'OBS handoff switched to "{name}"; address unchanged, copied',
+    'OBS 地址已复制：{u}': 'OBS address copied: {u}',
+    '固定端口被旧的交付占用，已改用 {u}（已复制），OBS 里填这个地址':
+        'Fixed port is held by an earlier handoff; using {u} instead (copied) — enter this in OBS',
+    '固定端口 {p} 被占用，已改用 {u}（已复制），OBS 里填这个地址':
+        'Fixed port {p} is taken; using {u} instead (copied) — enter this in OBS',
+    'OBS 地址已复制：{u}，在 OBS 添加媒体源粘贴即可，之后换频道不用改':
+        'OBS address copied: {u}. Paste it into an OBS media source once; switching channels needs no change',
+    '本地中继启动失败：{e}': 'Local relay failed to start: {e}',
+    '已停止 OBS 交付': 'OBS handoff stopped',
+    '当前源': 'current source',
+    'OBS 交付中：{name} · {u}': 'Sending to OBS: {name} · {u}',
+    '（固定端口被占用）': ' (fixed port taken)',
+    '复制地址': 'Copy address',
+    '停止交付': 'Stop',
     '抓大屏': 'Capture TV',
     '截图 · 录像': 'Screenshot · Record',
     '源流解析': 'Parse streams',

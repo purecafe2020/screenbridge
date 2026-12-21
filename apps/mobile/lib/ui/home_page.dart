@@ -22,6 +22,7 @@ import 'self_host_guide.dart';
 import 'settings_page.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
+import '../core/obs_relay.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -533,7 +534,7 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 6),
           Text(
-            S.tr('零安装抓大屏 · 源流解析 · 包装推流'),
+            S.tr('零安装抓大屏 · 源流解析 · OBS 交付'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -544,7 +545,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 四宫格（2×2）优先入口：抓大屏 / 源流解析 / 播单推流 / 磁力。
+  /// 四宫格（2×2）优先入口：抓大屏 / 源流解析 / 推流 / 磁力。
   Widget _buildTiles() {
     return Column(
       children: [
@@ -580,14 +581,10 @@ class _HomePageState extends State<HomePage> {
           children: [
             Expanded(
               child: _tile(
-                icon: Icons.playlist_play,
-                label: S.tr('播单推流'),
-                subtitle: S.tr('无人直播'),
-                onTap: () {
-                  Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => const LoopPushPage(),
-                  ));
-                },
+                icon: Icons.cast_outlined,
+                label: S.tr('推流'),
+                subtitle: S.tr('OBS 交付优先'),
+                onTap: _showPushSheet,
               ),
             ),
             const SizedBox(width: 10),
@@ -607,6 +604,45 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ],
+    );
+  }
+
+  /// 推流入口：OBS 交付为主（固定地址、换频道不用改 OBS），
+  /// 官方 RTMP 播单推流为辅，排在后面。
+  void _showPushSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.cast_connected),
+              title: Text(S.tr('交付 OBS（推荐）')),
+              subtitle: Text(S.tr('选一个频道播放，点捕获条「OBS」一键复制固定地址 {u}，OBS 媒体源填一次即可',
+                  {'u': ObsRelay.fixedObsUrl})),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const StreamPage()),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_play),
+              title: Text(S.tr('播单推流（官方 RTMP）')),
+              subtitle: Text(S.tr('无人直播，推到自己直播间的推流地址')),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const LoopPushPage(),
+                ));
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
