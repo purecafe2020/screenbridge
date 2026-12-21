@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -7,6 +8,8 @@ import 'l10n.dart';
 import 'parse_backend.dart';
 import 'playback_probe.dart';
 import 'stream_resolver.dart';
+import 'web_page.dart';
+import 'youtube_login_state.dart';
 
 /// YouTube 解析器：把用户贴的 YouTube 视频链接解析成可播放的合成流。
 ///
@@ -18,16 +21,24 @@ import 'stream_resolver.dart';
 /// 拒绝 open-ended 请求、只认有界 Range（播放器 open-ended
 /// 拉流会一直缓冲黑屏，2026-12-12 真机实测），VISIONOS 的
 /// 地址无 n 限速参数、无 cipher、各种请求形状都认，yt-dlp
-/// 已把它列为默认首选。只用游客身份，
-/// 不用 API key、不要求、不读取、更不保存用户的 YouTube 登录态；
-/// 全部客户端都拿不到合成流时，若用户配置了自己的解析服务，
-/// 自动转交解析服务（yt-dlp 在用户自己的服务器上处理），
-/// 仍失败才如实报错。
+/// 已把它列为默认首选。游客优先、不用 API key。
+/// 游客全部失败且失败原因是机器人检查/要求登录、并且用户
+/// 已在设置里用自己的账号登录过 YouTube（本机开关开启）时，
+/// 再借 WebView 里的登录会话在 youtube.com 页面上下文里
+/// 重试一次 Innertube player（TVHTML5 → MWEB → VISIONOS）：
+/// 会话只留在 WebView 里，App 不读取、不导出、不落盘、
+/// 不记录任何 Cookie，SAPISIDHASH 也只在页面内计算并
+/// 只发往 YouTube 自己。仍失败时，若用户配置了自己的
+/// 解析服务，自动转交解析服务（yt-dlp 在用户自己的服务器
+/// 上处理），再失败才如实报错。
 ///
 /// 合规底线（与 docs/parsing-compliance.md 对应，代码层面强制）：
 /// - 只解析用户主动粘贴的单条视频链接，不批量抓取、不爬频道/搜索；
-/// - playabilityStatus 非 OK（需登录、会员、年龄验证、私密/已删除）
-///   时如实报错，不尝试任何绕过（不伪造身份、不借用他人 Cookie）；
+/// - playabilityStatus 非 OK（会员、年龄验证、私密/已删除等
+///   真权限问题）时如实报错，不尝试任何绕过（不伪造身份、
+///   不借用他人 Cookie）；登录解析只用用户自己的账号、只在
+///   游客被机器人检查/要求登录时重试，付费/私密/年龄内容
+///   借登录态也拿不到就如实报错，绝不绕过；
 /// - 优先取带声音的合成流（formats 里带直接 url 的 muxed 流）或
 ///   直播的 hlsManifestUrl；各客户端都只有分离音视频流时，取
 ///   adaptiveFormats 里带直接 url 的画面流+声音流做真合流播放
@@ -245,6 +256,34 @@ class YoutubeResolver implements StreamResolver {
             'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
     }
+    // 游客全部失败：若是机器人检查/要求登录且用户已在设置
+    // 里登录自己的 YouTube 账号，借 WebView 登录会话重试
+    // 一次（见 _tryYoutubeAuthResolve）。游客优先不变，
+    // 登录解析只是这一类失败的回退，不改变成功路径。
+    final loginEnabled = await YoutubeLoginState.isEnabled();
+    var authNote = '';
+    if (shouldTryYoutubeAuth(
+            clientFailures.map((f) => f.kind), loginEnabled) &&
+        webViewResolverSupported(
+            isAndroid: Platform.isAndroid, isWindows: Platform.isWindows)) {
+      final auth = await _tryYoutubeAuthResolve(id, maxHeight: maxHeight);
+      clientNotes.addAll(auth.notes);
+      final stream = auth.stream;
+      if (stream != null) {
+        if (maxHeight == null && excludeClients.isEmpty) {
+          _youtubeAlternateCache.put(id, [YoutubeAlternate(stream)]);
+        }
+        return ResolvedStream(
+          channels: [_channelForStream(stream)],
+          sourceUrl: url,
+          diagnostics: 'youtube auth=webview client=${stream.clientName}; '
+              'guest: ${clientNotes.join(' | ')}; '
+              'proxy=${describeEgressFor('https://www.youtube.com/')}; '
+              'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
+        );
+      }
+      authNote = S.tr('登录解析也未成功。');
+    }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
     // 由播放看门狗决定何时转交解析服务。报错带逐客户端
@@ -254,6 +293,8 @@ class YoutubeResolver implements StreamResolver {
     final failure = StreamSourceException(
         '${formatYoutubeClientFailures(clientFailures)}'
         '（proxy=${describeEgressFor('https://www.youtube.com/')}）'
+        '$authNote'
+        '${botChecked && !loginEnabled ? S.tr('可在设置里登录自己的 YouTube 账号后重试。') : ''}'
         '${botChecked && !ParseBackend.configured ? S.tr('出路：换一个网络/代理出口或稍后重试；或在设置里配置你自己的解析服务并在服务侧登录你自己的 YouTube 账号（Cookie 只留在你的服务器），之后这类链接会自动转交处理。') : ''}');
     if (!backendFallback) throw failure;
     return resolveViaBackendOrThrow(url, failure);
@@ -1358,6 +1399,181 @@ bool isYoutubeBotCheck(String? reason) {
     if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
   };
   return (body: body, headers: headers);
+}
+
+/// YouTube 官方首页：登录页与登录解析的页面上下文都用它。
+const youtubeHomeUrl = 'https://www.youtube.com/';
+
+/// 登录/登录解析用的桌面 Chrome UA：WebView 默认 UA 会被
+/// Google 登录判定为嵌入式浏览器而拒绝登录，必须用桌面
+/// Chrome UA 打开官方页面（与元宝登录同一做法）。
+const youtubeDesktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) '
+    'Chrome/131.0.0.0 Safari/537.36';
+
+/// 登录解析依次尝试的客户端：TVHTML5/MWEB 对登录会话的
+/// 接受度最好，VISIONOS 垫底（地址规则最宽容）。复用
+/// 游客客户端配置（clientName/id/version/UA/字段）。
+const youtubeAuthClientNames = ['TVHTML5', 'MWEB', 'VISIONOS'];
+
+/// 是否值得借登录态重试（纯函数）：开关开启，且游客失败
+/// 里有机器人检查或要求登录。真权限问题（会员/私密/已
+/// 删除等 unavailable）与无合成流（noMuxed）借登录态也
+/// 变不了，不重试、不打扰用户会话。
+bool shouldTryYoutubeAuth(
+        Iterable<YoutubeFailureKind?> kinds, bool loginEnabled) =>
+    loginEnabled &&
+    kinds.any((k) =>
+        k == YoutubeFailureKind.botCheck ||
+        k == YoutubeFailureKind.loginRequired);
+
+/// 登录解析的客户端配置（按 youtubeAuthClientNames 顺序，
+/// 纯函数）：从游客配置表里按名取，配置缺失时跳过该家。
+List<YoutubeClientProfile> youtubeAuthProfiles() => [
+      for (final name in youtubeAuthClientNames)
+        for (final p in youtubeClientProfiles)
+          if (p.clientName == name) p,
+    ];
+
+/// 登录解析的页面内 JS（纯函数，可单测）：在 youtube.com
+/// 页面上下文里以用户自己的登录会话依次 POST Innertube
+/// player（credentials:'include'，Cookie 由 WebView 会话
+/// 自动携带）。请求体与游客路线同一形状
+/// （buildYoutubePlayerRequest，不带 visitorData——登录
+/// 会话不需要游客身份）；头带 X-Youtube-Client-Name/
+/// Version 与 X-Goog-AuthUser: 0。SAPISID/__Secure-3PAPISID
+/// 在页面内可读时，页面内算 SAPISIDHASH 作 Authorization
+/// （YouTube 网页端自己的做法），Cookie 值本身绝不回传
+/// Dart、绝不落盘、绝不进日志/诊断。响应只回传 Dart 需要
+/// 的 playabilityStatus/videoDetails/streamingData 三段
+/// 文本，逐客户端一条，Dart 侧 jsonDecode 后走同一套
+/// tryParseYoutubePlayerResponse 判定成败。
+String buildYoutubeAuthJs(String videoId) {
+  final attempts = [
+    for (final profile in youtubeAuthProfiles())
+      {
+        'client': profile.clientName,
+        'clientId': profile.clientId,
+        'clientVersion': profile.clientVersion,
+        'body': buildYoutubePlayerRequest(profile, videoId, null).body,
+      },
+  ];
+  return '''
+(async function(){
+var attempts=${jsonEncode(attempts)};
+function cookieVal(name){var parts=document.cookie.split(';');
+for(var i=0;i<parts.length;i++){var kv=parts[i].trim();
+var eq=kv.indexOf('=');if(eq>0&&kv.slice(0,eq)===name)return kv.slice(eq+1);}
+return '';}
+async function authHeader(){
+var sapisid=cookieVal('SAPISID')||cookieVal('__Secure-3PAPISID');
+if(!sapisid||!window.crypto||!crypto.subtle)return '';
+var ts=Math.floor(Date.now()/1000);
+var data=new TextEncoder().encode(ts+' '+sapisid+' https://www.youtube.com');
+var buf=await crypto.subtle.digest('SHA-1',data);
+var hex=Array.from(new Uint8Array(buf)).map(function(b){
+return b.toString(16).padStart(2,'0');}).join('');
+return 'SAPISIDHASH '+ts+'_'+hex;}
+var authorization='';
+try{authorization=await authHeader();}catch(e){}
+var out=[];
+for(var i=0;i<attempts.length;i++){
+var a=attempts[i];
+try{
+var headers={'Content-Type':'application/json',
+'X-Youtube-Client-Name':a.clientId,
+'X-Youtube-Client-Version':a.clientVersion,
+'X-Goog-AuthUser':'0'};
+if(authorization)headers['Authorization']=authorization;
+var res=await fetch('/youtubei/v1/player?prettyPrint=false',
+{method:'POST',credentials:'include',headers:headers,
+body:JSON.stringify(a.body)});
+var text=await res.text();
+var body=text;
+try{var j=JSON.parse(text);
+body=JSON.stringify({playabilityStatus:j.playabilityStatus,
+videoDetails:j.videoDetails,streamingData:j.streamingData});}catch(e){}
+out.push({client:a.client,http:res.status,body:body});
+}catch(e){out.push({client:a.client,http:0,body:'',
+error:String(e&&e.message?e.message:e)});}
+}
+return JSON.stringify(out);
+})()
+''';
+}
+
+/// 解析登录解析 JS 的回传文本（纯函数）：逐客户端的响应
+/// 文本列表；格式不对返回空列表，调用方按失败处理。
+List<({String client, String body})> parseYoutubeAuthResults(String text) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } catch (_) {
+    return const [];
+  }
+  if (decoded is! List) return const [];
+  return [
+    for (final e in decoded)
+      if (e is Map && e['client'] is String && e['body'] is String)
+        (client: e['client'] as String, body: e['body'] as String),
+  ];
+}
+
+/// 借 WebView 登录会话重试解析（游客被机器人检查/要求
+/// 登录时调用）：隐藏 WebView 打开 youtube.com 首页，
+/// 页面内 JS 以用户自己的会话依次试 TVHTML5/MWEB/
+/// VISIONOS，Dart 侧逐条 tryParse，首个成功即返回。
+/// 总时限约 25 秒封顶。任何失败都只记诊断 note（客户端
+/// 名 + 失败分类，绝不含 Cookie），返回 stream=null
+/// 由调用方抛回游客原始错误并注明登录解析也未成功。
+Future<({YoutubeStream? stream, List<String> notes})> _tryYoutubeAuthResolve(
+    String videoId,
+    {int? maxHeight}) async {
+  final notes = <String>[];
+  final String text;
+  try {
+    text = await evalWebPage(
+      youtubeHomeUrl,
+      youtubeDesktopUa,
+      buildYoutubeAuthJs(videoId),
+      const Duration(seconds: 25),
+    );
+  } catch (_) {
+    // 页面打不开/超时/WebView2 缺失：不把桥的原始错误
+    // （可能含页面细节）带进诊断，只记类别。
+    notes.add('auth=webview error');
+    return (stream: null, notes: notes);
+  }
+  for (final r in parseYoutubeAuthResults(text)) {
+    final profile =
+        youtubeClientProfiles.where((p) => p.clientName == r.client).firstOrNull;
+    if (profile == null) continue;
+    final YoutubeParseOutcome outcome;
+    try {
+      final decoded = jsonDecode(r.body);
+      if (decoded is! Map<String, dynamic>) {
+        notes.add('auth ${r.client}: malformed');
+        continue;
+      }
+      outcome = tryParseYoutubePlayerResponse(decoded,
+          userAgent: profile.userAgent,
+          clientName: r.client,
+          maxHeight: maxHeight);
+    } catch (_) {
+      notes.add('auth ${r.client}: malformed');
+      continue;
+    }
+    final stream = outcome.stream;
+    if (stream != null) {
+      notes.add('auth=webview client=${r.client} '
+          '${stream.isPair ? 'pair' : stream.isHlsManifest ? 'hls' : 'muxed'} '
+          '${stream.height}p');
+      return (stream: stream, notes: notes);
+    }
+    notes.add('auth ${r.client}: ${outcome.failureKind?.name}');
+  }
+  if (notes.isEmpty) notes.add('auth=webview no-result');
+  return (stream: null, notes: notes);
 }
 
 /// Innertube player 接口的薄封装：游客身份，不带 API key、

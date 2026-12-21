@@ -777,6 +777,27 @@ class S {
     '视频号': 'WeChat Channels',
     '贴微信视频号分享链接': 'Paste a WeChat Channels share link',
     '视频号视频': 'WeChat Channels video',
+    // —— YouTube 自有账号登录解析 ——
+    '登录 YouTube（自己的账号）': 'Log in to YouTube (your own account)',
+    '游客解析被 YouTube 机器人检查拦下时，可以借你自己的账号重试：请用你自己的账号在 YouTube 官方页面登录一次。登录态只留在这台设备的浏览器会话里，App 不读取、不导出、不保存你的 Cookie；只在游客解析被机器人检查或要求登录时才借用，平时仍走游客解析。付费/会员/私密/年龄限制内容不会因此绕过，拿不到仍如实报错。':
+        'When guest parsing is stopped by YouTube\'s bot check, it can retry with your own account: log in once on the official YouTube page. Your session stays in this device\'s browser session — the app never reads, exports or stores your cookies. It is only used when guest parsing hits a bot check or login requirement; otherwise guest parsing is unchanged. Paid/member/private/age-restricted content is never bypassed.',
+    '在 YouTube 官方页面登录后，点右上角「登录完成」':
+        'After logging in on the official YouTube page, tap "Done logging in"',
+    '已开启登录解析：游客解析被机器人检查时将借你的账号重试':
+        'Login parsing on: bot-checked guest parsing will retry with your account',
+    '当前已登录（本机）。游客解析被机器人检查或要求登录时，会借这台设备浏览器会话里的登录态重试；App 不读取、不导出 Cookie。停用只是不再借登录态解析，不会清除浏览器会话里的登录状态；如需彻底退出，请点「重新登录」打开页面后在 YouTube 页面内退出账号。':
+        'Logged in on this device. When guest parsing hits a bot check or login requirement, it retries using the session in this device\'s browser; the app never reads or exports cookies. Turning this off only stops using the session for parsing — it does not clear the browser session. To sign out completely, tap "Log in again" and sign out on the YouTube page.',
+    '停用登录解析': 'Turn off login parsing',
+    '重新登录': 'Log in again',
+    '已停用登录解析（浏览器会话里的登录状态未清除）':
+        'Login parsing off (browser session not cleared)',
+    '已登录（本机）：游客被机器人检查时借你的账号重试':
+        'Logged in on this device: bot-checked guest parsing retries with your account',
+    '未登录：游客解析被机器人检查时可借你的账号重试':
+        'Not logged in: bot-checked guest parsing can retry with your account',
+    '登录解析也未成功。': 'Parsing with your logged-in account also failed.',
+    '可在设置里登录自己的 YouTube 账号后重试。':
+        'You can log in with your own YouTube account in Settings and retry.',
     '登录腾讯元宝': 'Log in to Tencent Yuanbao',
     '去登录': 'Log in',
     '登录完成': 'Done logging in',
