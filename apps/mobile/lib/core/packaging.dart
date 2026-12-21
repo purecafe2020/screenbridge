@@ -21,6 +21,7 @@ class PackagingSettings {
     this.introEachLoop = false,
     this.smartFillMode = SmartFillMode.off,
     this.bgmPath = '',
+    this.watermarkEnabled = false,
   });
 
   String nickname;
@@ -42,6 +43,10 @@ class PackagingSettings {
   /// 仅铺到无声源上；源有声时混音需转码，如实跳过。
   String bgmPath;
 
+  /// 推流时把 Logo 作水印叠右上角（需本机 ffmpeg 转码，
+  /// 无 ffmpeg 如实跳过水印）。默认关，不惊扰。
+  bool watermarkEnabled;
+
   Map<String, dynamic> toJson() => {
         'nickname': nickname,
         'titleTemplate': titleTemplate,
@@ -52,6 +57,7 @@ class PackagingSettings {
         'introEachLoop': introEachLoop,
         'smartFill': smartFillMode.name,
         'bgmPath': bgmPath,
+        'watermarkEnabled': watermarkEnabled,
       };
 
   factory PackagingSettings.fromJson(Map<String, dynamic> j) =>
@@ -65,6 +71,7 @@ class PackagingSettings {
         introEachLoop: j['introEachLoop'] as bool? ?? false,
         smartFillMode: SmartFillMode.fromName(j['smartFill'] as String?),
         bgmPath: j['bgmPath'] as String? ?? '',
+        watermarkEnabled: j['watermarkEnabled'] as bool? ?? false,
       );
 }
 

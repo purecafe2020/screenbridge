@@ -242,6 +242,18 @@ class _PackagingPageState extends State<PackagingPage> {
                 ),
             ],
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(S.tr('推流时 Logo 作水印（右上角）')),
+            subtitle: Text(S.tr('需桌面版本机 ffmpeg 转码；没有则不叠水印照常推流')),
+            value: _settings.watermarkEnabled,
+            onChanged: _loaded
+                ? (v) {
+                    setState(() => _settings.watermarkEnabled = v);
+                    _save();
+                  }
+                : null,
+          ),
           const SizedBox(height: 12),
           Text(S.tr('背景色'), style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 4),

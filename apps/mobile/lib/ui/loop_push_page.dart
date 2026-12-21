@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../core/ffmpeg_loop.dart';
 import '../core/license.dart';
 import '../core/live_push.dart';
 import '../core/loop_push.dart';
@@ -110,7 +111,7 @@ class _LoopPushPageState extends State<LoopPushPage> {
   Future<void> _addLocalFiles() async {
     const group = XTypeGroup(
       label: 'video',
-      extensions: ['mp4', 'mov', 'm4v'],
+      extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'flv', 'ts'],
     );
     final files = await openFiles(acceptedTypeGroups: [group]);
     if (files.isEmpty || !mounted) return;
@@ -125,6 +126,44 @@ class _LoopPushPageState extends State<LoopPushPage> {
       }
     });
     await _persist();
+  }
+
+  /// 文件夹整批加入（脚本原理）：选一个文件夹，里面视频
+  /// 按文件名自然序进播单，循环推流即无人循环。已在播单
+  /// 的跳过，不重复。
+  Future<void> _addFolder() async {
+    final dir = await getDirectoryPath();
+    if (dir == null || !mounted) return;
+    final List<String> paths;
+    try {
+      paths = loopFolderVideoPaths(Directory(dir)
+          .listSync(followLinks: false)
+          .whereType<File>()
+          .map((f) => f.path));
+    } catch (e) {
+      _toast(S.tr('读取文件夹失败：{e}', {'e': '$e'}));
+      return;
+    }
+    if (paths.isEmpty) {
+      _toast(S.tr('这个文件夹里没有视频文件'));
+      return;
+    }
+    final existing = _items.map((i) => i.source).toSet();
+    var added = 0;
+    setState(() {
+      for (final path in paths) {
+        if (existing.contains(path)) continue;
+        _items.add(LoopItem(
+          id: _newId(),
+          kind: LoopItemKind.localFile,
+          title: path.split(RegExp(r'[/\\]')).last,
+          source: path,
+        ));
+        added++;
+      }
+    });
+    await _persist();
+    _toast(S.tr('已加入 {n} 个视频', {'n': '$added'}));
   }
 
   Future<void> _addHlsUrl() async {
@@ -269,6 +308,8 @@ class _LoopPushPageState extends State<LoopPushPage> {
         introEachLoop: _packaging.introEachLoop,
         smartFillMode: _packaging.smartFillMode,
         bgmPath: _packaging.bgmPath,
+        watermarkPath:
+            _packaging.watermarkEnabled ? _packaging.logoPath : '',
         onChanged: () {
           if (mounted) setState(() {});
         },
@@ -499,6 +540,11 @@ class _LoopPushPageState extends State<LoopPushPage> {
                 label: Text(S.tr('添加本地视频')),
               ),
               OutlinedButton.icon(
+                onPressed: _active ? null : _addFolder,
+                icon: const Icon(Icons.folder_outlined),
+                label: Text(S.tr('添加文件夹（整批循环）')),
+              ),
+              OutlinedButton.icon(
                 onPressed: _active ? null : _addHlsUrl,
                 icon: const Icon(Icons.link),
                 label: Text(S.tr('添加 HLS 频道')),
@@ -673,7 +719,7 @@ class _LoopPushPageState extends State<LoopPushPage> {
           ],
           const SizedBox(height: 20),
           Text(
-            S.tr('说明：本地文件只支持 H.264 + AAC 的 MP4/MOV（不转码，其他编码会如实跳过）；'
+            S.tr('说明：本地 H.264 + AAC 的 MP4/MOV 直接推；桌面版探测到本机 ffmpeg 时，其他格式/编码、大文件自动转码推，个人包装里开启后 Logo 作水印叠右上角（ffmpeg 放程序同目录或加入 PATH）。'
                 '网络条目支持 TS 分段的 HLS 源，直播频道没有结束点会一直推。'
                 '条目切换不是帧级无缝，会有短暂间隔。推流期间保持唤醒；'
                 '安卓退后台仍可能被系统回收，建议保持 App 在前台。'

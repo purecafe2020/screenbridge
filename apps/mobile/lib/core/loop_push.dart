@@ -8,6 +8,7 @@ import 'app_data.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'bgm_track.dart';
+import 'ffmpeg_loop.dart';
 import 'flv_muxer.dart';
 import 'hls_playlist.dart';
 import 'hls_recorder.dart' show StreamSourceException;
@@ -588,6 +589,7 @@ class LoopPushSession {
     bool introEachLoop = false,
     SmartFillMode smartFillMode = SmartFillMode.off,
     String bgmPath = '',
+    String watermarkPath = '',
     void Function()? onChanged,
   }) async {
     if (hasActive || PushActivity.busy) {
@@ -665,6 +667,7 @@ class LoopPushSession {
         isCancelled,
         smartFillMode: smartFillMode,
         bgm: bgm,
+        watermarkPath: watermarkPath,
         onLog: engine.logLine,
       ),
       reconnect: () async {
@@ -776,12 +779,16 @@ Future<void> playLoopItem(
   bool Function() isCancelled, {
   SmartFillMode smartFillMode = SmartFillMode.off,
   BgmTrack? bgm,
+  String watermarkPath = '',
   void Function(String line)? onLog,
 }) async {
   switch (item.kind) {
     case LoopItemKind.localFile:
       await _playLocalFile(item, sink, isCancelled,
-          smartFillMode: smartFillMode, bgm: bgm, onLog: onLog);
+          smartFillMode: smartFillMode,
+          bgm: bgm,
+          watermarkPath: watermarkPath,
+          onLog: onLog);
     case LoopItemKind.hlsUrl:
       await _playHls(item, sink, isCancelled,
           smartFillMode: smartFillMode, bgm: bgm, onLog: onLog);
@@ -826,19 +833,64 @@ Future<void> _playLocalFile(
   bool Function() isCancelled, {
   SmartFillMode smartFillMode = SmartFillMode.off,
   BgmTrack? bgm,
+  String watermarkPath = '',
   void Function(String line)? onLog,
 }) async {
   final file = File(item.source);
   if (!await file.exists()) {
     throw StreamSourceException(S.tr('文件不存在：{p}', {'p': item.source}));
   }
+  // ffmpeg 路径（桌面版探测到本机 ffmpeg 才走）：水印叠加、
+  // 非 MP4 容器、超大文件。无 ffmpeg 如实回落 remux/报错。
+  final lower = item.source.toLowerCase();
+  final isMp4 = lower.endsWith('.mp4') ||
+      lower.endsWith('.mov') ||
+      lower.endsWith('.m4v');
+  final wantWatermark =
+      watermarkPath.isNotEmpty && File(watermarkPath).existsSync();
+  final ffmpeg = await findFfmpeg();
+  Future<void> viaFfmpeg({required bool transcode, required String why}) async {
+    onLog?.call(S.tr('ffmpeg 推流（{w}）：{t}', {'w': why, 't': item.title}));
+    await runFfmpegLoopItem(
+      ffmpeg: ffmpeg!,
+      input: item.source,
+      watermarkPath: wantWatermark ? watermarkPath : '',
+      transcode: transcode,
+      emitVideo: sink.emitVideo,
+      emitAudio: sink.emitAudio,
+      isCancelled: isCancelled,
+    );
+  }
+
+  if (wantWatermark && ffmpeg != null) {
+    await viaFfmpeg(transcode: true, why: S.tr('水印叠加'));
+    return;
+  }
+  if (wantWatermark && ffmpeg == null) {
+    onLog?.call(S.tr('水印需要本机 ffmpeg，未探测到，本条不叠水印照常推流'));
+  }
+  if (!isMp4) {
+    if (ffmpeg == null) {
+      throw StreamSourceException(S.tr(
+          '这个格式需要本机 ffmpeg 转码推流，未探测到 ffmpeg（放到程序同目录或加入 PATH 后重试）'));
+    }
+    await viaFfmpeg(transcode: true, why: S.tr('转码'));
+    return;
+  }
   final raf = await file.open();
+  var rafClosed = false;
   try {
     final length = await raf.length();
     // moov 可能在头或尾：整文件读入索引解析最可靠；超大文件
     // 只读头尾各 16MB 拼接会让样本 offset 错位，故整读。
     // 播单本地文件通常为录像/短片，内存可接受；>512MB 如实拒绝。
     if (length > 512 * 1024 * 1024) {
+      if (ffmpeg != null) {
+        rafClosed = true;
+        await raf.close();
+        await viaFfmpeg(transcode: false, why: S.tr('大文件'));
+        return;
+      }
       throw StreamSourceException(
           S.tr('文件超过 512MB，无人推流暂不支持这么大的本地文件'));
     }
@@ -847,6 +899,12 @@ Future<void> _playLocalFile(
     try {
       info = parseMp4(bytes);
     } on Mp4Unsupported catch (e) {
+      if (ffmpeg != null) {
+        rafClosed = true;
+        await raf.close();
+        await viaFfmpeg(transcode: true, why: S.tr('转码'));
+        return;
+      }
       throw StreamSourceException(e.reason);
     }
     if (info.sps != null) {
@@ -921,7 +979,7 @@ Future<void> _playLocalFile(
       }
     }
   } finally {
-    await raf.close();
+    if (!rafClosed) await raf.close();
   }
 }
 
