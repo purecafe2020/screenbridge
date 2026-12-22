@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
 import 'parse_backend.dart';
+import 'platform_login.dart';
 import 'l10n.dart';
 import 'playback_probe.dart' show cappedRangeGetStatus;
 import 'stream_resolver.dart';
@@ -66,7 +67,12 @@ class WebShareResolver implements StreamResolver {
     // yt-dlp 提取器强的日韩平台（TVer 等）：配了自建解析服务就
     // 先走后端（页面本身不向访客暴露播放地址，WebView 干等
     // 20 秒×2 只是浪费）；后端失败再回 App 内提取兜底。
-    if (platform.preferBackend && ParseBackend.configured) {
+    // 已登录自己账号时登录态只在 App 内 WebView 会话里，
+    // 后端拿不到——跳过后端优先，先 App 内借会话重试，
+    // 失败仍由 resolveViaBackendOrThrow 转交后端兜底。
+    final loggedIn = platformLoginSpecFor(platform.id) != null &&
+        await PlatformLoginState.isLoggedIn(platform.id);
+    if (platform.preferBackend && ParseBackend.configured && !loggedIn) {
       try {
         return await const RemoteParserResolver().resolve(target);
       } catch (_) {
@@ -231,7 +237,8 @@ class WebShareResolver implements StreamResolver {
       );
     }
     final failure = lastPage != null
-        ? StreamSourceException(_failureMessage(platform, lastPage))
+        ? StreamSourceException(
+            await _failureMessage(platform, lastPage, loggedIn: loggedIn))
         : StreamSourceException(S.tr(
             '{p}页面加载失败（{e}）。请检查网络后重试；也可以在平台里复制直链后粘贴播放。',
             {
@@ -246,14 +253,18 @@ class WebShareResolver implements StreamResolver {
     return resolveViaBackendOrThrow(target, failure);
   }
 
-  String _failureMessage(WebSharePlatform platform, WebPageData page) {
+  Future<String> _failureMessage(WebSharePlatform platform, WebPageData page,
+      {bool loggedIn = false}) async {
     final kind = classifyWebSharePage(page);
     final name = S.tr(platform.displayName);
     final base = switch (kind) {
-      WebSharePageKind.loginWall => S.tr(
-          '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。',
-          {'p': name},
-        ),
+      WebSharePageKind.loginWall => platformLoginSpecFor(platform.id) != null
+          ? S.tr('这个{p}内容需要登录才能看。{h}',
+              {'p': name, 'h': platformLoginHint(name, loggedIn: loggedIn)})
+          : S.tr(
+              '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。',
+              {'p': name},
+            ),
       WebSharePageKind.unavailable => S.tr(
           '这个{p}内容可能已被删除或设为私密，页面里没有可播放地址。',
           {'p': name},
@@ -271,8 +282,13 @@ class WebShareResolver implements StreamResolver {
           {'p': name},
         ),
       WebSharePageKind.unknown => S.tr(
-          '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。',
-          {'p': name},
+          '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。{h}',
+          {
+            'p': name,
+            'h': platformLoginSpecFor(platform.id) != null && !loggedIn
+                ? platformLoginHint(name, loggedIn: false)
+                : '',
+          },
         ),
     };
     final diag = WebPageDiagnostics.fromPage(page).format();

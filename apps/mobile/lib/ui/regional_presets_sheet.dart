@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../core/l10n.dart';
+import '../core/platform_login.dart';
 import '../core/regional_presets.dart';
+import 'platform_login_page.dart';
 
 /// 地区预设面板：港台新闻直播群 + 日韩/新马泰平台入口
 /// + 公共台与付费电视抓屏指南（第3批）。
@@ -16,7 +18,8 @@ Future<void> showRegionalPresets(
     showDragHandle: true,
     builder: (ctx) {
       final groups = regionalPresetsByRegion();
-      return SafeArea(
+      return StatefulBuilder(builder: (ctx, setSheetState) {
+        return SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -40,11 +43,21 @@ Future<void> showRegionalPresets(
                   title: Text(S.tr(p.name)),
                   subtitle: Text(
                       '${S.tr(p.note)}${p.needsRegionNetwork ? ' · ${S.tr('需地区网络')}' : ''}'),
-                  trailing: Icon(
-                      p.captureGuide
-                          ? Icons.tv_outlined
-                          : Icons.chevron_right,
-                      size: 18),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (p.loginPlatformId != null)
+                        _LoginButton(
+                          platformId: p.loginPlatformId!,
+                          onChanged: () => setSheetState(() {}),
+                        ),
+                      Icon(
+                          p.captureGuide
+                              ? Icons.tv_outlined
+                              : Icons.chevron_right,
+                          size: 18),
+                    ],
+                  ),
                   onTap: () {
                     if (p.captureGuide) {
                       _showCaptureGuide(ctx, p);
@@ -57,7 +70,8 @@ Future<void> showRegionalPresets(
             ],
           ],
         ),
-      );
+        );
+      });
     },
   );
 }
@@ -85,4 +99,50 @@ void _showCaptureGuide(BuildContext context, RegionalPreset p) {
       ],
     ),
   );
+}
+
+
+/// 平台登录按钮（面板内）：未登录=人像图标，点开官方页
+/// 登录自己账号；已登录=对勾，长按可重新登录/清除标记
+/// （清除标记不删 WebView 会话，退出账号需在官方页内）。
+class _LoginButton extends StatelessWidget {
+  const _LoginButton({required this.platformId, required this.onChanged});
+
+  final String platformId;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = platformLoginSpecFor(platformId);
+    if (spec == null) return const SizedBox.shrink();
+    return FutureBuilder<bool>(
+      future: PlatformLoginState.isLoggedIn(platformId),
+      builder: (ctx, snap) {
+        final loggedIn = snap.data ?? false;
+        return IconButton(
+          tooltip: loggedIn
+              ? S.tr('{p}已登录（长按重新登录/清除标记）',
+                  {'p': S.tr(spec.displayName)})
+              : S.tr('登录{p}（自己的账号）', {'p': S.tr(spec.displayName)}),
+          icon: Icon(
+            loggedIn
+                ? Icons.check_circle_outline
+                : Icons.person_outline,
+            size: 20,
+          ),
+          onPressed: () async {
+            final ok = await PlatformLoginPage.show(ctx, spec,
+                explain: !loggedIn);
+            if (ok) onChanged();
+          },
+          onLongPress: loggedIn
+              ? () async {
+                  await PlatformLoginState.setLoggedIn(platformId, false);
+                  onChanged();
+                }
+              : null,
+        );
+      },
+    );
+  }
 }

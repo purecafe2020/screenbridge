@@ -16,6 +16,7 @@ class RegionalPreset {
     required this.note,
     this.needsRegionNetwork = false,
     this.captureGuide = false,
+    this.loginPlatformId,
   });
 
   /// 地区分组名（香港/台湾/日本/韩国/新加坡/马来西亚/泰国）。
@@ -37,6 +38,11 @@ class RegionalPreset {
   /// 点选不解析，改弹零安装抓大屏说明（自己账号在电视/
   /// 盒子合法播放后抓屏；DRM/HDCP 黑屏不绕）。
   final bool captureGuide;
+
+  /// 可登录自己账号的平台 id（platform_login.dart 规格），
+  /// 面板右侧出登录入口；null 不出（新闻直播/公共台等
+  /// 无需登录，不放假入口）。
+  final String? loginPlatformId;
 }
 
 const regionalPresets = <RegionalPreset>[
@@ -59,6 +65,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://www.viu.com/',
     note: '韩/亚洲剧免费集；在站内复制节目链接贴回解析，Premium 用自己账号',
     needsRegionNetwork: true,
+    loginPlatformId: 'viu',
   ),
   // 第3批抓屏线：官方流限港、无解析路线。
   RegionalPreset(
@@ -110,6 +117,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://www.litv.tv/',
     note: '免费 VOD/频道；在站内复制链接贴回解析，付费频道用自己账号',
     needsRegionNetwork: true,
+    loginPlatformId: 'litv',
   ),
   // 第3批公共台/免费频道：指南+抓屏，不承诺解析。
   RegionalPreset(
@@ -135,6 +143,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://tver.jp/',
     note: '民放见逃し免费点播；在站内复制节目链接贴回解析',
     needsRegionNetwork: true,
+    loginPlatformId: 'tver',
   ),
   RegionalPreset(
     region: '日本',
@@ -142,12 +151,14 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://abema.tv/',
     note: '免费直播/点播；Premium 用自己账号，PPV 不碰',
     needsRegionNetwork: true,
+    loginPlatformId: 'abema',
   ),
   RegionalPreset(
     region: '日本',
     name: 'ニコニコ生放送',
     url: 'https://live.nicovideo.jp/',
     note: '直播/点播；在站内复制链接贴回解析',
+    loginPlatformId: 'niconico',
   ),
   // —— 韩国 ——
   RegionalPreset(
@@ -155,12 +166,14 @@ const regionalPresets = <RegionalPreset>[
     name: 'CHZZK',
     url: 'https://chzzk.naver.com/',
     note: 'Naver 直播；在站内复制直播间链接贴回解析',
+    loginPlatformId: 'chzzk',
   ),
   RegionalPreset(
     region: '韩国',
     name: 'SOOP',
     url: 'https://www.sooplive.co.kr/',
     note: '直播+VOD；在站内复制链接贴回解析',
+    loginPlatformId: 'soop',
   ),
   // —— 新加坡（第2批解析 + 第3批公共直播）——
   RegionalPreset(
@@ -169,6 +182,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://www.mewatch.sg/',
     note: '四语免费台直播/回看；在站内复制链接贴回解析，Prime 用自己账号',
     needsRegionNetwork: true,
+    loginPlatformId: 'mewatch',
   ),
   RegionalPreset(
     region: '新加坡',
@@ -181,6 +195,7 @@ const regionalPresets = <RegionalPreset>[
     name: 'iQIYI 国际版免费集',
     url: 'https://www.iq.com/',
     note: '免费集解析；VIP 用自己账号官方观看',
+    loginPlatformId: 'iqiyi-intl',
   ),
   RegionalPreset(
     region: '新加坡',
@@ -188,6 +203,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://www.viu.com/',
     note: '免费集解析（WeTV 链接同样可贴）；Premium/VIP 用自己账号',
     needsRegionNetwork: true,
+    loginPlatformId: 'viu',
   ),
   // —— 马来西亚 ——
   RegionalPreset(
@@ -211,6 +227,7 @@ const regionalPresets = <RegionalPreset>[
     name: 'iQIYI / Viu 免费集',
     url: 'https://www.iq.com/',
     note: '免费集解析（Viu 链接同样可贴）；VIP/Premium 用自己账号',
+    loginPlatformId: 'iqiyi-intl',
   ),
   // —— 泰国 ——
   RegionalPreset(
@@ -218,6 +235,7 @@ const regionalPresets = <RegionalPreset>[
     name: 'WeTV 泰国免费集',
     url: 'https://wetv.vip/',
     note: '泰/华语剧免费集；在站内复制链接贴回解析，VIP 用自己账号',
+    loginPlatformId: 'wetv',
   ),
   RegionalPreset(
     region: '泰国',
@@ -225,6 +243,7 @@ const regionalPresets = <RegionalPreset>[
     url: 'https://trueid.net/',
     note: '免费公开内容待泰国实测；复制链接贴回解析，Plus 用自己账号',
     needsRegionNetwork: true,
+    loginPlatformId: 'trueid',
   ),
   RegionalPreset(
     region: '泰国',
