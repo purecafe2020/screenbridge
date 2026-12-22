@@ -418,7 +418,7 @@ String _safeDecodeComponent(String s) {
 
 (String, Map<String, String>) splitPipeHeaders(String raw) {
   final i = raw.indexOf('|');
-  if (i < 0) return (raw, const {});
+  if (i < 0) return (raw, const <String, String>{});
   final headers = <String, String>{};
   for (final pair in raw.substring(i + 1).split('&')) {
     final eq = pair.indexOf('=');

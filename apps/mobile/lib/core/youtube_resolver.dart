@@ -2078,11 +2078,11 @@ class _YoutubeApi {
             }),
           )
           .timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) return (ids: const [], ok: false);
+      if (res.statusCode != 200) return (ids: const <String>[], ok: false);
       final decoded = jsonDecode(res.body);
       return (ids: parseYoutubeBrowseLiveCandidateIds(decoded), ok: true);
     } catch (_) {
-      return (ids: const [], ok: false);
+      return (ids: const <String>[], ok: false);
     }
   }
 

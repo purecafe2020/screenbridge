@@ -78,7 +78,7 @@ List<MagnetTask> parseTorrentListJson(String json) {
 
 ({bool ready, List<MagnetFile> files}) parseTorrentFilesJson(String json) {
   final obj = jsonDecode(json);
-  if (obj is! Map<String, dynamic>) return (ready: false, files: const []);
+  if (obj is! Map<String, dynamic>) return (ready: false, files: const <MagnetFile>[]);
   return (
     ready: obj['ready'] == true,
     files: ((obj['files'] as List?) ?? const [])
