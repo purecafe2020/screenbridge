@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/l10n.dart';
 import '../core/platform_login.dart';
@@ -28,7 +29,7 @@ Future<void> showRegionalPresets(
                 style: Theme.of(ctx).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              S.tr('官方公开入口，点选即解析。标注「需地区网络」的请先切到对应地区网络（自备，本工具不绕地区限制）；付费/DRM 内容不解析。'),
+              S.tr('新闻直播点选即解析；平台入口点选看引导，去官网挑节目后复制站内链接贴回解析。标注「需地区网络」的请先切到对应地区网络（自备，本工具不绕地区限制）；付费/DRM 内容不解析。'),
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
             for (final entry in groups.entries) ...[
@@ -54,13 +55,21 @@ Future<void> showRegionalPresets(
                       Icon(
                           p.captureGuide
                               ? Icons.tv_outlined
-                              : Icons.chevron_right,
+                              : p.homepageGuide
+                                  ? Icons.open_in_new_outlined
+                                  : Icons.chevron_right,
                           size: 18),
                     ],
                   ),
                   onTap: () {
                     if (p.captureGuide) {
                       _showCaptureGuide(ctx, p);
+                      return;
+                    }
+                    if (p.homepageGuide) {
+                      // 首页送去解析必然失败：改引导去官网挑
+                      // 节目、复制站内链接贴回（审核 2026-12-22）。
+                      _showHomepageGuide(ctx, p);
                       return;
                     }
                     Navigator.of(ctx).pop();
@@ -73,6 +82,38 @@ Future<void> showRegionalPresets(
         );
       });
     },
+  );
+}
+
+/// 平台首页引导：官网挑节目 → 复制站内节目/直播链接 →
+/// 贴回地址栏解析。需要登录的先点右侧登录图标用自己
+/// 账号登录一次；付费/DRM/地区限制不绕。
+void _showHomepageGuide(BuildContext context, RegionalPreset p) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(S.tr(p.name)),
+      content: Text(S.tr(
+        '{n}\n\n做法：打开官网挑好节目或直播，复制站内链接，贴回本工具地址栏即可解析播放。'
+        '需要登录的内容，先在地区预设里点该平台右侧的登录图标，用自己的账号登录一次。'
+        '付费/会员/DRM 内容不解析，地区限制请切对应地区网络（自备）。',
+        {'n': S.tr(p.note)},
+      )),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(S.tr('知道了')),
+        ),
+        FilledButton(
+          onPressed: () async {
+            Navigator.of(ctx).pop();
+            await launchUrl(Uri.parse(p.url),
+                mode: LaunchMode.externalApplication);
+          },
+          child: Text(S.tr('打开官网')),
+        ),
+      ],
+    ),
   );
 }
 

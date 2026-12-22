@@ -72,11 +72,22 @@ class WebShareResolver implements StreamResolver {
     // 失败仍由 resolveViaBackendOrThrow 转交后端兜底。
     final loggedIn = platformLoginSpecFor(platform.id) != null &&
         await PlatformLoginState.isLoggedIn(platform.id);
-    if (platform.preferBackend && ParseBackend.configured && !loggedIn) {
+    var backendAttempted = false;
+    String? backendFailure;
+    if (platform.preferBackend &&
+        ParseBackend.configured &&
+        !loggedIn &&
+        !backendCircuitIsOpen()) {
+      backendAttempted = true;
       try {
-        return await const RemoteParserResolver().resolve(target);
-      } catch (_) {
-        // 落到下面 App 内提取；最终失败信息会说明已转交过后端
+        final resolved = await const RemoteParserResolver().resolve(target);
+        noteBackendAttemptResult(null);
+        return resolved;
+      } catch (e) {
+        // 落到下面 App 内提取；记住已转交结果，最终不再
+        // 重复转交第二次（审核 2026-12-22）。
+        backendFailure = e is StreamSourceException ? e.message : '$e';
+        noteBackendAttemptResult(backendFailure);
       }
     }
     final uas = platform.preferDesktopUa
@@ -248,19 +259,32 @@ class WebShareResolver implements StreamResolver {
                   : '$lastLoadError',
             },
           ));
-    // App 内提取不到 → 转交用户自己的解析服务；没有配置或同样
-    // 失败才把诚实错误（含诊断）抛给用户。
-    return resolveViaBackendOrThrow(target, failure);
+    // App 内提取不到 → 转交用户自己的解析服务；preferBackend
+    // 已转交过的不重复转交，只并入上次结果。
+    return resolveViaBackendOrThrow(target, failure,
+        alreadyAttempted: backendAttempted,
+        priorBackendFailure: backendFailure);
   }
 
   Future<String> _failureMessage(WebSharePlatform platform, WebPageData page,
       {bool loggedIn = false}) async {
     final kind = classifyWebSharePage(page);
     final name = S.tr(platform.displayName);
+    // 已标记登录仍撞登录墙：标记多半已失效（会话过期/
+    // 当初误点登录完成）。自动清标记并引导重新登录，
+    // 不让假标记持续跳过后端优先、误导提示（审核
+    // 2026-12-22）。
+    var effectiveLoggedIn = loggedIn;
+    var clearedNote = '';
+    if (loggedIn && kind == WebSharePageKind.loginWall) {
+      await PlatformLoginState.setLoggedIn(platform.id, false);
+      effectiveLoggedIn = false;
+      clearedNote = S.tr('（已清除失效的登录标记，请重新登录一次。）');
+    }
     final base = switch (kind) {
       WebSharePageKind.loginWall => platformLoginSpecFor(platform.id) != null
           ? S.tr('这个{p}内容需要登录才能看。{h}',
-              {'p': name, 'h': platformLoginHint(name, loggedIn: loggedIn)})
+              {'p': name, 'h': platformLoginHint(name, loggedIn: effectiveLoggedIn)})
           : S.tr(
               '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。',
               {'p': name},
@@ -285,14 +309,15 @@ class WebShareResolver implements StreamResolver {
           '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。{h}',
           {
             'p': name,
-            'h': platformLoginSpecFor(platform.id) != null && !loggedIn
+            'h': platformLoginSpecFor(platform.id) != null &&
+                    !effectiveLoggedIn
                 ? platformLoginHint(name, loggedIn: false)
                 : '',
           },
         ),
     };
     final diag = WebPageDiagnostics.fromPage(page).format();
-    return '$base\n${S.tr('诊断：{d}', {'d': diag})}';
+    return '$base$clearedNote\n${S.tr('诊断：{d}', {'d': diag})}';
   }
 
   Future<bool> _isReachable(String url, WebSharePlatform platform) async {
@@ -762,22 +787,31 @@ Future<String?> resolveFacebookShareUrl(String url) async {
   }
 }
 
+/// 页面失败分类（纯函数）：强信号才认全页子串，弱信号
+/// （页眉常驻 Sign in、页脚地区文案、推荐位 unavailable、
+/// 脚本里的 captcha/widevine）只认标题/最终 URL，避免
+/// 普通失败被误判登录墙/地区限制（审核 2026-12-22）。
 WebSharePageKind classifyWebSharePage(WebPageData page) {
   final html = page.html;
   final lower = html.toLowerCase();
+  final title = page.title.toLowerCase();
+  final finalUrl = page.finalUrl.toLowerCase();
+  bool inTitleOrUrl(String phrase) =>
+      title.contains(phrase) || finalUrl.contains(phrase);
   if (html.contains('内容不存在') ||
       html.contains('视频不存在') ||
       html.contains('已被删除') ||
       lower.contains('page not found') ||
       lower.contains('this post is unavailable') ||
-      lower.contains('content unavailable') ||
-      lower.contains('video unavailable')) {
+      inTitleOrUrl('content unavailable') ||
+      inTitleOrUrl('video unavailable')) {
     return WebSharePageKind.unavailable;
   }
   if (html.contains('验证码') ||
       html.contains('滑块验证') ||
-      lower.contains('captcha') ||
-      page.finalUrl.contains('/checkpoint')) {
+      finalUrl.contains('/checkpoint') ||
+      finalUrl.contains('captcha') ||
+      title.contains('captcha')) {
     return WebSharePageKind.captcha;
   }
   if (lower.contains('not available in your country') ||
@@ -788,24 +822,23 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
       html.contains('海外からは') ||
       html.contains('국내에서만') ||
       html.contains('지역 제한') ||
-      html.contains('地区限制') ||
-      html.contains('所在地区')) {
+      html.contains('地区限制')) {
     return WebSharePageKind.geoRestricted;
   }
-  if (lower.contains('widevine') ||
-      lower.contains('drm protected') ||
-      lower.contains('protected content')) {
+  if (lower.contains('drm protected') ||
+      lower.contains('protected content') ||
+      (lower.contains('widevine') &&
+          (lower.contains('drm') || lower.contains('license')))) {
     return WebSharePageKind.drm;
   }
-  if (page.finalUrl.contains('/login') ||
-      page.finalUrl.contains('accounts/login') ||
+  if (finalUrl.contains('/login') ||
+      finalUrl.contains('accounts/login') ||
       html.contains('登录后观看') ||
       html.contains('请先登录') ||
-      lower.contains('log in to') ||
-      lower.contains('sign in to') ||
-      lower.contains('login_form') ||
       lower.contains('you must log in') ||
-      page.finalUrl.contains('facebook.com/login')) {
+      lower.contains('login_form') ||
+      title.contains('log in to') ||
+      title.contains('sign in to')) {
     return WebSharePageKind.loginWall;
   }
   return WebSharePageKind.unknown;

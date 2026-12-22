@@ -514,37 +514,133 @@ bool looksLikeExtensionlessMediaUrl(String url) {
 }
 
 
+/// 解析服务连接类失败判定（纯函数）：连不上/超时/连接
+/// 被关这类与链接无关的故障，提示瘦身并触发短时熔断，
+/// 不把完整异常+URL 拼进用户提示淹没主错误（审核
+/// 2026-12-22）。
+bool isBackendConnectionFailure(String message) {
+  final m = message.toLowerCase();
+  return m.contains('连不上解析服务') ||
+      m.contains('connection closed') ||
+      m.contains('connection refused') ||
+      m.contains('connection reset') ||
+      m.contains('socketexception') ||
+      m.contains('clientexception') ||
+      m.contains('timed out') ||
+      m.contains('timeout') ||
+      m.contains('network is unreachable') ||
+      m.contains('no route to host');
+}
+
+/// 转交失败的用户提示（纯函数）：连接类只报一句；
+/// 服务有响应但解析失败才带详情（截断防刷屏）。
+String backendFailureUserNote(String? failure) {
+  if (failure == null || failure.isEmpty) {
+    return S.tr('（已自动转交你的解析服务，同样没有解析成功。）');
+  }
+  if (isBackendConnectionFailure(failure)) {
+    return S.tr('（解析服务连不上，已跳过转交；请检查服务是否在运行。）');
+  }
+  final detail = failure.length > 160 ? '${failure.substring(0, 160)}…' : failure;
+  return S.tr(
+    '（已自动转交你的解析服务，同样没有解析成功：{d}。若解析服务与本机走同一网络出口、或服务侧没有配置你自己的该平台账号 Cookie，平台的机器人检查/登录墙同样会拦它。）',
+    {'d': detail},
+  );
+}
+
+/// 解析服务连接失败短时熔断：同一服务地址 60 秒内不再
+/// 重复转交（每次等超时只会拖慢并刷噪音）；换地址或
+/// 转交成功即解除。时钟可注入，纯逻辑可单测。
+class BackendCircuitBreaker {
+  BackendCircuitBreaker({this.cooldown = const Duration(seconds: 60)});
+
+  final Duration cooldown;
+  String _url = '';
+  DateTime? _openedAt;
+
+  bool isOpen(String url, DateTime now) {
+    final opened = _openedAt;
+    if (opened == null || url != _url) return false;
+    return now.difference(opened) < cooldown;
+  }
+
+  void recordConnectionFailure(String url, DateTime now) {
+    _url = url;
+    _openedAt = now;
+  }
+
+  void recordSuccess() {
+    _url = '';
+    _openedAt = null;
+  }
+}
+
+final _backendCircuit = BackendCircuitBreaker();
+
+/// 当前解析服务是否处于连接失败熔断期（preferBackend
+/// 首转同样要尊重，不绕过熔断重复等超时）。
+bool backendCircuitIsOpen() =>
+    ParseBackend.configured &&
+    _backendCircuit.isOpen(ParseBackend.url, DateTime.now());
+
+/// 记录一次直转结果：连接失败开熔断，成功解除。
+void noteBackendAttemptResult(String? failure) {
+  if (failure == null) {
+    _backendCircuit.recordSuccess();
+  } else if (isBackendConnectionFailure(failure)) {
+    _backendCircuit.recordConnectionFailure(ParseBackend.url, DateTime.now());
+  }
+}
+
 /// 回退链：App 内解析失败时，若用户配置了自己的解析服务且链接属于
 /// 已知平台分享页，自动转交解析服务再试一次，而不是直接报错。
 /// 只转交已知平台域名——无扩展名播放列表（常内嵌凭据）永不外发。
 /// 解析服务也失败时，抛回 App 内原始错误并附带说明，不掩盖原因。
+/// [alreadyAttempted]：调用方已转交过（如 preferBackend 先走
+/// 后端），不再重复转交，只把上次结果并入提示。
 Future<ResolvedStream> resolveViaBackendOrThrow(
   String url,
   Object primaryError, {
   ParseDeadline? deadline,
+  bool alreadyAttempted = false,
+  String? priorBackendFailure,
 }) async {
   // 串行回退共享调用方的总时限：主解析已耗尽时不再新开一份
   // 超时去打后端，直接抛原始错误。未传时后端自带 30s 总限。
   final budget = deadline ?? ParseDeadline(const Duration(seconds: 30));
-  var attempted = false;
-  String? backendFailure;
-  if (ParseBackend.configured && looksLikeSocialShare(url) && !budget.expired) {
-    attempted = true;
-    try {
-      return await const RemoteParserResolver().resolve(url, deadline: budget);
-    } catch (e) {
-      // 不再吞掉转交失败原因：连不上服务、服务返回错误、
-      // 服务同出口被拦，用户要能区分才知道改哪里。
-      backendFailure =
-          e is StreamSourceException ? e.message : '$e';
+  var attempted = alreadyAttempted;
+  String? backendFailure = priorBackendFailure;
+  var skippedByCircuit = false;
+  if (!alreadyAttempted &&
+      ParseBackend.configured &&
+      looksLikeSocialShare(url) &&
+      !budget.expired) {
+    if (_backendCircuit.isOpen(ParseBackend.url, DateTime.now())) {
+      skippedByCircuit = true;
+    } else {
+      attempted = true;
+      try {
+        final resolved =
+            await const RemoteParserResolver().resolve(url, deadline: budget);
+        _backendCircuit.recordSuccess();
+        return resolved;
+      } catch (e) {
+        backendFailure = e is StreamSourceException ? e.message : '$e';
+        if (isBackendConnectionFailure(backendFailure)) {
+          _backendCircuit.recordConnectionFailure(
+              ParseBackend.url, DateTime.now());
+        }
+      }
     }
   }
   if (primaryError is StreamSourceException) {
+    if (skippedByCircuit) {
+      throw StreamSourceException(
+          '${primaryError.message}${S.tr('（解析服务连不上，已跳过转交；请检查服务是否在运行。）')}');
+    }
     if (attempted) {
-      throw StreamSourceException(S.tr(
-        '{m}（已自动转交你的解析服务，同样没有解析成功：{d}。若解析服务与本机走同一网络出口、或服务侧没有配置你自己的该平台账号 Cookie，平台的机器人检查/登录墙同样会拦它。）',
-        {'m': primaryError.message, 'd': backendFailure ?? ''},
-      ));
+      throw StreamSourceException(
+          '${primaryError.message}${backendFailureUserNote(backendFailure)}');
     }
     throw primaryError;
   }

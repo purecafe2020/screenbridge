@@ -130,6 +130,41 @@ void main() {
     });
   });
 
+  group('审核修复：引导/拆分/标注', () {
+    test('首页类预设走引导，新闻直播直解析', () {
+      for (final p in regionalPresets) {
+        if (p.url.contains('youtube.com')) {
+          expect(p.homepageGuide, isFalse, reason: p.name);
+          expect(p.captureGuide, isFalse, reason: p.name);
+        } else if (!p.captureGuide) {
+          expect(p.homepageGuide, isTrue, reason: p.name);
+        }
+      }
+    });
+
+    test('双平台条目已拆分，各挂自己登录入口', () {
+      for (final p in regionalPresets) {
+        expect(p.name, isNot(contains(' / ')), reason: p.name);
+      }
+      final sg = regionalPresets.where((p) => p.region == '新加坡');
+      expect(sg.map((p) => p.name),
+          containsAll(['Viu 免费集', 'WeTV 免费集']));
+      final my = regionalPresets.where((p) => p.region == '马来西亚');
+      expect(my.map((p) => p.name),
+          containsAll(['iQIYI 国际版免费集', 'Viu 免费集']));
+    });
+
+    test('部分限区平台统一标注需地区网络', () {
+      for (final name in ['ニコニコ生放送', 'CHZZK', 'SOOP', 'WeTV 泰国免费集']) {
+        expect(
+            regionalPresets.firstWhere((p) => p.name == name)
+                .needsRegionNetwork,
+            isTrue,
+            reason: name);
+      }
+    });
+  });
+
   group('第3批公共台与抓屏指南', () {
     test('抓屏指南入口不冒充解析，DRM 平台不进预设', () {
       final guides = regionalPresets.where((p) => p.captureGuide).toList();

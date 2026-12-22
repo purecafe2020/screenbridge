@@ -274,6 +274,54 @@ void main() {
       expect(classifyWebSharePage(page('<html>hi</html>')),
           WebSharePageKind.unknown);
     });
+
+    test('弱信号不串扰：页眉 Sign in / 脚本 captcha / 推荐位 unavailable', () {
+      expect(
+          classifyWebSharePage(
+              page('<header>Sign in to continue</header><main>video</main>')),
+          WebSharePageKind.unknown);
+      expect(classifyWebSharePage(page('<script>captcha widevine</script>')),
+          WebSharePageKind.unknown);
+      expect(
+          classifyWebSharePage(page('<aside>Video unavailable</aside>')),
+          WebSharePageKind.unknown);
+      expect(
+          classifyWebSharePage(
+              page('', title: 'Video unavailable - Example')),
+          WebSharePageKind.unavailable);
+      expect(classifyWebSharePage(page('您所在地区天气晴朗')),
+          WebSharePageKind.unknown);
+    });
+  });
+
+  group('backend circuit breaker', () {
+    test('连接失败判定与瘦身提示', () {
+      expect(isBackendConnectionFailure('连不上解析服务：ClientException'),
+          isTrue);
+      expect(isBackendConnectionFailure('Connection closed before header'),
+          isTrue);
+      expect(isBackendConnectionFailure('解析服务返回错误（HTTP 500）'),
+          isFalse);
+      final note = backendFailureUserNote(
+          '连不上解析服务：ClientException: Connection closed, uri=http://x');
+      expect(note, contains('已跳过转交'));
+      expect(note, isNot(contains('ClientException')));
+    });
+
+    test('60 秒熔断、换地址与成功解除', () {
+      final b = BackendCircuitBreaker();
+      final t0 = DateTime(2026, 12, 22, 11);
+      expect(b.isOpen('http://a', t0), isFalse);
+      b.recordConnectionFailure('http://a', t0);
+      expect(b.isOpen('http://a', t0.add(const Duration(seconds: 30))),
+          isTrue);
+      expect(b.isOpen('http://b', t0.add(const Duration(seconds: 30))),
+          isFalse);
+      expect(b.isOpen('http://a', t0.add(const Duration(seconds: 61))),
+          isFalse);
+      b.recordSuccess();
+      expect(b.isOpen('http://a', t0), isFalse);
+    });
   });
 
   group('media url helpers', () {

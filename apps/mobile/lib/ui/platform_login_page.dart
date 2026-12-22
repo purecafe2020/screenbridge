@@ -109,7 +109,31 @@ class _PlatformLoginPageState extends State<PlatformLoginPage> {
             S.tr('登录{p}（自己的账号）', {'p': S.tr(widget.spec.displayName)})),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            // 弱校验：误点不直接落标记——假标记会让解析
+            // 跳过后端优先反而更难成功（审核 2026-12-22）。
+            onPressed: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(S.tr('确认登录成功？')),
+                  content: Text(S.tr(
+                      '请确认已在官方页面用自己的账号登录成功（页面能看到你的账号/头像）。还没登录就取消，继续登录。')),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(S.tr('还没登录')),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(S.tr('已登录成功')),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true && context.mounted) {
+                Navigator.pop(context, true);
+              }
+            },
             child: Text(S.tr('登录完成')),
           ),
         ],

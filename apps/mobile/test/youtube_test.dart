@@ -83,20 +83,47 @@ expect(extractYoutubeChannelLiveVideoId('"videoId":"aaaaaaaaaaa"'), isNull);
 });
 
 group('channel live pre-check（未直播不刷客户端）', () {
-test('预告页：isUpcoming/isLiveNow=false 被识别', () {
+test('预告页：主视频同段 isUpcoming 被识别为明确预告', () {
 final c = parseYoutubeChannelLiveCheck(
 '<link rel="canonical" href="https://www.youtube.com/watch?v=0r04z-2-MKc">'
 '<title>現場直播 - YouTube</title>'
-'"isLiveNow":false,"isUpcoming":true');
+'"videoId":"0r04z-2-MKc","isLiveNow":false,"isUpcoming":true');
 expect(c.videoId, '0r04z-2-MKc');
 expect(c.isLiveNow, isFalse);
 expect(c.isUpcoming, isTrue);
+expect(c.definitelyUpcoming, isTrue);
 expect(c.title, '現場直播');
+});
+test('canonical=undefined 的 24h 直播页取页内主 videoId 不误拦', () {
+// 東森/TVBS/中天实测形态（2026-12-22）：canonical 为
+// undefined，ID 与 isLive 只在页内 JSON。
+final c = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="undefined">'
+'"videoId":"aaaaaaaaaaa","isLive":true');
+expect(c.videoId, 'aaaaaaaaaaa');
+expect(c.isLiveNow, isTrue);
+expect(c.definitelyUpcoming, isFalse);
+});
+test('推荐位预告标记不串扰主直播', () {
+final filler = 'x' * 2000;
+final c = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=aaaaaaaaaaa">'
+'"videoId":"aaaaaaaaaaa","isLiveNow":true'
+'$filler"videoId":"bbbbbbbbbbb","isUpcoming":true');
+expect(c.videoId, 'aaaaaaaaaaa');
+expect(c.isLiveNow, isTrue);
+expect(c.isUpcoming, isFalse);
+expect(c.definitelyUpcoming, isFalse);
+});
+test('无 ID 无标记不冒充未直播', () {
+final c = parseYoutubeChannelLiveCheck('<html>hi</html>');
+expect(c.videoId, isNull);
+expect(c.definitelyUpcoming, isFalse);
 });
 test('正在直播与无标记 24h 页不误拦', () {
 final live = parseYoutubeChannelLiveCheck(
 '<link rel="canonical" href="https://www.youtube.com/watch?v=aaaaaaaaaaa">'
-'"isLiveNow":true');
+'"videoId":"aaaaaaaaaaa","isLiveNow":true');
 expect(live.isLiveNow, isTrue);
 expect(live.isUpcoming, isFalse);
 final bare = parseYoutubeChannelLiveCheck(

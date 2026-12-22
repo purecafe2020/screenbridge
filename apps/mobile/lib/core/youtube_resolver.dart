@@ -111,14 +111,27 @@ class YoutubeResolver implements StreamResolver {
       // 东培实测）；未直播就如实提示并给直播列表入口，
       // 不刷客户端、不转交解析服务。
       final check = await fetchYoutubeChannelLiveCheck(url);
-      if (check == null || check.videoId == null) {
-        throw StreamSourceException(youtubeNotLiveMessage(url));
-      }
-      if (check.isUpcoming || check.isLiveNow == false) {
+      // 只有明确预告才拦（主视频 isUpcoming 且未在播）：
+      // 取不到 ID/标记缺失不等于未直播——24h 新闻频道直播页
+      // canonical 常为 undefined、页内只有 videoId+isLive，
+      // 旧逻辑一律报未直播误拦（2026-12-22 東森实测）。
+      // 有 ID 就放行走 player，未开播由 player 的
+      // LIVE_STREAM_OFFLINE 分类熔断兜底（见下方 notLive）。
+      if (check != null && check.definitelyUpcoming) {
         throw StreamSourceException(
             youtubeNotLiveMessage(url, upcomingTitle: check.title));
       }
-      id = check.videoId;
+      id = check?.videoId;
+      if (id == null) {
+        // 页面没给出当前直播 ID（网络失败/形态变化）：如实说
+        // 没确认到，不冒充未直播，也不刷客户端碰运气。
+        throw StreamSourceException(S.tr(
+            '没能确认这个频道当前直播的视频（直播页没给出视频 ID）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
+            {
+              'streams':
+                  '${url.trim().replaceFirst(RegExp(r'/live/?$'), '')}/streams'
+            }));
+      }
     }
     if (id == null) {
       throw StreamSourceException(
@@ -440,8 +453,7 @@ Future<String?> fetchYoutubeChannelLiveVideoId(String url) async {
 
 /// 频道直播页预检结果：当前直播 ID + 是否正在直播/
 /// 预告（upcoming）。isLiveNow 为 null 表示页面没给出
-/// 明确标记（部分 24h 直播页 canonical 直接指向直播，
-/// 无 isLiveNow 字段），此时不拦、照常解析。
+/// 明确标记，此时不拦、照常解析（player 兜底分类）。
 class YoutubeChannelLiveCheck {
   const YoutubeChannelLiveCheck(
       {this.videoId, this.isLiveNow, this.isUpcoming = false, this.title});
@@ -449,27 +461,79 @@ class YoutubeChannelLiveCheck {
   final bool? isLiveNow;
   final bool isUpcoming;
   final String? title;
+
+  /// 明确预告才拦：主视频标了 upcoming 且不在播。
+  /// isLiveNow=false 单独出现（已结束/标记串扰）不拦。
+  bool get definitelyUpcoming => isUpcoming && isLiveNow != true;
 }
 
-/// 从频道直播页 HTML 预检直播状态（纯函数，可单测）：
-/// 只认 canonical/og:url 的 ID 与页面内 isLiveNow/
-/// isUpcoming 标记，不取推荐位。
+/// 从频道直播页 HTML 预检直播状态（纯函数，可单测）。
+///
+/// ID 来源按可信度：canonical/og:url → 页内与直播标记
+/// 同段的主 videoId（24h 新闻频道 canonical 常为
+/// undefined，ID 只在页内 JSON 里，2026-12-22 实测）。
+/// isLiveNow/isUpcoming 只认与主 videoId 同段（邻近窗口）
+/// 的标记，推荐位/预告列表的标记不串扰主直播；主 ID
+/// 在页内无同段标记时状态未知（null/false），放行解析。
 YoutubeChannelLiveCheck parseYoutubeChannelLiveCheck(String html) {
-  final id = extractYoutubeChannelLiveVideoId(html);
-  bool? liveNow;
-  final m = RegExp(r'"isLiveNow":(true|false)').firstMatch(html);
-  if (m != null) liveNow = m.group(1) == 'true';
-  final upcoming = html.contains('"isUpcoming":true') ||
-      html.contains('This live event will begin');
   String? title;
   final t = RegExp(r'<title>([^<]+) - YouTube</title>').firstMatch(html);
   if (t != null && t.group(1)!.trim().isNotEmpty) title = t.group(1)!.trim();
+
+  // 页内全部 videoId 出现位置与其邻近窗口的直播标记。
+  final occurrences = <({String id, bool? liveNow, bool upcoming})>[];
+  for (final m in RegExp(r'"videoId":"([A-Za-z0-9_-]{11})"').allMatches(html)) {
+    final from = m.start - 300 < 0 ? 0 : m.start - 300;
+    final to = m.end + 1200 > html.length ? html.length : m.end + 1200;
+    final window = html.substring(from, to);
+    bool? liveNow;
+    final ln = RegExp(r'"isLiveNow":(true|false)').firstMatch(window);
+    if (ln != null) {
+      liveNow = ln.group(1) == 'true';
+    } else if (window.contains('"isLive":true') ||
+        window.contains('"isLiveContent":true')) {
+      liveNow = true;
+    }
+    occurrences.add((
+      id: m.group(1)!,
+      liveNow: liveNow,
+      upcoming: window.contains('"isUpcoming":true'),
+    ));
+  }
+
+  final canonicalId = extractYoutubeChannelLiveVideoId(html);
+  if (canonicalId != null) {
+    // 标记绑主视频：只看 canonical ID 自己同段的标记。
+    final own = occurrences.where((o) => o.id == canonicalId).firstOrNull;
+    return YoutubeChannelLiveCheck(
+      videoId: canonicalId,
+      isLiveNow: own?.liveNow,
+      isUpcoming: own?.upcoming ?? false,
+      title: title,
+    );
+  }
+  // 无 canonical：取第一个带直播/预告标记的主 videoId；
+  // 无标记的 videoId 可能是推荐位，不乱取。
+  final main = occurrences
+      .where((o) => o.liveNow != null || o.upcoming)
+      .firstOrNull;
+  if (main != null) {
+    return YoutubeChannelLiveCheck(
+      videoId: main.id,
+      isLiveNow: main.liveNow,
+      isUpcoming: main.upcoming,
+      title: title,
+    );
+  }
+  // 页面明示预告文案但没给出 ID：仍可如实提示未直播。
   return YoutubeChannelLiveCheck(
-      videoId: id, isLiveNow: liveNow, isUpcoming: upcoming, title: title);
+    isUpcoming: html.contains('This live event will begin'),
+    title: title,
+  );
 }
 
 /// 取频道直播页做预检；网络失败返回 null（调用方如实
-/// 提示未直播/打不开，不刷客户端）。
+/// 提示没确认到，不冒充未直播、不刷客户端）。
 Future<YoutubeChannelLiveCheck?> fetchYoutubeChannelLiveCheck(
     String url) async {
   try {
@@ -479,7 +543,16 @@ Future<YoutubeChannelLiveCheck?> fetchYoutubeChannelLiveCheck(
       'Accept-Language': 'en-US,en;q=0.9',
     }).timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) return null;
-    return parseYoutubeChannelLiveCheck(res.body);
+    final check = parseYoutubeChannelLiveCheck(res.body);
+    if (check.videoId != null) return check;
+    // /live 常重定向到 watch?v=…，最终地址里的 ID 同样可信。
+    final finalId = extractYoutubeVideoId('${res.request?.url ?? ''}');
+    if (finalId == null) return check;
+    return YoutubeChannelLiveCheck(
+        videoId: finalId,
+        isLiveNow: check.isLiveNow,
+        isUpcoming: check.isUpcoming,
+        title: check.title);
   } catch (_) {
     return null;
   }
