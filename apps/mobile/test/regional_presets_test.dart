@@ -38,6 +38,17 @@ void main() {
       }
     });
 
+    test('中天 handle 修正，TVB/RTHK 标注非 24 小时', () {
+      final cti = regionalPresets.firstWhere((p) => p.name.contains('中天'));
+      expect(cti.url, contains('ctinews'));
+      expect(cti.url, isNot(contains('cti52')));
+      for (final name in ['無綫新聞', 'RTHK']) {
+        final p = regionalPresets
+            .firstWhere((e) => e.name.contains(name) && e.url.contains('/live'));
+        expect(p.note, contains('非 24 小时'));
+      }
+    });
+
     test('分组保持清单顺序', () {
       expect(regionalPresetsByRegion().keys.toList(),
           ['香港', '台湾', '日本', '韩国', '新加坡', '马来西亚', '泰国']);

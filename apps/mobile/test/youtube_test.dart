@@ -82,6 +82,49 @@ expect(extractYoutubeChannelLiveVideoId('"videoId":"aaaaaaaaaaa"'), isNull);
 });
 });
 
+group('channel live pre-check（未直播不刷客户端）', () {
+test('预告页：isUpcoming/isLiveNow=false 被识别', () {
+final c = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=0r04z-2-MKc">'
+'<title>現場直播 - YouTube</title>'
+'"isLiveNow":false,"isUpcoming":true');
+expect(c.videoId, '0r04z-2-MKc');
+expect(c.isLiveNow, isFalse);
+expect(c.isUpcoming, isTrue);
+expect(c.title, '現場直播');
+});
+test('正在直播与无标记 24h 页不误拦', () {
+final live = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=aaaaaaaaaaa">'
+'"isLiveNow":true');
+expect(live.isLiveNow, isTrue);
+expect(live.isUpcoming, isFalse);
+final bare = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=aaaaaaaaaaa">');
+expect(bare.isLiveNow, isNull);
+expect(bare.isUpcoming, isFalse);
+});
+test('未直播提示带直播列表与最近视频入口', () {
+final m = youtubeNotLiveMessage('https://www.youtube.com/@RTHK/live',
+upcomingTitle: '現場直播');
+expect(m, contains('当前未直播'));
+expect(m, contains('https://www.youtube.com/@RTHK/streams'));
+expect(m, contains('https://www.youtube.com/@RTHK/videos'));
+});
+test('player 预告 reason 分类 notLive，不报解析失败', () {
+final o = tryParseYoutubePlayerResponse({
+'playabilityStatus': {
+'status': 'LIVE_STREAM_OFFLINE',
+'reason': 'This live event will begin in a few moments.'
+}
+});
+expect(o.failureKind, YoutubeFailureKind.notLive);
+expect(o.failureMessage, contains('当前未直播'));
+expect(isYoutubeLiveNotStarted('This live event will begin soon'), isTrue);
+expect(isYoutubeLiveNotStarted('Video unavailable'), isFalse);
+});
+});
+
 group('parseYoutubePlayerResponse', () {
 test('picks the best muxed mp4 stream (720p) and skips ciphered ones',
 () {

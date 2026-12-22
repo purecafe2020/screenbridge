@@ -104,13 +104,21 @@ class YoutubeResolver implements StreamResolver {
     // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
     await installEgressProxyOverride();
     if (id == null && isYoutubeChannelLiveUrl(url)) {
-      // @频道/live 没有视频 ID：取频道直播页 canonical
-      // 指向的当前直播（公开页面，只取 ID 后走游客路线）。
-      id = await fetchYoutubeChannelLiveVideoId(url);
-      if (id == null) {
-        throw StreamSourceException(S.tr(
-            '这个频道当前似乎没有在直播，或直播页打不开。请确认开播后再贴，或贴具体直播链接。'));
+      // @频道/live 没有视频 ID：先确认频道正在直播再解析。
+      // 事件直播频道（如 RTHK/TVB）无直播时 /live 指向
+      // 预告（upcoming），拿预告 ID 刷全部客户端只会得到
+      // 「live event will begin」逐客户端失败（2026-12-22
+      // 东培实测）；未直播就如实提示并给直播列表入口，
+      // 不刷客户端、不转交解析服务。
+      final check = await fetchYoutubeChannelLiveCheck(url);
+      if (check == null || check.videoId == null) {
+        throw StreamSourceException(youtubeNotLiveMessage(url));
       }
+      if (check.isUpcoming || check.isLiveNow == false) {
+        throw StreamSourceException(
+            youtubeNotLiveMessage(url, upcomingTitle: check.title));
+      }
+      id = check.videoId;
     }
     if (id == null) {
       throw StreamSourceException(
@@ -213,6 +221,12 @@ class YoutubeResolver implements StreamResolver {
         message: outcome.failureMessage,
         kind: outcome.failureKind
       ));
+      // 未直播熔断：预告/已结束各客户端结论一致，
+      // 继续刷只是浪费并把预告报成解析失败。
+      if (outcome.failureKind == YoutubeFailureKind.notLive) {
+        clientNotes.add('not-live, stop');
+        break;
+      }
       clientNotes
           .add('${client.clientName}: ${outcome.failureMessage}');
       // 机器人检查熔断：同一出口连续 3 家被 bot-check，
@@ -283,6 +297,15 @@ class YoutubeResolver implements StreamResolver {
         );
       }
       authNote = S.tr('登录解析也未成功。');
+    }
+    // 未直播不是解析失败：不转交解析服务，直接如实提示。
+    final notLive = clientFailures
+        .where((f) => f.kind == YoutubeFailureKind.notLive)
+        .firstOrNull;
+    if (notLive != null && candidates.isEmpty) {
+      throw StreamSourceException(isYoutubeChannelLiveUrl(url)
+          ? youtubeNotLiveMessage(url)
+          : notLive.message);
     }
     // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
     // 没有配置或同样失败才如实报错。限高重解析不走这一级，
@@ -413,6 +436,67 @@ Future<String?> fetchYoutubeChannelLiveVideoId(String url) async {
   } catch (_) {
     return null;
   }
+}
+
+/// 频道直播页预检结果：当前直播 ID + 是否正在直播/
+/// 预告（upcoming）。isLiveNow 为 null 表示页面没给出
+/// 明确标记（部分 24h 直播页 canonical 直接指向直播，
+/// 无 isLiveNow 字段），此时不拦、照常解析。
+class YoutubeChannelLiveCheck {
+  const YoutubeChannelLiveCheck(
+      {this.videoId, this.isLiveNow, this.isUpcoming = false, this.title});
+  final String? videoId;
+  final bool? isLiveNow;
+  final bool isUpcoming;
+  final String? title;
+}
+
+/// 从频道直播页 HTML 预检直播状态（纯函数，可单测）：
+/// 只认 canonical/og:url 的 ID 与页面内 isLiveNow/
+/// isUpcoming 标记，不取推荐位。
+YoutubeChannelLiveCheck parseYoutubeChannelLiveCheck(String html) {
+  final id = extractYoutubeChannelLiveVideoId(html);
+  bool? liveNow;
+  final m = RegExp(r'"isLiveNow":(true|false)').firstMatch(html);
+  if (m != null) liveNow = m.group(1) == 'true';
+  final upcoming = html.contains('"isUpcoming":true') ||
+      html.contains('This live event will begin');
+  String? title;
+  final t = RegExp(r'<title>([^<]+) - YouTube</title>').firstMatch(html);
+  if (t != null && t.group(1)!.trim().isNotEmpty) title = t.group(1)!.trim();
+  return YoutubeChannelLiveCheck(
+      videoId: id, isLiveNow: liveNow, isUpcoming: upcoming, title: title);
+}
+
+/// 取频道直播页做预检；网络失败返回 null（调用方如实
+/// 提示未直播/打不开，不刷客户端）。
+Future<YoutubeChannelLiveCheck?> fetchYoutubeChannelLiveCheck(
+    String url) async {
+  try {
+    final res = await http.get(Uri.parse(url.trim()), headers: const {
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      'Accept-Language': 'en-US,en;q=0.9',
+    }).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    return parseYoutubeChannelLiveCheck(res.body);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 未直播提示（纯函数）：给频道直播列表与最近视频入口，
+/// 用户可点开挑回放/等开播，不把预告当解析失败。
+String youtubeNotLiveMessage(String channelLiveUrl,
+    {String? upcomingTitle}) {
+  final base = channelLiveUrl.trim().replaceFirst(RegExp(r'/live/?$'), '');
+  final head = (upcomingTitle != null && upcomingTitle.isNotEmpty)
+      ? S.tr('这个频道当前未直播（下一场预告：{t}）。', {'t': upcomingTitle})
+      : S.tr('这个频道当前未直播。');
+  return '$head${S.tr('开播后再点即可；也可以看频道直播列表 {streams} 或最近视频 {videos}，挑一条贴回来解析。', {
+        'streams': '$base/streams',
+        'videos': '$base/videos'
+      })}';
 }
 
 /// 解析出的可播放流（纯函数，可单测）。
@@ -834,6 +918,10 @@ enum YoutubeFailureKind {
   /// 已删除/私密/不可见，换客户端也不会变。
   unavailable,
 
+  /// 直播未开始（预告/upcoming）或已结束：换客户端、
+  /// 转交解析服务都不会变，立即停并如实提示未直播。
+  notLive,
+
   /// 可播但只有分离音视频流，没有合成流。
   noMuxed,
 
@@ -888,6 +976,13 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       );
     }
     final reason = (ps?['reason'] as String?)?.trim();
+    if (status == 'LIVE_STREAM_OFFLINE' ||
+        isYoutubeLiveNotStarted(reason)) {
+      return YoutubeParseOutcome.fail(
+        YoutubeFailureKind.notLive,
+        S.tr('这个频道当前未直播（直播还没开始或已结束）。开播后再解析，或贴频道最近视频链接。'),
+      );
+    }
     if (reason != null && reason.isNotEmpty) {
       return YoutubeParseOutcome.fail(
         YoutubeFailureKind.unavailable,
@@ -1352,6 +1447,19 @@ bool isYoutubeBotCheck(String? reason) {
   // 检查，不能只匹配 'confirm you'。
   return r.contains('not a bot') || r.contains('unusual traffic');
 }
+
+/// 直播未开始判定（纯函数）：预告页 player 返回
+/// LIVE_STREAM_OFFLINE / 「live event will begin」类
+/// reason，各客户端一致，不是解析故障。
+bool isYoutubeLiveNotStarted(String? reason) {
+  if (reason == null) return false;
+  final r = reason.toLowerCase();
+  return r.contains('live event will begin') ||
+      r.contains('will begin in a few moments') ||
+      r.contains('premiere will begin') ||
+      r.contains('this live stream recording is not available');
+}
+
 
 
 /// Innertube player 请求构造（纯函数，可单测）。
