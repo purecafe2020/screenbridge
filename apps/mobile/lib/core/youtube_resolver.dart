@@ -101,6 +101,7 @@ class YoutubeResolver implements StreamResolver {
       bool backendFallback = true,
       Set<String> excludeClients = const {}}) async {
     var id = extractYoutubeVideoId(url);
+    final api = _YoutubeApi();
     // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
     await installEgressProxyOverride();
     if (id == null && isYoutubeChannelLiveUrl(url)) {
@@ -121,23 +122,17 @@ class YoutubeResolver implements StreamResolver {
         throw StreamSourceException(
             youtubeNotLiveMessage(url, upcomingTitle: check.title));
       }
-      id = check?.videoId;
-      if (id == null) {
-        // 页面没给出当前直播 ID（网络失败/形态变化）：如实说
-        // 没确认到，不冒充未直播，也不刷客户端碰运气。
-        throw StreamSourceException(S.tr(
-            '没能确认这个频道当前直播的视频（直播页没给出视频 ID）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
-            {
-              'streams':
-                  '${url.trim().replaceFirst(RegExp(r'/live/?$'), '')}/streams'
-            }));
-      }
+      // canonical/重定向 ID 是直播页自己的主视频，可信直用；
+      // 页内标记 ID 与 browse 候选可能是推荐位串扰（TVBS
+      // 预设取到東森直播、点 TVBS 播東森，2026-12-22 VM
+      // 多轮实测），必须逐个用 player 返回的 channelId 与
+      // 本频道校验归属+直播状态，全不过如实提示、绝不播错。
+      id = await _resolveChannelLiveId(url, check, api);
     }
     if (id == null) {
       throw StreamSourceException(
           S.tr('没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。'));
     }
-    final api = _YoutubeApi();
     // 全部客户端的候选都留着：首选声音轨下载/挂载失败时，
     // 备选链要能换另一客户端的配对、另一声音格式或带声音
     // 的合成流，而不是只剩一条死路静默无声（2026-12-13）。
@@ -456,8 +451,22 @@ Future<String?> fetchYoutubeChannelLiveVideoId(String url) async {
 /// 明确标记，此时不拦、照常解析（player 兜底分类）。
 class YoutubeChannelLiveCheck {
   const YoutubeChannelLiveCheck(
-      {this.videoId, this.isLiveNow, this.isUpcoming = false, this.title});
+      {this.videoId,
+      this.canonicalVideoId,
+      this.candidateIds = const [],
+      this.isLiveNow,
+      this.isUpcoming = false,
+      this.title});
   final String? videoId;
+
+  /// canonical/og:url/重定向给出的主视频 ID：直播页自己
+  /// 认定的当前视频，可信，不必再做归属校验。
+  final String? canonicalVideoId;
+
+  /// 全部候选 ID（canonical 在前，其后页内带直播/预告
+  /// 标记的 ID 去重）：非 canonical 候选可能是推荐位
+  /// 串扰，取用前必须校验 channelId 归属。
+  final List<String> candidateIds;
   final bool? isLiveNow;
   final bool isUpcoming;
   final String? title;
@@ -501,25 +510,36 @@ YoutubeChannelLiveCheck parseYoutubeChannelLiveCheck(String html) {
     ));
   }
 
+  // 候选：canonical 在前，其后带直播/预告标记的 ID 按
+  // 出现顺序去重。无标记的 videoId 可能是推荐位，不收。
+  final marked = <String>[];
+  for (final o in occurrences) {
+    if ((o.liveNow != null || o.upcoming) && !marked.contains(o.id)) {
+      marked.add(o.id);
+    }
+  }
   final canonicalId = extractYoutubeChannelLiveVideoId(html);
   if (canonicalId != null) {
     // 标记绑主视频：只看 canonical ID 自己同段的标记。
     final own = occurrences.where((o) => o.id == canonicalId).firstOrNull;
     return YoutubeChannelLiveCheck(
       videoId: canonicalId,
+      canonicalVideoId: canonicalId,
+      candidateIds: [canonicalId, ...marked.where((id) => id != canonicalId)],
       isLiveNow: own?.liveNow,
       isUpcoming: own?.upcoming ?? false,
       title: title,
     );
   }
-  // 无 canonical：取第一个带直播/预告标记的主 videoId；
-  // 无标记的 videoId 可能是推荐位，不乱取。
+  // 无 canonical（24h 新闻频道常态）：第一个带标记的 ID
+  // 只是候选之首，可能是推荐位串扰，调用方必须校验归属。
   final main = occurrences
       .where((o) => o.liveNow != null || o.upcoming)
       .firstOrNull;
   if (main != null) {
     return YoutubeChannelLiveCheck(
       videoId: main.id,
+      candidateIds: marked,
       isLiveNow: main.liveNow,
       isUpcoming: main.upcoming,
       title: title,
@@ -550,6 +570,8 @@ Future<YoutubeChannelLiveCheck?> fetchYoutubeChannelLiveCheck(
     if (finalId == null) return check;
     return YoutubeChannelLiveCheck(
         videoId: finalId,
+        canonicalVideoId: finalId,
+        candidateIds: [finalId, ...check.candidateIds],
         isLiveNow: check.isLiveNow,
         isUpcoming: check.isUpcoming,
         title: check.title);
@@ -570,6 +592,175 @@ String youtubeNotLiveMessage(String channelLiveUrl,
         'streams': '$base/streams',
         'videos': '$base/videos'
       })}';
+}
+
+/// 频道直播候选 ID 的归属校验结论（纯函数，可单测）。
+enum YoutubeLiveCandidateVerdict {
+  /// 本频道且正在直播：可用。
+  live,
+
+  /// 本频道但未开播/已结束（预告）：如实提示未直播。
+  ownNotLive,
+
+  /// 不是本频道的视频（推荐位串扰）：跳过，绝不播错。
+  wrongChannel,
+
+  /// 本频道但不是直播（点播/回放）：跳过继续找。
+  ownNotLiveContent,
+
+  /// 校验不了（机器人检查/无 videoDetails）：不猜。
+  inconclusive,
+}
+
+/// 用 player 响应校验候选 ID 是否为本频道正在直播的视频
+/// （纯函数）：channelId 必须等于本频道；直播中信号是
+/// status=OK 且 liveStreamability 无 offlineSlate（预告
+/// 带 offlineSlate 且 status=LIVE_STREAM_OFFLINE，
+/// 2026-12-22 VM 实测五频道形态）。
+YoutubeLiveCandidateVerdict youtubeLiveCandidateVerdict(
+    Map<String, dynamic> json, String expectedChannelId) {
+  final vd = json['videoDetails'] as Map<String, dynamic>?;
+  final channelId = vd?['channelId'] as String?;
+  if (channelId == null || channelId.isEmpty) {
+    return YoutubeLiveCandidateVerdict.inconclusive;
+  }
+  if (channelId != expectedChannelId) {
+    return YoutubeLiveCandidateVerdict.wrongChannel;
+  }
+  final ps = json['playabilityStatus'] as Map<String, dynamic>?;
+  final status = (ps?['status'] as String? ?? '').toUpperCase();
+  if (status == 'LIVE_STREAM_OFFLINE' ||
+      isYoutubeLiveNotStarted(ps?['reason'] as String?)) {
+    return YoutubeLiveCandidateVerdict.ownNotLive;
+  }
+  if (status != 'OK') return YoutubeLiveCandidateVerdict.inconclusive;
+  final renderer = (ps?['liveStreamability'] as Map<String, dynamic>?)?[
+      'liveStreamabilityRenderer'] as Map<String, dynamic>?;
+  if (renderer != null && !renderer.containsKey('offlineSlate')) {
+    return YoutubeLiveCandidateVerdict.live;
+  }
+  return YoutubeLiveCandidateVerdict.ownNotLiveContent;
+}
+
+/// 从 resolve_url 响应取频道 ID / 重定向地址（纯函数）：
+/// @handle 命中 browseEndpoint.browseId（UC…）；legacy
+/// vanity（如 @newsebc）先回 urlEndpoint 指向 /newsebc，
+/// 调用方跟随再 resolve 一次。
+({String? channelId, String? redirectUrl}) parseYoutubeResolveUrlResponse(
+    Map<String, dynamic> json) {
+  final endpoint = json['endpoint'] as Map<String, dynamic>?;
+  final browseId =
+      (endpoint?['browseEndpoint'] as Map<String, dynamic>?)?['browseId']
+          as String?;
+  if (browseId != null && browseId.startsWith('UC')) {
+    return (channelId: browseId, redirectUrl: null);
+  }
+  final redirect =
+      (endpoint?['urlEndpoint'] as Map<String, dynamic>?)?['url'] as String?;
+  return (channelId: null, redirectUrl: redirect);
+}
+
+/// 从频道 browse 响应取正在直播的条目 ID（纯函数）：
+/// lockupViewModel 里带 watching/LIVE 徽标的 11 位
+/// contentId，按出现顺序去重。browse 是频道自己的条目，
+/// 但取用前仍走 player 归属校验，不单独信任。
+List<String> parseYoutubeBrowseLiveCandidateIds(Object? json) {
+  final ids = <String>[];
+  void walk(Object? node) {
+    if (node is Map) {
+      final lockup = node['lockupViewModel'];
+      if (lockup is Map) {
+        final contentId = lockup['contentId'];
+        if (contentId is String &&
+            RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(contentId) &&
+            !ids.contains(contentId)) {
+          final text = jsonEncode(lockup);
+          if (text.contains('watching') ||
+              text.contains('BADGE_STYLE_TYPE_LIVE_NOW')) {
+            ids.add(contentId);
+          }
+        }
+      }
+      for (final v in node.values) {
+        walk(v);
+      }
+    } else if (node is List) {
+      for (final v in node) {
+        walk(v);
+      }
+    }
+  }
+
+  walk(json);
+  return ids;
+}
+
+/// 频道 /live 的最终 ID 决策：canonical 直用；其余候选
+/// （页内标记 + browse 直播条目）逐个 player 校验归属，
+/// 首个本频道直播胜出；本频道预告如实报未直播；候选全
+/// 是别家/点播或校验不了（出口机器人检查）如实提示，
+/// 绝不拿未校验的 ID 去播（播错频道比报错更糟）。
+Future<String> _resolveChannelLiveId(
+    String url, YoutubeChannelLiveCheck? check, _YoutubeApi api) async {
+  final canonical = check?.canonicalVideoId;
+  if (canonical != null) return canonical;
+  final base = url.trim().replaceFirst(RegExp(r'/live/?$'), '');
+  final streams = '$base/streams';
+  final candidates = <String>[...?check?.candidateIds];
+  final expected = await api.resolveChannelId(base);
+  var browseOk = false;
+  if (expected != null) {
+    final browse = await api.browseLiveCandidateIds(expected);
+    browseOk = browse.ok;
+    for (final id in browse.ids) {
+      if (!candidates.contains(id)) candidates.add(id);
+    }
+  }
+  if (candidates.isEmpty) {
+    // browse 成功且无直播条目 = 频道当前确实未直播；
+    // 否则只是没确认到，不冒充未直播。
+    if (browseOk) throw StreamSourceException(youtubeNotLiveMessage(url));
+    throw StreamSourceException(S.tr(
+        '没能确认这个频道当前直播的视频（直播页没给出视频 ID）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
+        {'streams': streams}));
+  }
+  if (expected == null) {
+    throw StreamSourceException(S.tr(
+        '没能确认这个频道当前直播的视频（无法确认频道身份，为避免播错频道已停止）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
+        {'streams': streams}));
+  }
+  var sawInconclusive = false;
+  for (final candidate in candidates.take(8)) {
+    final Map<String, dynamic> json;
+    try {
+      json = await api.player(candidate, youtubeClientProfiles.first,
+          timeout: const Duration(seconds: 8));
+    } catch (_) {
+      sawInconclusive = true;
+      continue;
+    }
+    switch (youtubeLiveCandidateVerdict(json, expected)) {
+      case YoutubeLiveCandidateVerdict.live:
+        return candidate;
+      case YoutubeLiveCandidateVerdict.ownNotLive:
+        throw StreamSourceException(
+            youtubeNotLiveMessage(url, upcomingTitle: check?.title));
+      case YoutubeLiveCandidateVerdict.wrongChannel:
+      case YoutubeLiveCandidateVerdict.ownNotLiveContent:
+        continue;
+      case YoutubeLiveCandidateVerdict.inconclusive:
+        sawInconclusive = true;
+        continue;
+    }
+  }
+  if (sawInconclusive) {
+    throw StreamSourceException(S.tr(
+        '没能确认这个频道当前直播的视频（当前网络出口被 YouTube 机器人检查，无法校验直播归属，为避免播错频道已停止）。换网络/代理出口或稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
+        {'streams': streams}));
+  }
+  throw StreamSourceException(S.tr(
+      '没能确认这个频道当前直播的视频（候选经校验都不是这个频道的直播，为避免播错频道已停止）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。',
+      {'streams': streams}));
 }
 
 /// 解析出的可播放流（纯函数，可单测）。
@@ -1803,6 +1994,97 @@ class _YoutubeApi {
 
   static const String _playerUrl =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+
+  static const _webContext = {
+    'client': {
+      'clientName': 'WEB',
+      'clientVersion': '2.20250219.01.00',
+      'hl': 'en',
+      'gl': 'US',
+    }
+  };
+
+  /// 频道主页地址 → channelId（UC…）：/channel/UC… 直取，
+  /// 其余走 Innertube resolve_url（legacy vanity 跟随
+  /// urlEndpoint 再 resolve，最多 3 跳）。失败返回 null，
+  /// 调用方如实提示不猜身份。
+  Future<String?> resolveChannelId(String channelBaseUrl) async {
+    final direct = RegExp(r'/channel/(UC[A-Za-z0-9_-]{22})')
+        .firstMatch(channelBaseUrl)
+        ?.group(1);
+    if (direct != null) return direct;
+    var target = channelBaseUrl;
+    for (var hop = 0; hop < 3; hop++) {
+      try {
+        final res = await http
+            .post(
+              Uri.parse(
+                  'https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false'),
+              headers: const {
+                'Content-Type': 'application/json',
+                'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              },
+              body: jsonEncode({'context': _webContext, 'url': target}),
+            )
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) return null;
+        final decoded = jsonDecode(res.body);
+        if (decoded is! Map<String, dynamic>) return null;
+        final parsed = parseYoutubeResolveUrlResponse(decoded);
+        if (parsed.channelId != null) return parsed.channelId;
+        final redirect = parsed.redirectUrl;
+        if (redirect == null || redirect.isEmpty) return null;
+        target = redirect.replaceFirst(RegExp(r'/live/?$'), '');
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// 频道 browse（streams 页签参数）取正在直播条目候选；
+  /// ok=false 表示请求失败（与「成功但无直播」区分，
+  /// 后者才能如实报未直播）。
+  Future<({List<String> ids, bool ok})> browseLiveCandidateIds(
+      String channelId) async {
+    try {
+      final visitorData =
+          await _fetchVisitorData(youtubeClientProfiles.first.userAgent);
+      final res = await http
+          .post(
+            Uri.parse(
+                'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false'),
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
+            },
+            body: jsonEncode({
+              'context': {
+                'client': {
+                  'clientName': 'WEB',
+                  'clientVersion': '2.20250219.01.00',
+                  'hl': 'en',
+                  'gl': 'US',
+                  if (visitorData != null) 'visitorData': visitorData,
+                }
+              },
+              'browseId': channelId,
+              // streams 页签参数（yt-dlp 同款）；服务端忽略时
+              // 回频道首页，直播条目仍在前列，校验兜底。
+              'params': 'EgZzdHJlYW1z8gYECgJ6AA==',
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) return (ids: const [], ok: false);
+      final decoded = jsonDecode(res.body);
+      return (ids: parseYoutubeBrowseLiveCandidateIds(decoded), ok: true);
+    } catch (_) {
+      return (ids: const [], ok: false);
+    }
+  }
 
   Future<Map<String, dynamic>> player(
       String videoId, YoutubeClientProfile client,

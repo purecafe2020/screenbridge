@@ -884,6 +884,12 @@ class S {
         'Could not obtain Bilibili’s signing key; parsing stopped.',
     // —— YouTube 解析 ——
     '贴 YouTube 视频链接': 'Paste a YouTube video link',
+    '没能确认这个频道当前直播的视频（无法确认频道身份，为避免播错频道已停止）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。':
+        'Could not confirm this channel\'s current live video (channel identity unverified; stopped to avoid playing the wrong channel). Retry later, or open the channel live list {streams} and paste a live link.',
+    '没能确认这个频道当前直播的视频（当前网络出口被 YouTube 机器人检查，无法校验直播归属，为避免播错频道已停止）。换网络/代理出口或稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。':
+        'Could not confirm this channel\'s current live video (this network exit is bot-checked by YouTube, so ownership cannot be verified; stopped to avoid playing the wrong channel). Switch network/proxy exit or retry later, or open the channel live list {streams} and paste a live link.',
+    '没能确认这个频道当前直播的视频（候选经校验都不是这个频道的直播，为避免播错频道已停止）。请稍后重试，或打开频道直播列表 {streams} 挑一条正在直播的链接贴回来解析。':
+        'Could not confirm this channel\'s current live video (candidates verified as not this channel\'s live stream; stopped to avoid playing the wrong channel). Retry later, or open the channel live list {streams} and paste a live link.',
     '没有在这条链接里找到 YouTube 视频 ID，请贴完整的 YouTube 视频链接。':
         'No YouTube video ID found in this link. Paste a full YouTube video link.',
     '这个视频需要登录、会员或年龄验证，本工具不绕过权限，请用你有权限的官方方式观看。':

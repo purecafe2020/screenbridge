@@ -152,6 +152,107 @@ expect(isYoutubeLiveNotStarted('Video unavailable'), isFalse);
 });
 });
 
+group('channel live candidate validation（不播错频道）', () {
+test('候选收集：canonical 在前、标记去重、无标记不收', () {
+final c = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="undefined">'
+'"videoId":"aaaaaaaaaaa","isLive":true'
+'"videoId":"bbbbbbbbbbb","isLive":true'
+'"videoId":"aaaaaaaaaaa","isLive":true'
+'"videoId":"ccccccccccc"');
+expect(c.canonicalVideoId, isNull);
+expect(c.candidateIds, ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+final withCanonical = parseYoutubeChannelLiveCheck(
+'<link rel="canonical" href="https://www.youtube.com/watch?v=ddddddddddd">'
+'"videoId":"aaaaaaaaaaa","isLive":true');
+expect(withCanonical.canonicalVideoId, 'ddddddddddd');
+expect(withCanonical.candidateIds.first, 'ddddddddddd');
+});
+test('player 校验：本频道直播/别家/预告/点播/校验不了', () {
+Map<String, dynamic> resp(String channelId, String status,
+{bool liveStreamability = false, bool offlineSlate = false}) =>
+{
+'playabilityStatus': {
+'status': status,
+if (liveStreamability)
+'liveStreamability': {
+'liveStreamabilityRenderer': {
+'videoId': 'aaaaaaaaaaa',
+if (offlineSlate) 'offlineSlate': {},
+}
+},
+},
+'videoDetails': {'channelId': channelId, 'author': 'x'},
+};
+const own = 'UC5nwNW4KdC0SzrhF9BXEYOQ';
+expect(
+youtubeLiveCandidateVerdict(
+resp(own, 'OK', liveStreamability: true), own),
+YoutubeLiveCandidateVerdict.live);
+// TVBS 页取到東森直播的形态：别家 channelId 必须跳过
+expect(
+youtubeLiveCandidateVerdict(
+resp('UCR3asjvr_WAaxwJYEDV_Bfw', 'OK', liveStreamability: true),
+own),
+YoutubeLiveCandidateVerdict.wrongChannel);
+expect(
+youtubeLiveCandidateVerdict(
+resp(own, 'LIVE_STREAM_OFFLINE',
+liveStreamability: true, offlineSlate: true),
+own),
+YoutubeLiveCandidateVerdict.ownNotLive);
+expect(youtubeLiveCandidateVerdict(resp(own, 'OK'), own),
+YoutubeLiveCandidateVerdict.ownNotLiveContent);
+expect(
+youtubeLiveCandidateVerdict(
+{'playabilityStatus': {'status': 'LOGIN_REQUIRED'}}, own),
+YoutubeLiveCandidateVerdict.inconclusive);
+});
+test('resolve_url 解析：browseId 与 legacy 重定向', () {
+final a = parseYoutubeResolveUrlResponse({
+'endpoint': {
+'browseEndpoint': {'browseId': 'UC5nwNW4KdC0SzrhF9BXEYOQ'}
+}
+});
+expect(a.channelId, 'UC5nwNW4KdC0SzrhF9BXEYOQ');
+final b = parseYoutubeResolveUrlResponse({
+'endpoint': {
+'urlEndpoint': {'url': 'https://www.youtube.com/newsebc'}
+}
+});
+expect(b.channelId, isNull);
+expect(b.redirectUrl, 'https://www.youtube.com/newsebc');
+});
+test('browse 直播候选：只收 watching/LIVE 的 11 位条目', () {
+final ids = parseYoutubeBrowseLiveCandidateIds({
+'contents': [
+{
+'lockupViewModel': {
+'contentId': 'aaaaaaaaaaa',
+'metadata': '1.2K watching'
+}
+},
+{
+'lockupViewModel': {'contentId': 'bbbbbbbbbbb', 'metadata': '3 days ago'}
+},
+{
+'lockupViewModel': {
+'contentId': 'PLuwJy35eAVaKatJihkQPmFSzWNia1oY8J',
+'metadata': 'watching'
+}
+},
+{
+'lockupViewModel': {
+'contentId': 'aaaaaaaaaaa',
+'metadata': 'watching'
+}
+},
+]
+});
+expect(ids, ['aaaaaaaaaaa']);
+});
+});
+
 group('parseYoutubePlayerResponse', () {
 test('picks the best muxed mp4 stream (720p) and skips ciphered ones',
 () {
