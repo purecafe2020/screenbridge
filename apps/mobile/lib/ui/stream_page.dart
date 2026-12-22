@@ -49,6 +49,7 @@ import 'fullscreen_viewer.dart';
 import 'image_editor_page.dart';
 import 'live_push_page.dart';
 import 'live_room_guide_dialog.dart';
+import 'regional_presets_sheet.dart';
 import 'magnet_page.dart';
 import 'share_flow.dart';
 import 'video_trim_page.dart';
@@ -4874,6 +4875,28 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   },
                 ),
                 icon: const Icon(Icons.live_tv_outlined, size: 20),
+                style: IconButton.styleFrom(
+                  backgroundColor: scheme.surfaceContainerLow,
+                  foregroundColor: scheme.onSurfaceVariant,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                  minimumSize: const Size(40, 40),
+                  padding: EdgeInsets.zero,
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 地区预设：港台新闻直播群 + 日韩平台官方入口，
+              // 只占一个图标，不占主 UI。
+              IconButton(
+                tooltip: S.tr('地区预设'),
+                onPressed: () => showRegionalPresets(
+                  context,
+                  onUseUrl: (url) {
+                    setState(() => _urlCtrl.text = url);
+                    if (!_parsing) _parse();
+                  },
+                ),
+                icon: const Icon(Icons.public_outlined, size: 20),
                 style: IconButton.styleFrom(
                   backgroundColor: scheme.surfaceContainerLow,
                   foregroundColor: scheme.onSurfaceVariant,

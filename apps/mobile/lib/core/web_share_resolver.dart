@@ -429,6 +429,25 @@ const webSharePlatforms = <WebSharePlatform>[
     preferDesktopUa: true,
     preferBackend: true,
   ),
+  // 韩国直播双入口（热门国家清单第一批）：CHZZK/SOOP
+  // 页面不向访客暴露播放地址，yt-dlp 提取器经自建解析
+  // 服务为主路，App 内提取兜底；成人/付费内容不绕。
+  WebSharePlatform(
+    id: 'chzzk',
+    displayName: 'CHZZK',
+    hostHints: ['chzzk.naver.com'],
+    referer: 'https://chzzk.naver.com/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'soop',
+    displayName: 'SOOP',
+    hostHints: ['sooplive.co.kr', 'sooplive.com', 'afreecatv.com'],
+    referer: 'https://www.sooplive.co.kr/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
   WebSharePlatform(
     id: 'bstation',
     displayName: 'Bstation',

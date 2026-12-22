@@ -192,6 +192,18 @@ bool isLiveSourceUrl(String url) {
       path.contains('/broadcasts/')) {
     return true;
   }
+  // 韩国直播：CHZZK 直播间 /live/<id>（/video/ 是点播）；
+  // SOOP 直播在 play 子域，vod 子域是点播。
+  if (hostIs('chzzk.naver.com') && path.startsWith('/live/')) return true;
+  if (host.startsWith('play.') &&
+      (hostIs('sooplive.co.kr') ||
+          hostIs('sooplive.com') ||
+          hostIs('afreecatv.com'))) {
+    return true;
+  }
+  // ABEMA 直播频道 /now-on-air/，ニコ生 live 子域。
+  if (hostIs('abema.tv') && path.startsWith('/now-on-air/')) return true;
+  if (hostIs('live.nicovideo.jp')) return true;
   if (hostIs('facebook.com') && path.contains('/live')) return true;
   if (hostIs('instagram.com') && path.contains('/live')) return true;
   return false;

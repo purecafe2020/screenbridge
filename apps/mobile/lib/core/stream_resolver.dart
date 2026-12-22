@@ -266,6 +266,7 @@ const List<String> socialShareHostHints = <String>[
   // DRM 平台不进此表，见 web_share_resolver 的引导名单）
   'tver.jp', 'abema.tv', 'nhk.or.jp', 'nhk.jp', 'nicovideo.jp',
   'nicochannel.jp', 'tv.naver.com', 'naver.me', 'tv.kakao.com',
+  'chzzk.naver.com', 'sooplive.co.kr', 'sooplive.com', 'afreecatv.com',
   'bilibili.tv', 'iq.com', 'wetv.vip', 'viu.com',
   'dailymotion.com', 'dai.ly',
 ];
