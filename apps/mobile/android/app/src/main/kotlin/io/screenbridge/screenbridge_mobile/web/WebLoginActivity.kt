@@ -45,7 +45,9 @@ class WebLoginActivity : Activity() {
             setPadding(32, 16, 16, 16)
         }
         val hint = TextView(this).apply {
-            text = "在腾讯官方页面登录后，点右侧「登录完成」"
+            text = if (url.contains("youtube.com"))
+                    "在 YouTube 官方页面登录后，点右侧「登录完成」"
+                else "在官方页面登录后，点右侧「登录完成」"
             textSize = 14f
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
@@ -79,6 +81,13 @@ class WebLoginActivity : Activity() {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            // Google 登录跨 accounts.google.com/youtube.com
+            // 域写 Cookie，必须放行第三方 Cookie，否则登录态
+            // 落不了盘、隐藏解析桥带不上会话。
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(this, true)
             if (!userAgent.isNullOrEmpty()) settings.userAgentString = userAgent
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()

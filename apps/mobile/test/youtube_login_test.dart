@@ -177,6 +177,12 @@ void main() {
       expect(youtubeDesktopUa, contains('Chrome/'));
       expect(youtubeDesktopUa.toLowerCase(), isNot(contains('wv)')));
       expect(youtubeDesktopUa, isNot(contains('Mobile')));
+      // Android 登录页 Firefox UA（桌面 Chrome UA 实测被
+      // Google 拦）：无 wv 标记、无 Chrome 字样。
+      expect(youtubeAndroidLoginUa, contains('Firefox/'));
+      expect(youtubeAndroidLoginUa, contains('Gecko/'));
+      expect(youtubeAndroidLoginUa, isNot(contains('Chrome/')));
+      expect(youtubeAndroidLoginUa.toLowerCase(), isNot(contains('wv)')));
     });
   });
 }

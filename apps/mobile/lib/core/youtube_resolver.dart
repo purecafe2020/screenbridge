@@ -1783,6 +1783,17 @@ const youtubeDesktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     'AppleWebKit/537.36 (KHTML, like Gecko) '
     'Chrome/131.0.0.0 Safari/537.36';
 
+/// Android 登录页专用 Firefox UA：实测（2026-12-23 手机截图）
+/// 桌面 Chrome UA 在 Android WebView 里仍被 Google 判定为
+/// 嵌入式浏览器（「此浏览器或应用可能不安全」无法登录）——
+/// Google 识别的不只是 UA 字符串。Firefox UA 是同类 App
+/// （Grayjay 等）绕过该拦截的已知做法。只用于 Android
+/// 可见登录页；隐藏解析与 Windows 仍用桌面 Chrome UA，
+/// Cookie 会话与 UA 无关、共用同一 WebView 会话。
+const youtubeAndroidLoginUa =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) '
+    'Gecko/20100101 Firefox/140.0';
+
 /// 登录解析依次尝试的客户端：TVHTML5/MWEB 对登录会话的
 /// 接受度最好，VISIONOS 垫底（地址规则最宽容）。复用
 /// 游客客户端配置（clientName/id/version/UA/字段）。

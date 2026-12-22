@@ -9,6 +9,7 @@ import android.os.Looper
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.flutter.plugin.common.MethodCall
@@ -186,6 +187,10 @@ resources:res.slice(0,30),playable:playable});})()
             }
         }
 
+        // 与登录页一致放行第三方 Cookie，登录态跨域才带得上。
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(webView, true)
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -293,6 +298,10 @@ resources:res.slice(0,30),playable:playable});})()
             }
         }
 
+        // 与登录页一致放行第三方 Cookie，登录态跨域才带得上。
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(webView, true)
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true

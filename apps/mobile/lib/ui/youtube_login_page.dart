@@ -14,8 +14,9 @@ import '../core/youtube_resolver.dart';
 ///
 /// Android 走原生可见 WebView Activity（与隐藏解析桥共用
 /// Cookie 会话）；Windows 在本页内嵌 WebView2 控件（与隐藏
-/// 解析共用同一 WebView2 环境）。桌面 Chrome UA，避免
-/// Google 把 WebView 默认 UA 判定为嵌入式浏览器拒绝登录。
+/// 解析共用同一 WebView2 环境）。Android 登录页用 Firefox
+/// UA（桌面 Chrome UA 实测仍被 Google 拦，见
+/// youtubeAndroidLoginUa），Windows 用桌面 Chrome UA。
 /// 返回 true 表示用户确认登录完成。
 class YoutubeLoginPage extends StatefulWidget {
   const YoutubeLoginPage({super.key});
@@ -51,7 +52,7 @@ class YoutubeLoginPage extends StatefulWidget {
       );
       return ok ?? false;
     }
-    return openWebLoginPage(youtubeHomeUrl, youtubeDesktopUa);
+    return openWebLoginPage(youtubeHomeUrl, youtubeAndroidLoginUa);
   }
 
   @override
