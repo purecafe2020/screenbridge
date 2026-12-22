@@ -3,6 +3,21 @@
 面向用户的版本说明。发版流程要求：每个版本发布前先在此补好本版条目，
 并同步更新 App 内「关于」页的发展历程（见 docs/commercial-ops.md 发版清单）。
 
+## v0.32.0（2026-12-22）热门国家地区专攻
+
+- **地区预设面板**：地址栏地球图标打开港/台/日/韩/新/马/泰七地区预设，
+  点选填入并立即解析，不占主 UI；需地区网络如实标注，DRM 平台不进预设。
+- **新闻直播群与公共台**：港台新闻 YouTube 官方直播群（無綫/RTHK/TVBS/
+  中天/東森）、CNA/RTM Klik/Tonton/Thai PBS/四季线上/公视+ 等公共台入口。
+- **平台识别补齐**：CHZZK/SOOP/meWATCH/TrueID/LiTV 新增识别与解析服务
+  认领，TVer/ABEMA/ニコニコ/Viu/iQIYI/WeTV 预设入口补齐，免费内容解析，
+  VIP/付费/DRM 不碰。
+- **抓屏指南**：ViuTV/HOY/RTHK 等付费电视点选弹零安装抓大屏说明，
+  DRM/HDCP 黑屏如实不支持，不冒充解析。
+- **11 平台自己账号登录**：ABEMA/CHZZK/SOOP/meWATCH/Viu/iQIYI/WeTV/
+  TrueID/LiTV/TVer/Niconico 官方页登录，登录态只留本机 WebView 会话，
+  不导出 Cookie；游客优先，登录墙时引导登录，已登录借会话重试。
+
 ## v0.31.0（2026-12-22）YouTube 自己的账号登录解析
 
 - **登录回退**：游客解析被 YouTube 机器人检查（LOGIN_REQUIRED）拦截时，
