@@ -1,5 +1,6 @@
-/// 地区预设（热门国家清单第一批，2026-12-22）：
-/// 拼小众变现——港台新闻 YouTube 直播群 + 日韩平台入口。
+/// 地区预设（热门国家清单第1-3批，2026-12-22）：
+/// 拼小众变现——港台新闻直播群、日韩平台、新马泰现成解析、
+/// 公共台入口与付费电视抓屏指南。
 ///
 /// 只放官方公开入口：新闻台官方 YouTube 频道直播页、
 /// 平台官网。点选后填入地址栏走既有解析链（YouTube
@@ -14,9 +15,10 @@ class RegionalPreset {
     required this.url,
     required this.note,
     this.needsRegionNetwork = false,
+    this.captureGuide = false,
   });
 
-  /// 地区分组名（香港/台湾/日本/韩国）。
+  /// 地区分组名（香港/台湾/日本/韩国/新加坡/马来西亚/泰国）。
   final String region;
 
   /// 显示名。
@@ -30,6 +32,11 @@ class RegionalPreset {
 
   /// 是否需要对应地区网络（用户自备，不绕地区限制）。
   final bool needsRegionNetwork;
+
+  /// 抓屏指南入口（第3批）：官方流限地区/无解析路线，
+  /// 点选不解析，改弹零安装抓大屏说明（自己账号在电视/
+  /// 盒子合法播放后抓屏；DRM/HDCP 黑屏不绕）。
+  final bool captureGuide;
 }
 
 const regionalPresets = <RegionalPreset>[
@@ -45,6 +52,38 @@ const regionalPresets = <RegionalPreset>[
     name: '香港電台 RTHK 直播',
     url: 'https://www.youtube.com/@RTHK/live',
     note: '官方频道直播',
+  ),
+  RegionalPreset(
+    region: '香港',
+    name: 'Viu 免费内容',
+    url: 'https://www.viu.com/',
+    note: '韩/亚洲剧免费集；在站内复制节目链接贴回解析，Premium 用自己账号',
+    needsRegionNetwork: true,
+  ),
+  // 第3批抓屏线：官方流限港、无解析路线。
+  RegionalPreset(
+    region: '香港',
+    name: 'ViuTV 抓屏指南',
+    url: 'https://viu.tv/',
+    note: '免费电视限香港；自己电视/盒子播放后零安装抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
+  ),
+  RegionalPreset(
+    region: '香港',
+    name: 'HOY TV 抓屏指南',
+    url: 'https://hoy.tv/',
+    note: '免费电视限香港；自己电视/盒子播放后零安装抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
+  ),
+  RegionalPreset(
+    region: '香港',
+    name: 'RTHK 官网抓屏指南',
+    url: 'https://www.rthk.hk/',
+    note: '官网部分限港；优先用上方 YouTube 直播，官网内容抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
   ),
   // —— 台湾：新闻台 YouTube 直播群 ——
   RegionalPreset(
@@ -64,6 +103,30 @@ const regionalPresets = <RegionalPreset>[
     name: '東森新聞直播',
     url: 'https://www.youtube.com/@newsebc/live',
     note: '官方频道 24 小时新闻直播',
+  ),
+  RegionalPreset(
+    region: '台湾',
+    name: 'LiTV 免费内容',
+    url: 'https://www.litv.tv/',
+    note: '免费 VOD/频道；在站内复制链接贴回解析，付费频道用自己账号',
+    needsRegionNetwork: true,
+  ),
+  // 第3批公共台/免费频道：指南+抓屏，不承诺解析。
+  RegionalPreset(
+    region: '台湾',
+    name: '四季线上 4gTV 指南',
+    url: 'https://www.4gtv.tv/',
+    note: '免费频道免注册；公开页未实测，先指南+抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
+  ),
+  RegionalPreset(
+    region: '台湾',
+    name: '公视+ PTS+ 指南',
+    url: 'https://www.ptsplus.tv/',
+    note: '免费注册观看；自己账号播放后抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
   ),
   // —— 日本 ——
   RegionalPreset(
@@ -98,6 +161,78 @@ const regionalPresets = <RegionalPreset>[
     name: 'SOOP',
     url: 'https://www.sooplive.co.kr/',
     note: '直播+VOD；在站内复制链接贴回解析',
+  ),
+  // —— 新加坡（第2批解析 + 第3批公共直播）——
+  RegionalPreset(
+    region: '新加坡',
+    name: 'meWATCH',
+    url: 'https://www.mewatch.sg/',
+    note: '四语免费台直播/回看；在站内复制链接贴回解析，Prime 用自己账号',
+    needsRegionNetwork: true,
+  ),
+  RegionalPreset(
+    region: '新加坡',
+    name: 'CNA 公开直播指南',
+    url: 'https://www.channelnewsasia.com/',
+    note: '新闻公开直播；官网观看或复制官方直播链接贴回解析',
+  ),
+  RegionalPreset(
+    region: '新加坡',
+    name: 'iQIYI 国际版免费集',
+    url: 'https://www.iq.com/',
+    note: '免费集解析；VIP 用自己账号官方观看',
+  ),
+  RegionalPreset(
+    region: '新加坡',
+    name: 'Viu / WeTV 免费集',
+    url: 'https://www.viu.com/',
+    note: '免费集解析（WeTV 链接同样可贴）；Premium/VIP 用自己账号',
+    needsRegionNetwork: true,
+  ),
+  // —— 马来西亚 ——
+  RegionalPreset(
+    region: '马来西亚',
+    name: 'RTM Klik 指南',
+    url: 'https://rtmklik.rtm.gov.my/',
+    note: '公共台免费直播限马来西亚；公开流待实测，先指南+抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
+  ),
+  RegionalPreset(
+    region: '马来西亚',
+    name: 'Tonton 指南',
+    url: 'https://www.tonton.com.my/',
+    note: 'TV3 等免费直播限马来西亚；待实测，先指南+抓大屏',
+    needsRegionNetwork: true,
+    captureGuide: true,
+  ),
+  RegionalPreset(
+    region: '马来西亚',
+    name: 'iQIYI / Viu 免费集',
+    url: 'https://www.iq.com/',
+    note: '免费集解析（Viu 链接同样可贴）；VIP/Premium 用自己账号',
+  ),
+  // —— 泰国 ——
+  RegionalPreset(
+    region: '泰国',
+    name: 'WeTV 泰国免费集',
+    url: 'https://wetv.vip/',
+    note: '泰/华语剧免费集；在站内复制链接贴回解析，VIP 用自己账号',
+  ),
+  RegionalPreset(
+    region: '泰国',
+    name: 'TrueID 免费内容',
+    url: 'https://trueid.net/',
+    note: '免费公开内容待泰国实测；复制链接贴回解析，Plus 用自己账号',
+    needsRegionNetwork: true,
+  ),
+  RegionalPreset(
+    region: '泰国',
+    name: 'Thai PBS / VIPA 指南',
+    url: 'https://vipa.me/',
+    note: '公共台免费直播/点播；官网观看，官方 YouTube 链接可贴回解析',
+    needsRegionNetwork: true,
+    captureGuide: true,
   ),
 ];
 

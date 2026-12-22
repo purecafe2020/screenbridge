@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/l10n.dart';
 import '../core/regional_presets.dart';
 
-/// 地区预设面板：港台新闻直播群 + 日韩平台入口。
+/// 地区预设面板：港台新闻直播群 + 日韩/新马泰平台入口
+/// + 公共台与付费电视抓屏指南（第3批）。
 /// 点选把官方入口填回地址栏并立即解析（与直播间指南
 /// 同一回调形态）；入口只占地址栏一个图标，不占主 UI。
 Future<void> showRegionalPresets(
@@ -39,8 +40,16 @@ Future<void> showRegionalPresets(
                   title: Text(S.tr(p.name)),
                   subtitle: Text(
                       '${S.tr(p.note)}${p.needsRegionNetwork ? ' · ${S.tr('需地区网络')}' : ''}'),
-                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  trailing: Icon(
+                      p.captureGuide
+                          ? Icons.tv_outlined
+                          : Icons.chevron_right,
+                      size: 18),
                   onTap: () {
+                    if (p.captureGuide) {
+                      _showCaptureGuide(ctx, p);
+                      return;
+                    }
                     Navigator.of(ctx).pop();
                     onUseUrl(p.url);
                   },
@@ -50,5 +59,30 @@ Future<void> showRegionalPresets(
         ),
       );
     },
+  );
+}
+
+/// 抓屏指南（第3批）：官方流限地区/无解析路线时，
+/// 不假装能解析——说明自己账号在电视/盒子合法播放后
+/// 零安装抓大屏的路径；DRM/HDCP 黑屏如实不支持。
+void _showCaptureGuide(BuildContext context, RegionalPreset p) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(S.tr(p.name)),
+      content: Text(S.tr(
+        '这个平台官方流限对应地区、没有公开解析路线，本工具不绕地区限制和 DRM。\n\n'
+        '做法：先切到对应地区网络（自备），在自己的电视/盒子上用官方 App 或浏览器打开 {u} 正常播放；'
+        '然后回首页「抓大屏」连上电视（电视端零安装），即可截图、录屏或交付 OBS 推流。\n\n'
+        '若画面受 DRM/HDCP 保护会出现黑屏，这是保护机制，本工具不绕过。',
+        {'u': p.url},
+      )),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(S.tr('知道了')),
+        ),
+      ],
+    ),
   );
 }

@@ -8,7 +8,9 @@ void main() {
   group('地区预设第一批', () {
     test('港台新闻直播群为官方频道 live 入口', () {
       final news = regionalPresets
-          .where((p) => p.region == '香港' || p.region == '台湾')
+          .where((p) =>
+              (p.region == '香港' || p.region == '台湾') &&
+              p.url.contains('youtube.com'))
           .toList();
       expect(news.length, greaterThanOrEqualTo(5));
       for (final p in news) {
@@ -38,7 +40,7 @@ void main() {
 
     test('分组保持清单顺序', () {
       expect(regionalPresetsByRegion().keys.toList(),
-          ['香港', '台湾', '日本', '韩国']);
+          ['香港', '台湾', '日本', '韩国', '新加坡', '马来西亚', '泰国']);
     });
   });
 
@@ -70,6 +72,66 @@ void main() {
           isTrue);
       expect(isLiveSourceUrl('https://live.nicovideo.jp/watch/lv1'),
           isTrue);
+    });
+  });
+
+  group('第2批现成解析', () {
+    test('meWATCH/TrueID/LiTV 识别+后端优先+解析服务认领', () {
+      expect(webSharePlatformFor('https://www.mewatch.sg/watch/1')?.id,
+          'mewatch');
+      expect(webSharePlatformFor('https://trueid.net/th-th/watch/1')?.id,
+          'trueid');
+      expect(webSharePlatformFor('https://www.litv.tv/vod/1')?.id, 'litv');
+      for (final u in [
+        'https://www.mewatch.sg/watch/1',
+        'https://trueid.net/watch/1',
+        'https://www.litv.tv/vod/1',
+        'https://www.viu.com/ott/hk/zh-hk/vod/1',
+        'https://www.iq.com/play/1',
+        'https://wetv.vip/en/play/1',
+      ]) {
+        expect(webSharePlatformFor(u)?.preferBackend, isTrue, reason: u);
+        expect(looksLikeSocialShare(u), isTrue, reason: u);
+      }
+    });
+
+    test('直播判定只认明确 live 段', () {
+      expect(isLiveSourceUrl('https://www.mewatch.sg/live/channel5'),
+          isTrue);
+      expect(isLiveSourceUrl('https://www.mewatch.sg/watch/1'), isFalse);
+      expect(isLiveSourceUrl('https://trueid.net/live/1'), isTrue);
+      expect(isLiveSourceUrl('https://www.litv.tv/vod/1'), isFalse);
+    });
+
+    test('新马泰预设分组齐全且标注地区网络', () {
+      final sg = regionalPresets.where((p) => p.region == '新加坡');
+      expect(sg.map((p) => p.name),
+          containsAll(['meWATCH', 'iQIYI 国际版免费集']));
+      expect(
+          regionalPresets.firstWhere((p) => p.name == 'meWATCH')
+              .needsRegionNetwork,
+          isTrue);
+      expect(regionalPresets.where((p) => p.region == '马来西亚'),
+          isNotEmpty);
+      final th = regionalPresets.where((p) => p.region == '泰国');
+      expect(th.map((p) => p.name),
+          containsAll(['WeTV 泰国免费集', 'TrueID 免费内容']));
+    });
+  });
+
+  group('第3批公共台与抓屏指南', () {
+    test('抓屏指南入口不冒充解析，DRM 平台不进预设', () {
+      final guides = regionalPresets.where((p) => p.captureGuide).toList();
+      expect(guides.map((p) => p.name),
+          containsAll(['ViuTV 抓屏指南', 'HOY TV 抓屏指南', 'RTM Klik 指南']));
+      for (final p in guides) {
+        expect(p.needsRegionNetwork, isTrue, reason: p.name);
+      }
+      for (final p in regionalPresets) {
+        for (final bad in ['netflix', 'disney', 'astro', 'singtel', 'mytvsuper']) {
+          expect(p.url, isNot(contains(bad)), reason: p.name);
+        }
+      }
     });
   });
 }

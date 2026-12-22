@@ -204,6 +204,12 @@ bool isLiveSourceUrl(String url) {
   // ABEMA 直播频道 /now-on-air/，ニコ生 live 子域。
   if (hostIs('abema.tv') && path.startsWith('/now-on-air/')) return true;
   if (hostIs('live.nicovideo.jp')) return true;
+  // 第2批直播页：meWATCH/TrueID/LiTV 的 /live 路径段；
+  // 点播路径不误判（具体形态待当地实测，只认明确 live 段）。
+  if ((hostIs('mewatch.sg') || hostIs('trueid.net') || hostIs('litv.tv')) &&
+      (path.startsWith('/live/') || path.contains('/live/'))) {
+    return true;
+  }
   if (hostIs('facebook.com') && path.contains('/live')) return true;
   if (hostIs('instagram.com') && path.contains('/live')) return true;
   return false;

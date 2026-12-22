@@ -14,7 +14,7 @@ import 'web_page.dart';
 /// Threads / Twitch / Dailymotion 与快手 / 微博 / 小红书 / 西瓜 /
 /// 头条 / 皮皮虾 / 学习强国 / 央视频，以及日韩/国际流媒体
 /// （TVer / ABEMA / NHK / Niconico / Naver TV / KakaoTV /
-/// Bstation / iQIYI 国际版 / WeTV / Viu）等平台的分享链接，
+/// Bstation / iQIYI 国际版 / WeTV / Viu / meWATCH / TrueID / LiTV）等平台的分享链接，
 /// 统一走 App 内 WebView 打开
 /// 分享页、提取页面已暴露的播放地址（与抖音同一机制，见
 /// web_page.dart）。提取不到时自动转交用户配置的解析服务，
@@ -469,6 +469,33 @@ const webSharePlatforms = <WebSharePlatform>[
     displayName: 'WeTV',
     hostHints: ['wetv.vip'],
     referer: 'https://wetv.vip/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  // 热门国家清单第2批（新马泰/港台现成解析）：只解析
+  // 免费公开内容，VIP/Prime/付费频道用自己账号官方观看，
+  // DRM 不碰；页面不暴露地址时经自建解析服务为主路。
+  WebSharePlatform(
+    id: 'mewatch',
+    displayName: 'meWATCH',
+    hostHints: ['mewatch.sg'],
+    referer: 'https://www.mewatch.sg/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'trueid',
+    displayName: 'TrueID',
+    hostHints: ['trueid.net'],
+    referer: 'https://trueid.net/',
+    preferDesktopUa: true,
+    preferBackend: true,
+  ),
+  WebSharePlatform(
+    id: 'litv',
+    displayName: 'LiTV',
+    hostHints: ['litv.tv'],
+    referer: 'https://www.litv.tv/',
     preferDesktopUa: true,
     preferBackend: true,
   ),

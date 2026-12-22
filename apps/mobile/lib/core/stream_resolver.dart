@@ -268,6 +268,7 @@ const List<String> socialShareHostHints = <String>[
   'nicochannel.jp', 'tv.naver.com', 'naver.me', 'tv.kakao.com',
   'chzzk.naver.com', 'sooplive.co.kr', 'sooplive.com', 'afreecatv.com',
   'bilibili.tv', 'iq.com', 'wetv.vip', 'viu.com',
+  'mewatch.sg', 'trueid.net', 'litv.tv',
   'dailymotion.com', 'dai.ly',
 ];
 
