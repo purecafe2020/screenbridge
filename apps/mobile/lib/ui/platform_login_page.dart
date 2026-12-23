@@ -5,8 +5,10 @@ import 'package:webview_windows/webview_windows.dart';
 
 import '../core/l10n.dart';
 import '../core/platform_login.dart';
+import '../core/web_login_ua.dart';
 import '../core/web_page.dart';
 import '../core/web_share_resolver.dart';
+import 'login_confirm.dart';
 
 /// 地区平台登录页（通用框架）：在平台官方页面用自己的
 /// 账号登录一次，登录态只留在 WebView 会话里（App 不
@@ -55,7 +57,12 @@ class PlatformLoginPage extends StatefulWidget {
           ) ??
           false;
     } else {
-      ok = await openWebLoginPage(spec.loginUrl, WebShareResolver.desktopUa);
+      // Android 可见登录页用 Firefox UA：这些平台普遍提供
+      // Google/Facebook 等第三方 OAuth，桌面 Chrome UA 在
+      // Android WebView 里会被 Google 判定嵌入式浏览器
+      // 拒绝登录（YouTube 2026-12-23 实测，同类问题）。
+      // Windows WebView2 仍用桌面 Chrome UA（见 _init）。
+      ok = await openWebLoginPage(spec.loginUrl, androidWebLoginUa);
     }
     if (ok) await PlatformLoginState.setLoggedIn(spec.id, true);
     return ok;
@@ -85,6 +92,10 @@ class _PlatformLoginPageState extends State<PlatformLoginPage> {
         return;
       }
       await _controller.initialize();
+      // OAuth 第三方登录弹窗放行（包默认即 allow，显式写明
+      // 防包升级改默认后登录弹窗被吞）。
+      await _controller
+          .setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
       await _controller.setUserAgent(WebShareResolver.desktopUa);
       await _controller.loadUrl(widget.spec.loginUrl);
       if (mounted) setState(() => _ready = true);
@@ -109,28 +120,9 @@ class _PlatformLoginPageState extends State<PlatformLoginPage> {
             S.tr('登录{p}（自己的账号）', {'p': S.tr(widget.spec.displayName)})),
         actions: [
           TextButton(
-            // 弱校验：误点不直接落标记——假标记会让解析
-            // 跳过后端优先反而更难成功（审核 2026-12-22）。
+            // 弱校验：误点不直接落标记（见 login_confirm.dart）。
             onPressed: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(S.tr('确认登录成功？')),
-                  content: Text(S.tr(
-                      '请确认已在官方页面用自己的账号登录成功（页面能看到你的账号/头像）。还没登录就取消，继续登录。')),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: Text(S.tr('还没登录')),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: Text(S.tr('已登录成功')),
-                    ),
-                  ],
-                ),
-              );
-              if (ok == true && context.mounted) {
+              if (await confirmLoginDone(context) && context.mounted) {
                 Navigator.pop(context, true);
               }
             },

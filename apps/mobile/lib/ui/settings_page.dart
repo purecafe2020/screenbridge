@@ -449,8 +449,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (consent != true || !mounted) return;
-    final header = await openCookieLoginPage(target.loginUrl,
-        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36');
+    final header = await openCookieLoginPage(target.loginUrl, target.userAgent);
     if (!mounted) return;
     if (header.isEmpty) { _snack(S.tr('未取到 Cookie（未登录或已取消）')); return; }
     try {

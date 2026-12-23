@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'parse_backend.dart';
+import 'web_login_ua.dart';
 
 /// 自建零门槛（2026-12-15）：配对码一键配置解析服务 +
 /// App 内登录取 Cookie 发到用户自己的网关。
@@ -45,10 +46,17 @@ class PairingPayload {
 
 /// 可 App 内登录取 Cookie 的平台（用户自己的账号）。
 class CookieLoginTarget {
-  const CookieLoginTarget(this.name, this.loginUrl, this.cookieDomain);
+  const CookieLoginTarget(this.name, this.loginUrl, this.cookieDomain,
+      {this.userAgent = cookieLoginMobileUa});
   final String name;
   final String loginUrl;
   final String cookieDomain;
+
+  /// Android 登录页 UA：国内平台移动 Chrome（短信/扫码
+  /// 登录形态）；X/Instagram 有 Google/Facebook OAuth，
+  /// 必须用 Firefox UA，否则 Google 判定嵌入式浏览器
+  /// 拒绝登录（见 web_login_ua.dart）。
+  final String userAgent;
 }
 
 const cookieLoginTargets = <CookieLoginTarget>[
@@ -56,8 +64,10 @@ const cookieLoginTargets = <CookieLoginTarget>[
   CookieLoginTarget('Bilibili', 'https://www.bilibili.com/', '.bilibili.com'),
   CookieLoginTarget('微博', 'https://weibo.com/', '.weibo.com'),
   CookieLoginTarget('小红书', 'https://www.xiaohongshu.com/', '.xiaohongshu.com'),
-  CookieLoginTarget('X', 'https://x.com/', '.x.com'),
-  CookieLoginTarget('Instagram', 'https://www.instagram.com/', '.instagram.com'),
+  CookieLoginTarget('X', 'https://x.com/', '.x.com',
+      userAgent: androidWebLoginUa),
+  CookieLoginTarget('Instagram', 'https://www.instagram.com/', '.instagram.com',
+      userAgent: androidWebLoginUa),
 ];
 
 /// WebView CookieManager 返回的 "name=value; name2=value2"

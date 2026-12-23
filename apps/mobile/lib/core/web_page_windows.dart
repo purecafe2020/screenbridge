@@ -46,6 +46,10 @@ class WebPageWindows {
     });
     try {
       await controller.initialize();
+      // 隐藏解析不许页面弹窗（广告/登录墙弹窗会变成可见
+      // 窗口打扰用户）；登录页才放行 OAuth 弹窗。
+      await controller
+          .setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
       await controller.setUserAgent(userAgent);
       await controller.loadUrl(url);
 
@@ -114,6 +118,8 @@ class WebPageWindows {
     final controller = WebviewController();
     try {
       await controller.initialize();
+      await controller
+          .setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
       await controller.setUserAgent(userAgent);
       await controller.loadUrl(url);
       final deadline = DateTime.now().add(timeout);

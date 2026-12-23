@@ -801,6 +801,13 @@ class S {
     '登录腾讯元宝': 'Log in to Tencent Yuanbao',
     '去登录': 'Log in',
     '登录完成': 'Done logging in',
+    '确认登录成功？': 'Confirm you are logged in?',
+    '请确认已在官方页面用自己的账号登录成功（页面能看到你的账号/头像）。还没登录就取消，继续登录。':
+        'Confirm you have logged in with your own account on the official page (your account/avatar is visible). If not, cancel and keep logging in.',
+    '还没登录': 'Not yet',
+    '已登录成功': 'Logged in',
+    'YouTube 登录态已失效，已清除登录标记；请在设置里重新登录自己的 YouTube 账号后重试。':
+        'Your YouTube session has expired and the login flag was cleared; log in again with your own YouTube account in Settings and retry.',
     '在腾讯官方页面登录后，点右上角「登录完成」':
         'After logging in on the official Tencent page, tap "Done logging in"',
     '解析微信视频号需要借用腾讯元宝的解析能力：请用你自己的账号在腾讯官方页面登录一次。登录态只留在这台设备的浏览器会话里，App 不读取、不上传你的 Cookie；之后贴视频号链接即可解析播放/下载。只解你自己能看的公开内容，付费/私密内容不绕过。':
@@ -986,8 +993,8 @@ class S {
     '更新包保存位置': 'Update download folder',
     '更新包会下载到这个文件夹': 'Update packages download to this folder',
     '路径已复制': 'Path copied',
-    '更新包已下载到 {p}，请按提示完成安装':
-        'Update downloaded to {p}; follow the prompts to install',
+    '更新包已下载到 {p}，请按提示完成安装。若系统提示签名冲突或版本降级，不要卸载旧版（会丢授权/配对/登录数据），先截图联系支持。':
+        'Update downloaded to {p}; follow the prompts to install. If the system reports a signature conflict or version downgrade, do not uninstall the old version (license/pairing/login data would be lost) — screenshot it and contact support.',
     // —— 解析结果整文件下载 ——
     '下载文件': 'Download file',
     '这个频道没有可下载的地址': 'This channel has no downloadable address',

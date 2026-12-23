@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/app_data.dart';
 import 'package:screenbridge_mobile/core/youtube_login_state.dart';
+import 'package:screenbridge_mobile/core/web_login_ua.dart';
 import 'package:screenbridge_mobile/core/youtube_resolver.dart';
 
 /// YouTube 自有账号登录解析（2026-12-21）：游客优先不变，
@@ -80,7 +81,10 @@ void main() {
       // Cookie 值绝不回传 Dart：回传只拼 out 数组，
       // 不出现把 document.cookie 本身 return 出去的写法。
       expect(js, isNot(contains('return document.cookie')));
-      expect(js, contains('return JSON.stringify(out)'));
+      expect(js, contains('return JSON.stringify({loggedIn:loggedIn,out:out})'));
+      // 页面登录态回传：明确未登录时 Dart 侧清失效标记。
+      expect(js, contains("ytcfg.get('LOGGED_IN')"));
+      expect(js, contains('loggedIn===false'));
     });
 
     test('三家客户端按序内嵌，请求体带视频 ID 与客户端名', () {
@@ -127,6 +131,22 @@ void main() {
       expect(parseYoutubeAuthResults('not json'), isEmpty);
       expect(parseYoutubeAuthResults('{"client":"TVHTML5"}'), isEmpty);
       expect(parseYoutubeAuthResults('[1,{"client":2}]'), isEmpty);
+    });
+
+    test('新形态 {loggedIn,out} 可解析，旧裸数组兼容', () {
+      final text = jsonEncode({
+        'loggedIn': true,
+        'out': [
+          {'client': 'MWEB', 'http': 200, 'body': '{}'},
+        ],
+      });
+      expect(parseYoutubeAuthResults(text).single.client, 'MWEB');
+      expect(parseYoutubeAuthLoggedIn(text), isTrue);
+      expect(parseYoutubeAuthLoggedIn('{"loggedIn":false,"out":[]}'), isFalse);
+      // 取不到登录态不清标记：null/畸形/旧形态一律 null。
+      expect(parseYoutubeAuthLoggedIn('{"loggedIn":null,"out":[]}'), isNull);
+      expect(parseYoutubeAuthLoggedIn('[]'), isNull);
+      expect(parseYoutubeAuthLoggedIn('not json'), isNull);
     });
   });
 
@@ -183,6 +203,8 @@ void main() {
       expect(youtubeAndroidLoginUa, contains('Gecko/'));
       expect(youtubeAndroidLoginUa, isNot(contains('Chrome/')));
       expect(youtubeAndroidLoginUa.toLowerCase(), isNot(contains('wv)')));
+      // 与全平台共享同一 Firefox 登录 UA，不各写一份漂移。
+      expect(youtubeAndroidLoginUa, androidWebLoginUa);
     });
   });
 }

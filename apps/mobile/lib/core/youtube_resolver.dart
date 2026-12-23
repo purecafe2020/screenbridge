@@ -8,6 +8,7 @@ import 'l10n.dart';
 import 'parse_backend.dart';
 import 'playback_probe.dart';
 import 'stream_resolver.dart';
+import 'web_login_ua.dart';
 import 'web_page.dart';
 import 'youtube_login_state.dart';
 
@@ -304,7 +305,13 @@ class YoutubeResolver implements StreamResolver {
               'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
         );
       }
-      authNote = S.tr('登录解析也未成功。');
+      if (auth.sessionExpired) {
+        await YoutubeLoginState.setEnabled(false);
+        authNote = S.tr(
+            'YouTube 登录态已失效，已清除登录标记；请在设置里重新登录自己的 YouTube 账号后重试。');
+      } else {
+        authNote = S.tr('登录解析也未成功。');
+      }
     }
     // 未直播不是解析失败：不转交解析服务，直接如实提示。
     final notLive = clientFailures
@@ -1783,16 +1790,11 @@ const youtubeDesktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     'AppleWebKit/537.36 (KHTML, like Gecko) '
     'Chrome/131.0.0.0 Safari/537.36';
 
-/// Android 登录页专用 Firefox UA：实测（2026-12-23 手机截图）
-/// 桌面 Chrome UA 在 Android WebView 里仍被 Google 判定为
-/// 嵌入式浏览器（「此浏览器或应用可能不安全」无法登录）——
-/// Google 识别的不只是 UA 字符串。Firefox UA 是同类 App
-/// （Grayjay 等）绕过该拦截的已知做法。只用于 Android
-/// 可见登录页；隐藏解析与 Windows 仍用桌面 Chrome UA，
-/// Cookie 会话与 UA 无关、共用同一 WebView 会话。
-const youtubeAndroidLoginUa =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) '
-    'Gecko/20100101 Firefox/140.0';
+/// Android 登录页 Firefox UA（桌面 Chrome UA 实测被 Google
+/// 拦）：与所有带第三方 OAuth 的平台共用同一常量，见
+/// web_login_ua.dart。只用于 Android 可见登录页；隐藏解析
+/// 与 Windows 仍用桌面 Chrome UA。
+const youtubeAndroidLoginUa = androidWebLoginUa;
 
 /// 登录解析依次尝试的客户端：TVHTML5/MWEB 对登录会话的
 /// 接受度最好，VISIONOS 垫底（地址规则最宽容）。复用
@@ -1830,7 +1832,12 @@ List<YoutubeClientProfile> youtubeAuthProfiles() => [
 /// Dart、绝不落盘、绝不进日志/诊断。响应只回传 Dart 需要
 /// 的 playabilityStatus/videoDetails/streamingData 三段
 /// 文本，逐客户端一条，Dart 侧 jsonDecode 后走同一套
-/// tryParseYoutubePlayerResponse 判定成败。
+/// tryParseYoutubePlayerResponse 判定成败。回传同时带
+/// 页面 ytcfg 的 LOGGED_IN 布尔（取不到为 null）：明确
+/// 未登录时直接回传、不再发 player 请求，Dart 侧据此
+/// 清除失效的登录标记（会话过期/当初误点登录完成），
+/// 与地区平台登录标记撞墙自清同一原则；取不到（null）
+/// 不清标记，避免页面形态变化误清有效登录。
 String buildYoutubeAuthJs(String videoId) {
   final attempts = [
     for (final profile in youtubeAuthProfiles())
@@ -1857,6 +1864,10 @@ var buf=await crypto.subtle.digest('SHA-1',data);
 var hex=Array.from(new Uint8Array(buf)).map(function(b){
 return b.toString(16).padStart(2,'0');}).join('');
 return 'SAPISIDHASH '+ts+'_'+hex;}
+var loggedIn=null;
+try{if(window.ytcfg&&ytcfg.get){var lv=ytcfg.get('LOGGED_IN');
+if(typeof lv==='boolean')loggedIn=lv;}}catch(e){}
+if(loggedIn===false)return JSON.stringify({loggedIn:false,out:[]});
 var authorization='';
 try{authorization=await authHeader();}catch(e){}
 var out=[];
@@ -1880,13 +1891,14 @@ out.push({client:a.client,http:res.status,body:body});
 }catch(e){out.push({client:a.client,http:0,body:'',
 error:String(e&&e.message?e.message:e)});}
 }
-return JSON.stringify(out);
+return JSON.stringify({loggedIn:loggedIn,out:out});
 })()
 ''';
 }
 
 /// 解析登录解析 JS 的回传文本（纯函数）：逐客户端的响应
 /// 文本列表；格式不对返回空列表，调用方按失败处理。
+/// 兼容旧形态（裸数组）与新形态（{loggedIn, out}）。
 List<({String client, String body})> parseYoutubeAuthResults(String text) {
   final Object? decoded;
   try {
@@ -1894,12 +1906,29 @@ List<({String client, String body})> parseYoutubeAuthResults(String text) {
   } catch (_) {
     return const [];
   }
-  if (decoded is! List) return const [];
+  final list = decoded is List
+      ? decoded
+      : (decoded is Map && decoded['out'] is List
+          ? decoded['out'] as List
+          : const []);
   return [
-    for (final e in decoded)
+    for (final e in list)
       if (e is Map && e['client'] is String && e['body'] is String)
         (client: e['client'] as String, body: e['body'] as String),
   ];
+}
+
+/// 登录解析回传里的页面登录态（纯函数）：true=页面明确
+/// 已登录，false=明确未登录（会话已失效），null=取不到/
+/// 格式不对（不清标记）。只有 false 才触发标记自清。
+bool? parseYoutubeAuthLoggedIn(String text) {
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is Map && decoded['loggedIn'] is bool) {
+      return decoded['loggedIn'] as bool;
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// 借 WebView 登录会话重试解析（游客被机器人检查/要求
@@ -1909,7 +1938,8 @@ List<({String client, String body})> parseYoutubeAuthResults(String text) {
 /// 总时限约 25 秒封顶。任何失败都只记诊断 note（客户端
 /// 名 + 失败分类，绝不含 Cookie），返回 stream=null
 /// 由调用方抛回游客原始错误并注明登录解析也未成功。
-Future<({YoutubeStream? stream, List<String> notes})> _tryYoutubeAuthResolve(
+Future<({YoutubeStream? stream, List<String> notes, bool sessionExpired})>
+    _tryYoutubeAuthResolve(
     String videoId,
     {int? maxHeight}) async {
   final notes = <String>[];
@@ -1925,7 +1955,7 @@ Future<({YoutubeStream? stream, List<String> notes})> _tryYoutubeAuthResolve(
     // 页面打不开/超时/WebView2 缺失：不把桥的原始错误
     // （可能含页面细节）带进诊断，只记类别。
     notes.add('auth=webview error');
-    return (stream: null, notes: notes);
+    return (stream: null, notes: notes, sessionExpired: false);
   }
   for (final r in parseYoutubeAuthResults(text)) {
     final profile =
@@ -1951,12 +1981,18 @@ Future<({YoutubeStream? stream, List<String> notes})> _tryYoutubeAuthResolve(
       notes.add('auth=webview client=${r.client} '
           '${stream.isPair ? 'pair' : stream.isHlsManifest ? 'hls' : 'muxed'} '
           '${stream.height}p');
-      return (stream: stream, notes: notes);
+      return (stream: stream, notes: notes, sessionExpired: false);
     }
     notes.add('auth ${r.client}: ${outcome.failureKind?.name}');
   }
+  // 页面明确未登录：会话已失效（过期/被退出/当初误点
+  // 登录完成），调用方清除登录标记并引导重新登录，不让
+  // 假标记让每次解析都白等一轮登录重试、设置页还误报
+  // 已登录。取不到登录态（null）不清，宁可多试一次。
+  final sessionExpired = parseYoutubeAuthLoggedIn(text) == false;
+  if (sessionExpired) notes.add('auth=webview logged-out');
   if (notes.isEmpty) notes.add('auth=webview no-result');
-  return (stream: null, notes: notes);
+  return (stream: null, notes: notes, sessionExpired: sessionExpired);
 }
 
 /// Innertube player 接口的薄封装：游客身份，不带 API key、

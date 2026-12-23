@@ -6,6 +6,7 @@ import 'package:webview_windows/webview_windows.dart';
 import '../core/l10n.dart';
 import '../core/web_page.dart';
 import '../core/wechat_channels_resolver.dart';
+import 'login_confirm.dart';
 
 /// 腾讯元宝登录页（视频号解析用）：在腾讯官方页面里用自己的
 /// 账号登录一次，登录态只留在 WebView 会话里（App 不读取、
@@ -74,6 +75,10 @@ class _YuanbaoLoginPageState extends State<YuanbaoLoginPage> {
         return;
       }
       await _controller.initialize();
+      // OAuth 第三方登录弹窗放行（包默认即 allow，显式写明
+      // 防包升级改默认后登录弹窗被吞）。
+      await _controller
+          .setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
       await _controller.setUserAgent(WechatChannelsResolver.desktopUa);
       await _controller.loadUrl(WechatChannelsResolver.yuanbaoHome);
       if (mounted) setState(() => _ready = true);
@@ -97,7 +102,12 @@ class _YuanbaoLoginPageState extends State<YuanbaoLoginPage> {
         title: Text(S.tr('登录腾讯元宝')),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            // 弱校验：误点不直接算登录完成（见 login_confirm.dart）。
+            onPressed: () async {
+              if (await confirmLoginDone(context) && context.mounted) {
+                Navigator.pop(context, true);
+              }
+            },
             child: Text(S.tr('登录完成')),
           ),
         ],
