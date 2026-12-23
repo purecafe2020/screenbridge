@@ -763,6 +763,15 @@ def audit_signing_login():
         gradle.count('signingConfig = signingConfigs.getByName("release")') == 3
         and "releaseKeyFile.exists()" in gradle,
     )
+    # CI 2026-12-23 #48: bare `profile {` in buildTypes is a Kotlin DSL
+    # script compilation error (type-safe accessors exist only for
+    # AGP's debug/release; Flutter creates profile at apply time, so
+    # it must be addressed via getByName). Same for any custom name.
+    check(
+        "gradle: no bare custom buildType accessor (use getByName)",
+        not re.search(r"(?m)^\s*(profile|staging|qa)\s*\{", gradle)
+        and 'getByName("profile")' in gradle,
+    )
     workflow = read(WORKFLOW)
     check(
         "signing: CI fails early without keystore secret (no debug fallback)",
