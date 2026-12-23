@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 云备份与设备迁移规则：与 backup_rules
+     同一范围（files/sharedpref/database）。WebView 登录
+     会话 (app_webview，root 域) 两边都不带：Cookie 不进
+     云端也不随迁移走，重装/换机后各平台重新登录，
+     失效登录标记由 App 自清（地区平台撞登录墙自清、
+     YouTube 页面明确未登录自清）。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="." />
+        <include domain="sharedpref" path="." />
+        <include domain="database" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="." />
+        <include domain="sharedpref" path="." />
+        <include domain="database" path="." />
+    </device-transfer>
+</data-extraction-rules>

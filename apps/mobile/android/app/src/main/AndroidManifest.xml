@@ -20,10 +20,18 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- allowBackup 显式开启（此前靠默认值）：卸载重装/换机时
+         系统云备份与设备迁移可恢复 files/sharedpref/database
+         （授权凭证、设置、收藏、配对记录）；WebView 登录会话
+         (app_webview) 不在备份范围，见 res/xml 备份规则，
+         重装后各平台需重新登录，失效登录标记会自动清除。 -->
     <application
         android:label="ScreenBridge"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

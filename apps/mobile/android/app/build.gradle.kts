@@ -13,9 +13,14 @@ android {
 
     // Fixed signing key shared by local and CI builds so updates can overwrite
     // each other. Do NOT switch release back to the auto-generated debug key.
+    // debug/profile use the SAME key when present (see buildTypes): a
+    // debug-signed `flutter run` build cannot overwrite the release app,
+    // and the Flutter tool then auto-uninstalls the old app (data loss:
+    // license, pairing, login sessions) before reinstalling.
+    val releaseKeyFile = file("../../signing/screenbridge.jks")
     signingConfigs {
         create("release") {
-            storeFile = file("../../signing/screenbridge.jks")
+            storeFile = releaseKeyFile
             storeType = "PKCS12"
             storePassword = "screenbridge"
             keyAlias = "screenbridge"
@@ -72,6 +77,24 @@ android {
     }
 
     buildTypes {
+        // debug/profile: same fixed key as release whenever the keystore
+        // is present, so `flutter run` / profile builds overwrite the
+        // installed release app in place and keep its data. Only a fresh
+        // clone without the keystore falls back to the auto debug key so
+        // it still builds; such a build CANNOT overwrite a release-signed
+        // install (signature conflict; Flutter would uninstall it and
+        // wipe data) — restore the keystore before testing on a phone
+        // that has the release app. See docs/android-signing.md.
+        debug {
+            if (releaseKeyFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        profile {
+            if (releaseKeyFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             // ALWAYS sign with the fixed shared keystore. NEVER fall back to
             // the debug key: a debug-signed APK cannot overwrite the release
@@ -79,8 +102,7 @@ android {
             // The keystore must exist (local file or restored from the GitHub
             // Secret in CI); if missing, fail the build instead of producing
             // an incompatible package.
-            val keyFile = file("../../signing/screenbridge.jks")
-            if (!keyFile.exists()) {
+            if (!releaseKeyFile.exists()) {
                 throw GradleException(
                     "Release signing key missing: apps/mobile/signing/screenbridge.jks. " +
                     "Restore it before building; debug-signed APKs break update compatibility."

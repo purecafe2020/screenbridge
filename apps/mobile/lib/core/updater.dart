@@ -332,7 +332,7 @@ class Updater {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(S.tr(
-              '更新包已下载到 {p}，请按提示完成安装',
+              '更新包已下载到 {p}，请按提示完成安装。若系统提示签名冲突或版本降级，不要卸载旧版（会丢授权/配对/登录数据），先截图联系支持。',
               {'p': file.path},
             )),
             duration: const Duration(seconds: 8),

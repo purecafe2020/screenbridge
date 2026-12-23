@@ -3,8 +3,13 @@ name: release
 # One tag = one release for all platforms.
 # - build-windows and build-android run in parallel on their native runners.
 # - Version has a single source: the git tag. Both jobs stamp it into
-#   pubspec.yaml and lib/core/version.dart before building, so the two
+#   pubspec.yaml (version: <tag>+<run_number>, so Android versionCode
+#   grows monotonically and upgrades never look like downgrades) and
+#   lib/core/version.dart (tag only) before building, so the two
 #   files in the repo only carry the last released value for local dev.
+#   Local dev builds keep versionCode 1: `flutter run` over a CI
+#   release install needs --build-number >= the installed versionCode
+#   or Android rejects it as a downgrade (see docs/android-signing.md).
 # - Each platform publishes its own SHA256SUMS-<platform>.txt next to the
 #   installer; the in-app updater verifies the hash before installing.
 
@@ -47,15 +52,16 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ github.ref_name }}".TrimStart('v')
-          (Get-Content apps/mobile/pubspec.yaml) -replace '^version: .*', "version: $v" |
+          (Get-Content apps/mobile/pubspec.yaml) -replace '^version: .*', "version: $v+${{ github.run_number }}" |
             Set-Content apps/mobile/pubspec.yaml
           @(
             '/// 应用版本号。CI 发版时由 git tag 自动生成，请勿手改。'
             "const String appVersion = '$v';"
           ) | Set-Content apps/mobile/lib/core/version.dart
-          Write-Host "version stamped: $v"
-          # Stamp verification: both files must carry exactly $v.
-          if (-not (Select-String -Path apps/mobile/pubspec.yaml -Pattern "^version: $v$" -Quiet)) {
+          Write-Host "version stamped: $v+${{ github.run_number }}"
+          # Stamp verification: pubspec carries $v+run_number
+          # (Android versionCode), version.dart carries $v only.
+          if (-not (Select-String -Path apps/mobile/pubspec.yaml -Pattern "^version: $v\+${{ github.run_number }}$" -Quiet)) {
             Write-Host "::error::stamp verification failed: pubspec.yaml version != $v"
             exit 1
           }
@@ -307,11 +313,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           v="${GITHUB_REF_NAME#v}"
-          sed -i "s/^version: .*/version: $v/" apps/mobile/pubspec.yaml
+          sed -i "s/^version: .*/version: $v+${{ github.run_number }}/" apps/mobile/pubspec.yaml
           printf '/// 应用版本号。CI 发版时由 git tag 自动生成，请勿手改。\nconst String appVersion = %s;\n' "'$v'" > apps/mobile/lib/core/version.dart
-          echo "version stamped: $v"
-          # Stamp verification: both files must carry exactly $v.
-          grep -q "^version: $v$" apps/mobile/pubspec.yaml || { echo "::error::stamp verification failed: pubspec.yaml version != $v"; exit 1; }
+          echo "version stamped: $v+${{ github.run_number }}"
+          # Stamp verification: pubspec carries $v+run_number
+          # (Android versionCode), version.dart carries $v only.
+          grep -q "^version: $v+${{ github.run_number }}$" apps/mobile/pubspec.yaml || { echo "::error::stamp verification failed: pubspec.yaml version != $v+${{ github.run_number }}"; exit 1; }
           grep -q "appVersion = '$v'" apps/mobile/lib/core/version.dart || { echo "::error::stamp verification failed: version.dart appVersion != $v"; exit 1; }
 
       - name: Set up JDK 21
@@ -332,13 +339,24 @@ jobs:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
         run: |
+          # No debug-signing fallback: a debug-signed APK cannot
+          # overwrite the release app (signature conflict forces
+          # uninstall + data loss), and gradle release build would
+          # fail on the missing keystore anyway. Fail here, early
+          # and clearly, instead of after the expensive build.
           if [ -z "$ANDROID_KEYSTORE_B64" ]; then
-            echo "ANDROID_KEYSTORE_B64 not set; APK will use debug signing"
-            exit 0
+            echo "::error::ANDROID_KEYSTORE_B64 secret is not set; release APK must use the fixed keystore (debug signing breaks overwrite installs). Configure the secret and re-run."
+            exit 1
           fi
           mkdir -p apps/mobile/signing
           echo "$ANDROID_KEYSTORE_B64" | base64 -d > apps/mobile/signing/screenbridge.jks
-          echo "$ANDROID_KEY_PROPERTIES" > apps/mobile/key.properties
+          if [ ! -s apps/mobile/signing/screenbridge.jks ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 decoded to an empty keystore file; check the secret value."
+            exit 1
+          fi
+          if [ -n "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "$ANDROID_KEY_PROPERTIES" > apps/mobile/key.properties
+          fi
           echo "signing key restored"
 
       # Same libmpv pre-download as before (media_kit's own downloader is

@@ -740,6 +740,86 @@ def audit_portable():
     )
 
 
+# ------------------------------------------------- signing + login audit
+def audit_signing_login():
+    """2026-12-23: signature conflicts kept forcing uninstall +
+    data loss, and Google OAuth blocked embedded-WebView logins.
+
+    - debug/profile must sign with the release key when present,
+      else `flutter run` over the release app conflicts and the
+      Flutter tool auto-uninstalls it (data wipe).
+    - CI must fail early when the keystore secret is missing
+      (no misleading debug-signing fallback) and stamp
+      version: <tag>+<run_number> so versionCode is monotonic.
+    - Android login pages share the Firefox UA (Google blocks
+      desktop-Chrome-UA WebViews), allow third-party cookies,
+      and support OAuth popup windows.
+    - allowBackup stays explicit with backup rules that keep
+      WebView cookies out of cloud/device-transfer backups.
+    """
+    gradle = read(GRADLE)
+    check(
+        "signing: debug/profile use release key when keystore present",
+        gradle.count('signingConfig = signingConfigs.getByName("release")') == 3
+        and "releaseKeyFile.exists()" in gradle,
+    )
+    workflow = read(WORKFLOW)
+    check(
+        "signing: CI fails early without keystore secret (no debug fallback)",
+        "APK will use debug signing" not in workflow
+        and "ANDROID_KEYSTORE_B64 secret is not set" in workflow,
+    )
+    check(
+        "version: CI stamps +run_number in both jobs (monotonic versionCode)",
+        workflow.count("+${{ github.run_number }}") >= 4,
+        f"count={workflow.count('+${{ github.run_number }}')}",
+    )
+    manifest = read(
+        ROOT / "apps/mobile/android/app/src/main/AndroidManifest.xml")
+    check(
+        "backup: allowBackup explicit + backup/data-extraction rules wired",
+        'android:allowBackup="true"' in manifest
+        and "@xml/backup_rules" in manifest
+        and "@xml/data_extraction_rules" in manifest
+        and (ROOT / "apps/mobile/android/app/src/main/res/xml/"
+             "backup_rules.xml").exists()
+        and (ROOT / "apps/mobile/android/app/src/main/res/xml/"
+             "data_extraction_rules.xml").exists(),
+    )
+    gitignore = read(ROOT / ".gitignore")
+    check(
+        "signing: keystore/key.properties gitignored",
+        "*.jks" in gitignore and "key.properties" in gitignore,
+    )
+    login_activity = read(
+        ROOT / "apps/mobile/android/app/src/main/kotlin/io/screenbridge/"
+        "screenbridge_mobile/web/WebLoginActivity.kt")
+    bridge = read(
+        ROOT / "apps/mobile/android/app/src/main/kotlin/io/screenbridge/"
+        "screenbridge_mobile/web/DouyinWebBridge.kt")
+    check(
+        "login: third-party cookies on login page + hidden bridge",
+        "setAcceptThirdPartyCookies" in login_activity
+        and bridge.count("setAcceptThirdPartyCookies") >= 2,
+    )
+    check(
+        "login: OAuth popup windows + done confirmation in login activity",
+        "setSupportMultipleWindows(true)" in login_activity
+        and "onCreateWindow" in login_activity
+        and "confirmDone" in login_activity,
+    )
+    ua = read(ROOT / "apps/mobile/lib/core/web_login_ua.dart")
+    platform_page = read(ROOT / "apps/mobile/lib/ui/platform_login_page.dart")
+    self_host = read(ROOT / "apps/mobile/lib/core/self_host.dart")
+    check(
+        "login: shared Firefox UA for OAuth platforms (YT/regional/X/IG)",
+        "Firefox/" in ua
+        and "androidWebLoginUa" in platform_page
+        and self_host.count("userAgent: androidWebLoginUa") == 2,
+    )
+
+
+
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
                  PUBSPEC, CHANGELOG, STREAM_PLAYER, MERGED_PLAYBACK,
@@ -757,6 +837,7 @@ def main():
     audit_stream_player()
     audit_portable()
     audit_features_20261215()
+    audit_signing_login()
     audit_version()
 
     failed = [name for name, ok, _ in results if not ok]

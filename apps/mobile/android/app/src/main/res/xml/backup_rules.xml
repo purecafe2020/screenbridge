@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下 Auto Backup 规则：只备份应用文件/
+     偏好/数据库（授权凭证、设置、收藏、配对记录在
+     files/app_flutter 等处）。WebView 登录会话
+     (app_webview，root 域) 不备份：Cookie 不进云备份，
+     重装后各平台重新登录，失效登录标记由 App 自清。 -->
+<full-backup-content>
+    <include domain="file" path="." />
+    <include domain="sharedpref" path="." />
+    <include domain="database" path="." />
+</full-backup-content>
