@@ -561,13 +561,28 @@ def audit_features_20261215():
           has("playback_probe.dart", "parseWindowsProxyEnable")
           and has("playback_probe.dart", "parsePacProxy")
           and has("playback_probe.dart", "isPrivateOrLocalHost"))
-    # Manual proxy (2026-12-15): user-set proxy overrides
-    # detection for resolver+mpv+probe; validated, masked in
-    # UI/diagnostics, and never port-scanned.
-    check("egress: manual proxy override present",
-          has("playback_probe.dart", "parseManualProxy")
-          and has("playback_probe.dart", "'manual'")
-          and "ManualProxy" in read(ROOT / "apps/mobile/lib/ui/settings_page.dart"))
+    # Manual proxy removed (2026-12-25 slimming): no settings
+    # entry, no stored proxy field, no manual override of the
+    # system-proxy egress decision; network follows the
+    # system/user network only. The orphan .sb_manual_proxy
+    # file may be named only in app_data's retired-store
+    # cleanup list. System-proxy auto-detection above stays.
+    lib = ROOT / "apps/mobile/lib"
+    banned = ["ManualProxy", "parseManualProxy", "手动代理",
+              "Manual proxy", "_enterManualProxy"]
+    offenders = []
+    for dart in lib.rglob("*.dart"):
+        body = read(dart)
+        for sym in banned:
+            if sym in body:
+                offenders.append(f"{dart.name}:{sym}")
+        if dart.name != "app_data.dart" and ".sb_manual_proxy" in body:
+            offenders.append(f"{dart.name}:.sb_manual_proxy")
+    check("egress: manual proxy removed, no entry/field left",
+          not offenders
+          and "'.sb_manual_proxy'" in read(lib / "core/app_data.dart")
+          and "cleanupRetiredStores" in read(lib / "main.dart"),
+          f"offenders={offenders}")
     # Audio decode mid-playback (2026-12-15): range proxy must
     # distinguish partial-200 (range param) from full-file 200
     # and resume after upstream truncation; audio preset must

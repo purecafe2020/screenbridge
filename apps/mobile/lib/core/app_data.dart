@@ -202,6 +202,29 @@ class AppData {
     }
   }
 
+  /// 已撤除功能留下的孤儿配置文件（做减法清理）：只删这几个
+  /// 精确文件名，不碰用户数据（订阅/收藏/历史/授权/下载不动）。
+  /// - .sb_manual_proxy：旧手填代理地址（2026-12-25 撤除，
+  ///   网络只走系统/用户自身网络；旧文件含凭据，一并清掉）
+  static const List<String> retiredStoreFiles = [
+    '.sb_manual_proxy',
+  ];
+
+  /// 启动时清理孤儿配置（幂等、失败静默）：普通包与便携包
+  /// 两个候选目录都扫，避免换包形态后残留。
+  static Future<void> cleanupRetiredStores() async {
+    try {
+      for (final dir in await documentsCandidates()) {
+        for (final name in retiredStoreFiles) {
+          try {
+            final f = File('${dir.path}${Platform.pathSeparator}$name');
+            if (await f.exists()) await f.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   /// 测试专用：重置缓存并注入 exe 路径/平台/系统目录提供者。
   @visibleForTesting
   static void resetForTest({

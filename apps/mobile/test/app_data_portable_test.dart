@@ -153,4 +153,24 @@ void main() {
       expect(f.path.startsWith(sysTemp.path), isTrue);
     });
   });
+
+  group('cleanupRetiredStores 孤儿配置清理（做减法）', () {
+    test('只删撤除功能的孤儿文件，用户数据不动', () async {
+      reset();
+      await AppData.init();
+      for (final name in AppData.retiredStoreFiles) {
+        File('${sysDocs.path}/$name').writeAsStringSync('x');
+      }
+      final keep = File('${sysDocs.path}/.sb_channel_fav')
+        ..writeAsStringSync('keep');
+      await AppData.cleanupRetiredStores();
+      for (final name in AppData.retiredStoreFiles) {
+        expect(File('${sysDocs.path}/$name').existsSync(), isFalse,
+            reason: name);
+      }
+      expect(keep.existsSync(), isTrue);
+      // 幂等：再跑一次不报错
+      await AppData.cleanupRetiredStores();
+    });
+  });
 }

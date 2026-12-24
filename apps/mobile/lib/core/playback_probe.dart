@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
-import 'app_data.dart';
 
 import 'hls_playlist.dart' show HlsSourceSelection, selectHlsSource;
 
@@ -802,150 +801,6 @@ String? parsePacProxy(String pacText) {
 // 同一份出口决策：海外主机经系统代理，国内/LAN 直连。
 // ————————————————————————————————————————————————
 
-/// 手动代理校验结果：[url] 为规范化地址（null=无效），
-/// [error] 为错误码（UI 映射文案）：empty/scheme/host/port/path/format。
-typedef ManualProxyParse = ({String? url, String? error});
-
-/// 校验并规范化用户手填代理（纯函数）。接受形态：
-/// `127.0.0.1:7890`、`http://127.0.0.1:7890`、
-/// `user:pass@127.0.0.1:7890`、`[::1]:7890`。
-/// 只认 http/https（mpv http-proxy 不认 socks，填了也播不了，
-/// 如实拒绝而不是存下来假装生效）；必须带端口；不接受
-/// 路径/查询（代理地址不是网页地址）。不做任何端口探测——
-/// 地址由用户明确填写，我们不扫描本机端口。
-ManualProxyParse parseManualProxy(String raw) {
-  final v = raw.trim();
-  if (v.isEmpty) return (url: null, error: 'empty');
-  if (v.contains(RegExp(r'\s'))) return (url: null, error: 'format');
-  final withScheme = v.contains('://') ? v : 'http://$v';
-  final uri = Uri.tryParse(withScheme);
-  if (uri == null) return (url: null, error: 'format');
-  if (uri.scheme != 'http' && uri.scheme != 'https') {
-    return (url: null, error: 'scheme');
-  }
-  if (uri.host.isEmpty) return (url: null, error: 'host');
-  if (!RegExp(r'^[A-Za-z0-9._\-]+$').hasMatch(uri.host) &&
-      !uri.host.contains(':')) {
-    return (url: null, error: 'host');
-  }
-  if (!uri.hasPort || uri.port < 1 || uri.port > 65535) {
-    return (url: null, error: 'port');
-  }
-  if ((uri.path.isNotEmpty && uri.path != '/') ||
-      uri.hasQuery ||
-      uri.hasFragment) {
-    return (url: null, error: 'path');
-  }
-  var userInfo = '';
-  if (uri.userInfo.isNotEmpty) {
-    final parts = uri.userInfo.split(':');
-    final user = Uri.decodeComponent(parts.first);
-    if (user.isEmpty) return (url: null, error: 'format');
-    final pass =
-        parts.length > 1 ? Uri.decodeComponent(parts.sublist(1).join(':')) : '';
-    userInfo = pass.isEmpty
-        ? '${Uri.encodeComponent(user)}@'
-        : '${Uri.encodeComponent(user)}:${Uri.encodeComponent(pass)}@';
-  }
-  final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
-  return (url: '${uri.scheme}://$userInfo$host:${uri.port}', error: null);
-}
-
-/// 手动代理（设置页填写）：系统代理检测不到时（浏览器单独
-/// 代理、TUN 未覆盖本 App 等，诊断 proxy=none 且海外握手
-/// 被掐）由用户明确指定。设置后覆盖一切自动检测，解析器/
-/// mpv/探针共用；国内与 LAN 仍直连（出口决策不变）。
-/// 凭据只存本机文件，UI 与诊断一律脱敏显示。
-class ManualProxy {
-  ManualProxy._();
-
-  static String _url = '';
-  static bool _loaded = false;
-
-  static bool get configured => _url.isNotEmpty;
-  static String get url => _url;
-
-  /// 脱敏显示：host:port，带凭据时 `•••@host:port`。
-  static String get maskedDisplay {
-    if (_url.isEmpty) return '';
-    final uri = Uri.tryParse(_url);
-    if (uri == null) return '';
-    final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
-    final auth = uri.userInfo.isNotEmpty ? '•••@' : '';
-    return '$auth$host:${uri.port}';
-  }
-
-  /// 出口决策用的代理信息：source=manual，诊断显示
-  /// proxy=manual:<host>（不含凭据）。NO_PROXY 名单照常生效。
-  static ProxyInfo? get info => configured
-      ? ProxyInfo(_url, 'manual',
-          bypassPatterns: parseNoProxyPatterns(
-              Platform.environment['NO_PROXY'] ??
-                  Platform.environment['no_proxy']))
-      : null;
-
-  static Future<File> _file() async {
-    final dir = await AppData.documents();
-    return File('${dir.path}${Platform.pathSeparator}.sb_manual_proxy');
-  }
-
-  /// 启动时加载（installEgressProxyOverride 内调用，幂等）。
-  /// 文件内容无效时忽略（如实回自动检测，不假装生效）。
-  static Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final f = await _file();
-      if (!await f.exists()) return;
-      final parsed = parseManualProxy(await f.readAsString());
-      if (parsed.url != null) _url = parsed.url!;
-    } catch (_) {}
-  }
-
-  /// 保存用户填写：校验通过才落盘并立即生效（刷新出口）。
-  /// 返回错误码（同 parseManualProxy），null=成功。
-  static Future<String?> save(String raw) async {
-    final parsed = parseManualProxy(raw);
-    if (parsed.url == null) return parsed.error ?? 'format';
-    _url = parsed.url!;
-    _loaded = true;
-    try {
-      final f = await _file();
-      await f.writeAsString(_url);
-      if (!Platform.isWindows) {
-        // 含凭据时收紧权限（尽力而为，失败不阻断保存）
-        await Process.run('chmod', ['600', f.path])
-            .timeout(const Duration(seconds: 2));
-      }
-    } catch (_) {}
-    _applyToEgress();
-    return null;
-  }
-
-  /// 清除手动代理，回自动检测。
-  static Future<void> clear() async {
-    _url = '';
-    _loaded = true;
-    try {
-      final f = await _file();
-      if (await f.exists()) await f.delete();
-    } catch (_) {}
-    _applyToEgress();
-  }
-
-  static void _applyToEgress() {
-    resetSystemProxyCache();
-    _egressProxyInfo = info;
-  }
-
-  /// 仅测试：直接设定内存值（不落盘）。
-  static void setForTest(String url) {
-    _url = url;
-    _loaded = true;
-    _applyToEgress();
-  }
-}
-
 ProxyInfo? _egressProxyInfo;
 bool _egressInstalled = false;
 
@@ -998,7 +853,6 @@ class _EgressHttpOverrides extends HttpOverrides {
 /// 只刷新检测结果（用户中途开关代理后重解析即生效，
 /// 配合缓存 TTL）。
 Future<ProxyInfo?> installEgressProxyOverride() async {
-  await ManualProxy.load();
   _egressProxyInfo = await detectSystemProxyCached();
   if (!_egressInstalled) {
     HttpOverrides.global = _EgressHttpOverrides();
@@ -1108,13 +962,6 @@ DateTime? _proxyCacheAt;
 /// 能跟上，不必重启 App（旧版全进程只检一次，诊断里
 /// proxy=none 可能只是启动时代理还没开）。
 Future<ProxyInfo?> detectSystemProxyCached() {
-  // 手动代理覆盖自动检测：用户明确指定即最高优先级，
-  // 解析器/mpv/探针经此共用同一出口。
-  final manual = ManualProxy.info;
-  if (manual != null) {
-    _egressProxyInfo = manual;
-    return Future.value(manual);
-  }
   final at = _proxyCacheAt;
   if (_proxyCache == null ||
       at == null ||
