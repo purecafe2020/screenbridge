@@ -920,7 +920,11 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler,
         val mime = when {
             path.endsWith(".png", true) -> "image/png"
             path.endsWith(".jpg", true) || path.endsWith(".jpeg", true) -> "image/jpeg"
+            path.endsWith(".webp", true) -> "image/webp"
+            path.endsWith(".gif", true) -> "image/gif"
             path.endsWith(".mp4", true) -> "video/mp4"
+            path.endsWith(".mov", true) -> "video/quicktime"
+            path.endsWith(".mkv", true) -> "video/x-matroska"
             path.endsWith(".ts", true) -> "video/mp2t"
             else -> "*/*"
         }
@@ -933,6 +937,11 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler,
             }
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            // ClipData 一并授权：部分 OEM/目标 App 只认 ClipData 里的 Uri，
+            // 不带会出现系统面板能选、目标 App 读不到图。
+            clipData = android.content.ClipData.newUri(
+                context.contentResolver, file.name, uri
+            )
         }
 
         var launched = false
@@ -951,8 +960,9 @@ class AdbBridge(private val context: Context) : MethodChannel.MethodCallHandler,
         }
         if (!launched) {
             context.startActivity(
-                android.content.Intent.createChooser(base, "分享到").apply {
+                android.content.Intent.createChooser(base, "分享").apply {
                     addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             )
         }

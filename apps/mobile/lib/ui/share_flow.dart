@@ -33,6 +33,13 @@ class ShareFlow {
     required bool isVideo,
     String source = 'ScreenBridge',
   }) {
+    // Android：点分享直接弹系统分享面板（微信/小红书/蓝牙/保存等由
+    // 系统列），不再先过自建渠道列表——与系统相册分享同一体验。
+    // 分享卡照旧生成（昵称+签名、文字不压图）；Windows 保持原流程。
+    if (Platform.isAndroid) {
+      _systemShare(context, path: path, bytes: bytes, isVideo: isVideo);
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -48,6 +55,38 @@ class ShareFlow {
         source: source,
       ),
     );
+  }
+
+  /// Android 系统分享：生成分享卡 → ACTION_SEND 系统 chooser。
+  /// 图片落在 App 缓存目录，经 FileProvider + 授权 flag 交给目标 App 读取。
+  static Future<void> _systemShare(
+    BuildContext context, {
+    required String path,
+    Uint8List? bytes,
+    required bool isVideo,
+  }) async {
+    final now = DateTime.now();
+    final today =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final sharePath = await _buildCardPath(
+      path: path,
+      bytes: bytes,
+      isVideo: isVideo,
+      caption: '',
+      cardDate: today,
+    );
+    try {
+      await const MethodChannel('io.screenbridge/adb')
+          .invokeMethod('shareFile', {'path': sharePath});
+    } catch (_) {
+      // 系统面板拉不起：素材存相册兜底，不让用户两手空空。
+      await _saveToAlbum(sharePath, isVideo);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.tr('已保存到相册'))),
+        );
+      }
+    }
   }
 
   /// 选定渠道：生成成品 + 把素材真正备好（剪贴板 + 相册）→ 素材就绪页。

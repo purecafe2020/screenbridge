@@ -843,6 +843,22 @@ def audit_signing_login():
     )
     platform_login = read(
         ROOT / "apps/mobile/lib/core/platform_login.dart")
+    # 安卓分享走系统面板（2026-12-25 东培要求与系统相册一致）：
+    # ShareFlow 在 Android 直接 shareFile→ACTION_SEND chooser，
+    # 原生层带 ClipData 授权；自建渠道列表只留 Windows。
+    share_flow = read(ROOT / "apps/mobile/lib/ui/share_flow.dart")
+    adb_bridge = read(
+        ROOT / "apps/mobile/android/app/src/main/kotlin/io/screenbridge/"
+        "screenbridge_mobile/adb/AdbBridge.kt")
+    check(
+        "share: Android uses system chooser (ACTION_SEND+ClipData grant)",
+        "_systemShare" in share_flow
+        and "'shareFile'" in share_flow
+        and "ACTION_SEND" in adb_bridge
+        and "createChooser" in adb_bridge
+        and "ClipData.newUri" in adb_bridge
+        and "FLAG_GRANT_READ_URI_PERMISSION" in adb_bridge,
+    )
     check(
         "login: retained platforms warn against Google sign-in",
         "googleLoginWarning" in platform_login
