@@ -3,6 +3,22 @@
 面向用户的版本说明。发版流程要求：每个版本发布前先在此补好本版条目，
 并同步更新 App 内「关于」页的发展历程（见 docs/commercial-ops.md 发版清单）。
 
+## 未发布（v0.32.4 预备）
+
+- **撤除 YouTube 登录入口**：手机实测 Google 仍以「此浏览器或
+  应用可能不安全」拦截 App 内 WebView 登录（Firefox 标识无效，
+  网络本身已测通），按「有用的留、没用的删」撤除设置里的
+  YouTube 登录入口、登录标记与借登录态重试解析，不引入
+  Cookie 导入；YouTube 游客解析不变，被机器人检查拦下时
+  换网络/代理出口、稍后重试，或转交自建解析服务。
+- **其余登录入口保留并注明**：11 个地区平台（ABEMA/CHZZK/
+  SOOP/meWATCH/Viu/iQIYI 国际版/WeTV/TrueID/LiTV/TVer/
+  Niconico）逐项核过均有非 Google 的平台自有账号登录
+  （邮箱/手机号/ID），入口保留，文案明确不要用 Google
+  登录；X/Instagram、抖音/Bilibili/微博/小红书取 Cookie
+  与腾讯元宝登录同理保留（自有账号登录）。上述保留入口
+  仍未真机逐项验收。
+
 ## v0.32.3（2026-12-23）登录与签名修复
 
 - **全平台登录修复**：YouTube 及 11 个地区平台、X、Instagram 的

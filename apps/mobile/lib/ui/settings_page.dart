@@ -10,6 +10,7 @@ import '../core/background_audio.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
 import '../core/parse_backend.dart';
+import '../core/platform_login.dart' show googleLoginWarning;
 import '../core/playback_probe.dart' show ManualProxy;
 import '../core/self_host.dart';
 import '../core/web_page.dart';
@@ -23,10 +24,8 @@ import '../core/pricing.dart';
 import '../core/support.dart';
 import '../core/updater.dart';
 import '../core/watermark.dart';
-import '../core/youtube_login_state.dart';
 import 'self_host_guide.dart';
 import 'share_gallery_page.dart';
-import 'youtube_login_page.dart';
 
 /// 设置页：语言、授权、水印、客服统一在这里。
 /// About 页只做应用信息与发展历程展示。
@@ -441,7 +440,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(S.tr('发送 Cookie 到你的网关？')),
-        content: Text(S.tr('将打开 {name} 官方页面登录你自己的账号。登录后，该站 Cookie 只发送到你配置的网关 {url}，不发往任何第三方。', {'name': target.name, 'url': ParseBackend.url})),
+        content: Text('${S.tr('将打开 {name} 官方页面登录你自己的账号。登录后，该站 Cookie 只发送到你配置的网关 {url}，不发往任何第三方。', {'name': target.name, 'url': ParseBackend.url})}${S.tr(googleLoginWarning)}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr('取消'))),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.tr('同意并登录'))),
@@ -463,63 +462,6 @@ class _SettingsPageState extends State<SettingsPage> {
       _snack(S.tr('已发送 {n} 条 Cookie 到你的网关', {'n': '$n'}));
     } catch (e) {
       _snack(S.tr('发送失败：{e}', {'e': '$e'}));
-    }
-  }
-
-  /// YouTube 自有账号登录解析：未开启时走说明→官方登录页；
-  /// 已开启时可重新登录或停用。停用只关本机开关、不再借
-  /// 登录态解析，WebView 里的登录会话本身不会被清除——
-  /// 文案如实说明，彻底退出要在登录页里于 YouTube 页面内
-  /// 退出账号。
-  Future<void> _youtubeLogin() async {
-    final enabled = await YoutubeLoginState.isEnabled();
-    if (!mounted) return;
-    if (!enabled) {
-      final ok = await YoutubeLoginPage.show(context);
-      if (!mounted) return;
-      if (ok) {
-        await YoutubeLoginState.setEnabled(true);
-        if (mounted) setState(() {});
-        _snack(S.tr('已开启登录解析：游客解析被机器人检查时将借你的账号重试'));
-      }
-      return;
-    }
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.tr('登录 YouTube（自己的账号）')),
-        content: Text(S.tr(
-          '当前已登录（本机）。游客解析被机器人检查或要求登录时，会借这台设备浏览器会话里的登录态重试；App 不读取、不导出 Cookie。停用只是不再借登录态解析，不会清除浏览器会话里的登录状态；如需彻底退出，请点「重新登录」打开页面后在 YouTube 页面内退出账号。',
-        )),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(S.tr('取消')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'disable'),
-            child: Text(S.tr('停用登录解析')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'relogin'),
-            child: Text(S.tr('重新登录')),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (action == 'disable') {
-      await YoutubeLoginState.setEnabled(false);
-      if (mounted) setState(() {});
-      _snack(S.tr('已停用登录解析（浏览器会话里的登录状态未清除）'));
-    } else if (action == 'relogin') {
-      final ok = await YoutubeLoginPage.show(context, explain: false);
-      if (!mounted) return;
-      if (ok) {
-        await YoutubeLoginState.setEnabled(true);
-        if (mounted) setState(() {});
-        _snack(S.tr('已开启登录解析：游客解析被机器人检查时将借你的账号重试'));
-      }
     }
   }
 
@@ -952,25 +894,6 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ]),
           ),
-          // YouTube 自有账号登录解析（仅 Android/Windows 有
-          // WebView 会话可借）：游客被机器人检查时的回退。
-          if (Platform.isAndroid || Platform.isWindows) ...[
-            const SizedBox(height: 16),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.account_circle_outlined),
-                title: Text(S.tr('登录 YouTube（自己的账号）')),
-                subtitle: FutureBuilder<bool>(
-                  future: YoutubeLoginState.isEnabled(),
-                  builder: (_, snap) => Text(snap.data == true
-                      ? S.tr('已登录（本机）：游客被机器人检查时借你的账号重试')
-                      : S.tr('未登录：游客解析被机器人检查时可借你的账号重试')),
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _youtubeLogin,
-              ),
-            ),
-          ],
           const SizedBox(height: 16),
           // 手动代理：检测不到系统代理时的明确出口
           Card(

@@ -2,15 +2,34 @@ import 'dart:io';
 
 import 'app_data.dart';
 
-/// 地区平台自有账号登录（通用框架，2026-12-22）：
-/// 复用 YouTube 登录模式——官方页登录、登录态只留本机
-/// WebView 会话、App 不读取/不导出 Cookie、游客解析优先、
-/// 被登录墙拦下才借登录态在页面内重试（App 内 WebView
-/// 解析与登录页共用同一会话，页面自己携带登录态）。
-/// 付费/会员/DRM/地区限制不因登录而绕过，拿不到如实报错。
+/// 地区平台自有账号登录（通用框架，2026-12-22；
+/// 2026-12-24 登录入口审计后保留）：
+/// 官方页登录、登录态只留本机 WebView 会话、App 不读取/
+/// 不导出 Cookie、游客解析优先、被登录墙拦下才借登录态
+/// 在页面内重试（App 内 WebView 解析与登录页共用同一
+/// 会话，页面自己携带登录态）。付费/会员/DRM/地区限制
+/// 不因登录而绕过，拿不到如实报错。
+///
+/// 保留判定（逐平台核登录方式，2026-12-24）：11 个平台
+/// 都有非 Google 的自有登录路径——ABEMA 邮箱/ID 账号
+/// 切换、CHZZK Naver 账号、SOOP 自有 ID、meWATCH
+/// meconnect 邮箱、Viu 邮箱/手机号、iQIYI 国际版邮箱/
+/// 手机号、WeTV 邮箱/手机号、TrueID 手机号/邮箱、LiTV
+/// 邮箱/手机号、TVer ID 邮箱验证码/密码、Niconico 邮箱/
+/// 手机号。部分平台同时提供 Google 按钮，但 Google 会
+/// 拦截 App 内 WebView 登录（YouTube 实测，Firefox UA
+/// 无效），故入口保留、文案明确请用平台自有账号、不要
+/// 点 Google 登录。各平台登录均未真机逐项验收。
 ///
 /// 这里只存每平台一个布尔标记（用户确认登录完成），
 /// 不存账号、密码或任何 Cookie。
+
+/// Google 登录不可用提示（平台登录与取 Cookie 共用）：
+/// Google 判定嵌入式 WebView 不安全并拦截登录，换 UA
+/// 无效；平台自有账号（邮箱/手机号/ID）不受此限。
+const googleLoginWarning =
+    '不要用 Google 登录（App 内会被 Google 拦截），请用平台自己的账号（邮箱/手机号/ID）登录。';
+
 class PlatformLoginSpec {
   const PlatformLoginSpec({
     required this.id,
@@ -34,7 +53,8 @@ class PlatformLoginSpec {
 }
 
 /// 支持自有账号登录的地区平台（按实际需要：有免费账号
-/// 体系、登录后免费内容更完整或游客常被登录墙拦的）。
+/// 体系、登录后免费内容更完整或游客常被登录墙拦的；
+/// 判定依据见文件头，均为非 Google 自有登录路径）。
 /// TVer 免费免登录为主，登录入口保留给站内收藏类需求；
 /// 纯公共台/新闻直播不设登录，避免假入口。
 const platformLoginSpecs = <PlatformLoginSpec>[
@@ -42,67 +62,67 @@ const platformLoginSpecs = <PlatformLoginSpec>[
     id: 'abema',
     displayName: 'ABEMA',
     loginUrl: 'https://abema.tv/',
-    note: '免费直播/点播；Premium 内容不因登录绕过',
+    note: '用 ABEMA 邮箱/ID 账号登录（账号切换）；免费直播/点播，Premium 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'chzzk',
     displayName: 'CHZZK',
     loginUrl: 'https://chzzk.naver.com/',
-    note: 'Naver 账号登录；成人/付费内容不绕',
+    note: '用 Naver 账号密码登录；成人/付费内容不绕',
   ),
   PlatformLoginSpec(
     id: 'soop',
     displayName: 'SOOP',
     loginUrl: 'https://www.sooplive.co.kr/',
-    note: '直播/VOD；付费内容不绕',
+    note: '用 SOOP 自有 ID/密码登录；直播/VOD，付费内容不绕',
   ),
   PlatformLoginSpec(
     id: 'mewatch',
     displayName: 'meWATCH',
     loginUrl: 'https://www.mewatch.sg/',
-    note: '免费台回看；Prime 内容不因登录绕过',
+    note: '用 meconnect 邮箱账号登录；免费台回看，Prime 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'viu',
     displayName: 'Viu',
     loginUrl: 'https://www.viu.com/',
-    note: '免费集；Premium 内容不因登录绕过',
+    note: '用 Viu 邮箱/手机号账号登录；免费集，Premium 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'iqiyi-intl',
     displayName: 'iQIYI 国际版',
     loginUrl: 'https://www.iq.com/',
-    note: '免费集；VIP 内容不因登录绕过',
+    note: '用 iQIYI 邮箱/手机号账号登录；免费集，VIP 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'wetv',
     displayName: 'WeTV',
     loginUrl: 'https://wetv.vip/',
-    note: '免费集；VIP 内容不因登录绕过',
+    note: '用 WeTV 邮箱/手机号账号登录；免费集，VIP 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'trueid',
     displayName: 'TrueID',
     loginUrl: 'https://trueid.net/',
-    note: '免费公开内容；Plus 内容不因登录绕过',
+    note: '用 TrueID 手机号/邮箱账号登录；免费公开内容，Plus 内容不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'litv',
     displayName: 'LiTV',
     loginUrl: 'https://www.litv.tv/',
-    note: '免费 VOD/频道；付费频道不因登录绕过',
+    note: '用 LiTV 邮箱/手机号账号登录；免费 VOD/频道，付费频道不因登录绕过',
   ),
   PlatformLoginSpec(
     id: 'tver',
     displayName: 'TVer',
     loginUrl: 'https://tver.jp/',
-    note: '免费点播免登录为主，登录供站内收藏',
+    note: '用 TVer ID（邮箱验证码/密码）登录；免费点播免登录为主，登录供站内收藏',
   ),
   PlatformLoginSpec(
     id: 'niconico',
     displayName: 'Niconico',
     loginUrl: 'https://www.nicovideo.jp/',
-    note: '直播/点播；付费频道不绕',
+    note: '用 Niconico 邮箱/手机号账号登录；直播/点播，付费频道不绕',
   ),
 ];
 

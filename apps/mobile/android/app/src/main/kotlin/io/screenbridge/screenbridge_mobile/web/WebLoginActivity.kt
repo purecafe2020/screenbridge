@@ -22,8 +22,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * 可见的官方登录页（YouTube / 地区平台 / 腾讯元宝 /
- * 取 Cookie 共用）。
+ * 可见的官方登录页（地区平台 / 腾讯元宝 / 取 Cookie 共用；
+ * YouTube/Google 登录入口已撤除，Google 拦截 WebView）。
  *
  * 用户在这里用自己的账号登录官方页面；登录态只留在
  * WebView 默认 Cookie 会话里（与隐藏解析桥共用同一会话），
@@ -72,9 +72,7 @@ class WebLoginActivity : Activity() {
             setPadding(32, 16, 16, 16)
         }
         val hint = TextView(this).apply {
-            text = if (url.contains("youtube.com"))
-                    "在 YouTube 官方页面登录后，点右侧「登录完成」"
-                else "在官方页面登录后，点右侧「登录完成」"
+            text = "在官方页面用平台账号登录后（不要用 Google 登录），点右侧「登录完成」"
             textSize = 14f
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,

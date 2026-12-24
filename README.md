@@ -49,8 +49,11 @@ accounts are built in. Source-visible, dual-track licensed — **not open source
   TVer / ABEMA / ニコニコ / CHZZK / SOOP / meWATCH / Viu / iQIYI / WeTV /
   TrueID / LiTV 等入口与识别
 - 11 个平台可用**自己的账号**在官方页登录（ABEMA/CHZZK/SOOP/meWATCH/
-  Viu/iQIYI 国际版/WeTV/TrueID/LiTV/TVer/Niconico），YouTube 同理；
-  登录态只留本机 WebView 会话，不读取、不导出 Cookie
+  Viu/iQIYI 国际版/WeTV/TrueID/LiTV/TVer/Niconico，均用平台自有
+  邮箱/手机号/ID 账号；页面里的 Google 登录在 App 内会被 Google
+  拦截，不要用）；登录态只留本机 WebView 会话，不读取、不导出 Cookie。
+  YouTube 不提供 App 内登录（Google 拦截 WebView 登录），游客解析，
+  被机器人检查拦下时换网络出口/稍后重试或用自建解析服务
 - 需地区网络/账号的内容如实标注；**不提供地区、付费墙或 DRM 绕过**，
   未实测的平台不冒充可用
 

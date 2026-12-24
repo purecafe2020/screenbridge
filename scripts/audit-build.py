@@ -821,10 +821,33 @@ def audit_signing_login():
     platform_page = read(ROOT / "apps/mobile/lib/ui/platform_login_page.dart")
     self_host = read(ROOT / "apps/mobile/lib/core/self_host.dart")
     check(
-        "login: shared Firefox UA for OAuth platforms (YT/regional/X/IG)",
+        "login: shared Firefox UA for retained OAuth platforms (regional/X/IG)",
         "Firefox/" in ua
         and "androidWebLoginUa" in platform_page
         and self_host.count("userAgent: androidWebLoginUa") == 2,
+    )
+    # YouTube/Google 登录入口已撤除（Google 拦截 WebView
+    # 登录，Firefox UA 实测无效）：登录页/状态文件不得回来，
+    # 设置与解析器不得再引用借登录态重试；游客解析保留。
+    yt_resolver = read(YOUTUBE_RESOLVER)
+    settings = read(ROOT / "apps/mobile/lib/ui/settings_page.dart")
+    check(
+        "login: YouTube/Google login entry removed (guest only)",
+        not (ROOT / "apps/mobile/lib/ui/youtube_login_page.dart").exists()
+        and not (ROOT / "apps/mobile/lib/core/"
+                 "youtube_login_state.dart").exists()
+        and "YoutubeLogin" not in yt_resolver
+        and "youtubeAuth" not in yt_resolver
+        and "YoutubeLogin" not in settings
+        and "登录 YouTube" not in settings,
+    )
+    platform_login = read(
+        ROOT / "apps/mobile/lib/core/platform_login.dart")
+    check(
+        "login: retained platforms warn against Google sign-in",
+        "googleLoginWarning" in platform_login
+        and "不要用 Google 登录" in platform_login
+        and "googleLoginWarning" in platform_page,
     )
 
 

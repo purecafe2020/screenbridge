@@ -31,6 +31,28 @@ void main() {
       }
     });
 
+    test('每平台注明自有账号登录方式（非 Google 路径）', () {
+      const ownMethod = {
+        'abema': 'ABEMA 邮箱/ID',
+        'chzzk': 'Naver 账号',
+        'soop': 'SOOP 自有 ID',
+        'mewatch': 'meconnect 邮箱',
+        'viu': 'Viu 邮箱/手机号',
+        'iqiyi-intl': 'iQIYI 邮箱/手机号',
+        'wetv': 'WeTV 邮箱/手机号',
+        'trueid': 'TrueID 手机号/邮箱',
+        'litv': 'LiTV 邮箱/手机号',
+        'tver': 'TVer ID',
+        'niconico': 'Niconico 邮箱/手机号',
+      };
+      for (final spec in platformLoginSpecs) {
+        expect(spec.note, contains(ownMethod[spec.id]), reason: spec.id);
+      }
+      // Google 登录在 App 内被拦截，文案必须明确拦下误点。
+      expect(googleLoginWarning, contains('不要用 Google 登录'));
+      expect(googleLoginWarning, contains('平台自己的账号'));
+    });
+
     test('未知平台无规格，不放假入口', () {
       expect(platformLoginSpecFor('netflix'), isNull);
       expect(platformLoginSpecFor(''), isNull);
@@ -52,6 +74,11 @@ void main() {
       for (final name in ['抖音', 'Bilibili', '微博', '小红书']) {
         expect(byName[name]?.userAgent, cookieLoginMobileUa, reason: name);
       }
+      // 保留清单锁定：自有账号登录的取 Cookie 目标齐全，
+      // 不含 YouTube/Google（入口已撤除）。
+      expect(byName.keys,
+          containsAll(['抖音', 'Bilibili', '微博', '小红书', 'X', 'Instagram']));
+      expect(byName.keys.any((n) => n.contains('YouTube')), isFalse);
     });
   });
 

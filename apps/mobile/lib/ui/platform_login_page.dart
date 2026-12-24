@@ -16,7 +16,7 @@ import 'login_confirm.dart';
 /// 墙拦下才借这个会话在页面内重试。付费/会员/DRM/地区
 /// 限制不因登录绕过。
 ///
-/// 与 YouTube 登录页同一形态：Android 原生可见 WebView
+/// Android 原生可见 WebView
 /// （与隐藏解析桥共用会话），Windows 内嵌 WebView2
 /// （与隐藏解析共用环境）。返回 true 表示登录完成。
 class PlatformLoginPage extends StatefulWidget {
@@ -33,8 +33,12 @@ class PlatformLoginPage extends StatefulWidget {
         builder: (ctx) => AlertDialog(
           title: Text(S.tr('登录{p}（自己的账号）', {'p': S.tr(spec.displayName)})),
           content: Text(S.tr(
-            '请用你自己的账号在{p}官方页面登录一次。登录态只留在这台设备的浏览器会话里，App 不读取、不导出、不保存你的 Cookie；游客解析优先，只在被登录墙拦下时才借登录态在页面内重试。{n}。',
-            {'p': S.tr(spec.displayName), 'n': S.tr(spec.note)},
+            '请用你自己的账号在{p}官方页面登录一次。登录态只留在这台设备的浏览器会话里，App 不读取、不导出、不保存你的 Cookie；游客解析优先，只在被登录墙拦下时才借登录态在页面内重试。{n}。{w}',
+            {
+              'p': S.tr(spec.displayName),
+              'n': S.tr(spec.note),
+              'w': S.tr(googleLoginWarning),
+            },
           )),
           actions: [
             TextButton(
@@ -57,11 +61,11 @@ class PlatformLoginPage extends StatefulWidget {
           ) ??
           false;
     } else {
-      // Android 可见登录页用 Firefox UA：这些平台普遍提供
-      // Google/Facebook 等第三方 OAuth，桌面 Chrome UA 在
-      // Android WebView 里会被 Google 判定嵌入式浏览器
-      // 拒绝登录（YouTube 2026-12-23 实测，同类问题）。
-      // Windows WebView2 仍用桌面 Chrome UA（见 _init）。
+      // Android 可见登录页用 Firefox UA（保留原形态，
+      // Facebook/Naver/Kakao/LINE 等非 Google OAuth 弹窗
+      // 沿用已验证的页面形态）；Google 登录在 App 内会被
+      // 拦截，说明弹窗已明确请用平台自有账号。Windows
+      // WebView2 仍用桌面 Chrome UA（见 _init）。
       ok = await openWebLoginPage(spec.loginUrl, androidWebLoginUa);
     }
     if (ok) await PlatformLoginState.setLoggedIn(spec.id, true);

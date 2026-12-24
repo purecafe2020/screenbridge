@@ -53,9 +53,10 @@ class CookieLoginTarget {
   final String cookieDomain;
 
   /// Android 登录页 UA：国内平台移动 Chrome（短信/扫码
-  /// 登录形态）；X/Instagram 有 Google/Facebook OAuth，
-  /// 必须用 Firefox UA，否则 Google 判定嵌入式浏览器
-  /// 拒绝登录（见 web_login_ua.dart）。
+  /// 登录形态）；X/Instagram 用 Firefox UA（沿用已有登录
+  /// 页形态）。X/Instagram 均可用自有账号密码登录，保留；
+  /// 页面里的 Google 登录按钮在 App 内会被 Google 拦截，
+  /// 同意弹窗已注明不要用（见 web_login_ua.dart）。
   final String userAgent;
 }
 
