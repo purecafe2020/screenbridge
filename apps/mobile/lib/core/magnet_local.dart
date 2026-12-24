@@ -6,15 +6,14 @@ import 'package:flutter/services.dart';
 import 'app_data.dart';
 
 import 'l10n.dart';
-import 'magnet_client.dart' show MagnetFile, MagnetTask, isMagnetMediaFile;
+import 'magnet_models.dart' show MagnetFile, MagnetTask, isMagnetMediaFile;
 import 'torrent_engine.dart';
 
 /// 本机磁力服务：内置 libtorrent 引擎的任务持久化、边下边播流
 /// 服务器、做种上限、存储占用与前台服务保活。
 ///
-/// 零配置是默认路线；网关+qBittorrent（magnet_client.dart）只在
-/// 用户已配置解析网关且网关磁力可用时作为「服务器下载（高级）」
-/// 出现。文件只落本机应用目录，只处理用户自己粘贴的链接。
+/// 零配置是唯一路线（网关+qBittorrent 服务器下载已撤除）。
+/// 文件只落本机应用目录，只处理用户自己粘贴的链接。
 class MagnetLocal {
   MagnetLocal._();
 
@@ -44,8 +43,8 @@ class MagnetLocal {
     _started = true;
     try {
       final docs = await AppData.documents();
-      _downloadDir = Directory(
-          '${docs.path}${Platform.pathSeparator}magnet_downloads');
+      _downloadDir =
+          Directory('${docs.path}${Platform.pathSeparator}magnet_downloads');
       _resumeDir =
           Directory('${docs.path}${Platform.pathSeparator}magnet_resume');
       await _downloadDir!.create(recursive: true);
@@ -84,8 +83,8 @@ class MagnetLocal {
   static Future<void> _saveRecords() async {
     try {
       final f = await _recordsFile();
-      await f.writeAsString(
-          jsonEncode(_records.map((r) => r.toJson()).toList()));
+      await f
+          .writeAsString(jsonEncode(_records.map((r) => r.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -279,8 +278,8 @@ class MagnetLocal {
         ..set(HttpHeaders.contentTypeHeader, _mimeFor(file.name))
         ..contentLength = length;
       if (range.isPartial) {
-        req.response.headers.set(HttpHeaders.contentRangeHeader,
-            'bytes $start-$end/${file.size}');
+        req.response.headers.set(
+            HttpHeaders.contentRangeHeader, 'bytes $start-$end/${file.size}');
       }
       if (req.method == 'HEAD') {
         await req.response.close();
@@ -323,16 +322,14 @@ class MagnetLocal {
 
   static void _syncForegroundService({List<MagnetTask>? tasks}) {
     if (!Platform.isAndroid) return;
-    final active = (tasks ?? engine.list()).any(
-        (t) => !t.isPaused && t.state != 'error');
+    final active =
+        (tasks ?? engine.list()).any((t) => !t.isPaused && t.state != 'error');
     if (active == _fgsOn) return;
     _fgsOn = active;
-    _fgsChannel
-        .invokeMethod(active ? 'start' : 'stop', {
-          'title': S.tr('磁力下载中'),
-          'text': S.tr('ScreenBridge 正在下载你添加的磁力任务'),
-        })
-        .catchError((_) => null);
+    _fgsChannel.invokeMethod(active ? 'start' : 'stop', {
+      'title': S.tr('磁力下载中'),
+      'text': S.tr('ScreenBridge 正在下载你添加的磁力任务'),
+    }).catchError((_) => null);
   }
 }
 
@@ -346,8 +343,7 @@ class _Record {
   Map<String, dynamic> toJson() => {
         'magnet': magnet,
         'paused': paused,
-        if (completedAt != null)
-          'completedAt': completedAt!.toIso8601String(),
+        if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
       };
 
   factory _Record.fromJson(Map<String, dynamic> j) => _Record(
@@ -386,11 +382,7 @@ class LocalLibraryFile {
   if (a.isEmpty) {
     final n = int.parse(b);
     if (n <= 0) return (start: 0, end: size - 1, isPartial: false);
-    return (
-      start: n >= size ? 0 : size - n,
-      end: size - 1,
-      isPartial: true
-    );
+    return (start: n >= size ? 0 : size - n, end: size - 1, isPartial: true);
   }
   final start = int.parse(a);
   if (start >= size) return (start: size - 1, end: size - 1, isPartial: true);

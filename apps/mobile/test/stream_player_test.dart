@@ -156,8 +156,8 @@ void main() {
       // MP4/m4s 显式 mov 提示（B站 durl 206 却 format
       // unrecognized：覆盖上一频道 HLS 强制残留）；不写空串
       expect(
-          playbackDemuxerProperties('https://cdn.example.com/a.mp4')[
-              'demuxer-lavf-format'],
+          playbackDemuxerProperties(
+              'https://cdn.example.com/a.mp4')['demuxer-lavf-format'],
           'mov');
       expect(
           playbackDemuxerProperties(
@@ -170,8 +170,8 @@ void main() {
               'demuxer-lavf-format'],
           'mov');
       expect(
-          playbackDemuxerProperties('https://cdn.example.com/a.flv')[
-              'demuxer-lavf-format'],
+          playbackDemuxerProperties(
+              'https://cdn.example.com/a.flv')['demuxer-lavf-format'],
           'flv');
       expect(
           playbackDemuxerProperties(
@@ -230,9 +230,10 @@ void main() {
           isTrue);
       expect(isEmptyExternalFileError('Failed to open .'), isTrue);
       expect(isEmptyExternalFileError('Can not open external file .'), isTrue);
-      expect(isEmptyExternalFileError('Failed to open https://e/a.m4a'), isFalse);
       expect(
-          isExternalAudioError("Cannot open file '': Invalid argument"), isTrue);
+          isEmptyExternalFileError('Failed to open https://e/a.m4a'), isFalse);
+      expect(isExternalAudioError("Cannot open file '': Invalid argument"),
+          isTrue);
       expect(isExternalAudioError('Can not open external file.'), isTrue);
       expect(isExternalAudioError('error running command audio-add'), isTrue);
       expect(isExternalAudioError('HTTP error 403'), isFalse);
@@ -288,14 +289,12 @@ void main() {
       int elapsedSec = 11,
       bool advanced = false,
       bool canLower = true,
-      bool backend = true,
     }) =>
         watchdogNextStage(
           stage: stage,
           elapsed: Duration(seconds: elapsedSec),
           positionAdvanced: advanced,
           canLowerQuality: canLower,
-          backendConfigured: backend,
         );
 
     test('位置已推进永不触发', () {
@@ -304,12 +303,11 @@ void main() {
     test('未到 10 秒不触发', () {
       expect(next(PlaybackFallbackStage.primary, elapsedSec: 9), isNull);
     });
-    test('回退顺序：限高 -> 解析服务 -> 如实报错', () {
+    test('回退顺序：限高 -> 如实报错（无解析服务转交）', () {
       expect(next(PlaybackFallbackStage.primary),
           PlaybackFallbackStage.lowerQuality);
       expect(next(PlaybackFallbackStage.lowerQuality),
-          PlaybackFallbackStage.backend);
-      expect(next(PlaybackFallbackStage.backend), PlaybackFallbackStage.giveUp);
+          PlaybackFallbackStage.giveUp);
       expect(next(PlaybackFallbackStage.giveUp), isNull);
     });
     test('open/挂载进行中不抢先降级（1080 合流被降 360p 真机）', () {
@@ -319,7 +317,6 @@ void main() {
             elapsed: const Duration(seconds: 17),
             positionAdvanced: false,
             canLowerQuality: true,
-            backendConfigured: true,
             openInFlight: true,
           ),
           isNull);
@@ -330,19 +327,11 @@ void main() {
             elapsed: const Duration(seconds: 17),
             positionAdvanced: false,
             canLowerQuality: true,
-            backendConfigured: true,
           ),
           PlaybackFallbackStage.lowerQuality);
     });
-    test('不支持限高时跳过该级', () {
+    test('不支持限高时直接如实报错', () {
       expect(next(PlaybackFallbackStage.primary, canLower: false),
-          PlaybackFallbackStage.backend);
-    });
-    test('没配解析服务时跳过该级', () {
-      expect(next(PlaybackFallbackStage.lowerQuality, backend: false),
-          PlaybackFallbackStage.giveUp);
-      expect(
-          next(PlaybackFallbackStage.primary, canLower: false, backend: false),
           PlaybackFallbackStage.giveUp);
     });
   });
@@ -354,8 +343,7 @@ void main() {
           props.keys, containsAll(['network-timeout', 'cache-pause-initial']));
       // HLS 分段/RST 断连重连；不含 at_eof/http_error 重试
       expect(props['stream-lavf-o'], contains('reconnect_streamed=1'));
-      expect(props['stream-lavf-o'],
-          contains('reconnect_on_network_error=1'));
+      expect(props['stream-lavf-o'], contains('reconnect_on_network_error=1'));
       expect(props['stream-lavf-o'], isNot(contains('reconnect_at_eof')));
       expect(
           props['stream-lavf-o'], isNot(contains('reconnect_on_http_error')));

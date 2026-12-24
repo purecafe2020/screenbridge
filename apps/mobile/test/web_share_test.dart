@@ -12,43 +12,41 @@ void main() {
   group('platform routing table', () {
     test('foreign platforms claim their share domains', () {
       expect(webSharePlatformFor('https://x.com/user/status/123')?.id, 'x');
-      expect(webSharePlatformFor('https://twitter.com/user/status/123')?.id,
-          'x');
       expect(
-          webSharePlatformFor('https://www.instagram.com/reel/abc/')?.id,
+          webSharePlatformFor('https://twitter.com/user/status/123')?.id, 'x');
+      expect(webSharePlatformFor('https://www.instagram.com/reel/abc/')?.id,
           'instagram');
       expect(webSharePlatformFor('https://fb.watch/abc/')?.id, 'facebook');
       expect(webSharePlatformFor('https://www.facebook.com/watch/?v=1')?.id,
           'facebook');
-      expect(webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')
-          ?.id, 'reddit');
+      expect(webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')?.id,
+          'reddit');
       expect(webSharePlatformFor('https://v.redd.it/abc')?.id, 'reddit');
       expect(webSharePlatformFor('https://www.tiktok.com/@u/video/1')?.id,
           'tiktok');
       expect(webSharePlatformFor('https://www.threads.net/@u/post/1')?.id,
           'threads');
-      expect(webSharePlatformFor('https://www.twitch.tv/videos/1')?.id,
-          'twitch');
+      expect(
+          webSharePlatformFor('https://www.twitch.tv/videos/1')?.id, 'twitch');
     });
 
     test('domestic platforms claim their share domains', () {
-      expect(webSharePlatformFor('https://v.kuaishou.com/abc')?.id,
-          'kuaishou');
+      expect(webSharePlatformFor('https://v.kuaishou.com/abc')?.id, 'kuaishou');
       expect(webSharePlatformFor('https://weibo.com/123/abc')?.id, 'weibo');
       expect(webSharePlatformFor('https://www.xiaohongshu.com/explore/1')?.id,
           'xiaohongshu');
-      expect(webSharePlatformFor('http://xhslink.com/abc')?.id,
-          'xiaohongshu');
+      expect(webSharePlatformFor('http://xhslink.com/abc')?.id, 'xiaohongshu');
       expect(webSharePlatformFor('https://www.ixigua.com/123')?.id, 'ixigua');
       expect(webSharePlatformFor('https://www.toutiao.com/video/1/')?.id,
           'toutiao');
       expect(webSharePlatformFor('https://h5.pipix.com/s/abc/')?.id, 'pipix');
       expect(
-          webSharePlatformFor('https://www.xuexi.cn/lgpage/detail/index.html?id=1')
+          webSharePlatformFor(
+                  'https://www.xuexi.cn/lgpage/detail/index.html?id=1')
               ?.id,
           'xuexi');
-      expect(webSharePlatformFor('https://www.yangshipin.cn/video?type=0')
-          ?.id, 'yangshipin');
+      expect(webSharePlatformFor('https://www.yangshipin.cn/video?type=0')?.id,
+          'yangshipin');
     });
 
     test('dedicated-resolver and DRM platforms are not claimed here', () {
@@ -61,12 +59,11 @@ void main() {
       expect(webSharePlatformFor('https://example.com/video/1'), isNull);
     });
 
-    test('resolver order: webShare before remote backend', () {
+    test('resolver order: dedicated before webShare, no remote backend', () {
       const all = StreamResolvers.all;
-      expect(all.indexOf(StreamResolvers.webShare),
-          lessThan(all.indexOf(StreamResolvers.remote)));
       expect(all.indexOf(StreamResolvers.douyin),
           lessThan(all.indexOf(StreamResolvers.webShare)));
+      expect(all.last, StreamResolvers.webShare);
     });
   });
 
@@ -84,7 +81,8 @@ void main() {
     test('instagram video_url from embedded JSON', () {
       final p = webSharePlatformFor('https://www.instagram.com/reel/a/')!;
       final v = extractWebShareVideo(
-        page('{"video_url":"https://scontent.cdninstagram.com/v/reel.mp4?x=1"}'),
+        page(
+            '{"video_url":"https://scontent.cdninstagram.com/v/reel.mp4?x=1"}'),
         p,
       );
       expect(v!.candidates.first,
@@ -94,7 +92,8 @@ void main() {
     test('x twimg variants: highest bitrate first', () {
       final p = webSharePlatformFor('https://x.com/u/status/1')!;
       final v = extractWebShareVideo(
-        page('"variants":[{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/632000/360.mp4"},'
+        page(
+            '"variants":[{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/632000/360.mp4"},'
             '{"url":"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/2176000/720.mp4"}]'),
         p,
       );
@@ -104,7 +103,8 @@ void main() {
     test('reddit og:video + HLS derivation', () {
       final p = webSharePlatformFor('https://www.reddit.com/r/x/comments/1/')!;
       final v = extractWebShareVideo(
-        page('<meta property="og:video" content="https://v.redd.it/abc123/DASH_720.mp4?source=fallback">'
+        page(
+            '<meta property="og:video" content="https://v.redd.it/abc123/DASH_720.mp4?source=fallback">'
             '<meta property="og:title" content="A clip">'),
         p,
       );
@@ -188,27 +188,25 @@ void main() {
   });
 
   group('international platforms', () {
-    test('JP/KR/intl domains claim, backend-first where yt-dlp strong', () {
+    test('JP/KR/intl domains claim for in-app extraction', () {
       expect(webSharePlatformFor('https://tver.jp/episodes/ep1')?.id, 'tver');
-      expect(webSharePlatformFor('https://tver.jp/episodes/ep1')?.preferBackend,
-          isTrue);
-      expect(webSharePlatformFor('https://abema.tv/video/episode/1')?.id,
-          'abema');
+      expect(
+          webSharePlatformFor('https://abema.tv/video/episode/1')?.id, 'abema');
       expect(webSharePlatformFor('https://www.nhk.or.jp/p/1')?.id, 'nhk');
       expect(webSharePlatformFor('https://www.nicovideo.jp/watch/sm1')?.id,
           'niconico');
       expect(webSharePlatformFor('https://tv.naver.com/v/1')?.id, 'naver');
-      expect(webSharePlatformFor('https://tv.kakao.com/channel/1/cliplink/1')?.id,
+      expect(
+          webSharePlatformFor('https://tv.kakao.com/channel/1/cliplink/1')?.id,
           'kakao');
       expect(webSharePlatformFor('https://www.bilibili.tv/en/play/1')?.id,
           'bstation');
-      expect(webSharePlatformFor('https://www.iq.com/play/1')?.id,
-          'iqiyi-intl');
+      expect(
+          webSharePlatformFor('https://www.iq.com/play/1')?.id, 'iqiyi-intl');
       expect(webSharePlatformFor('https://wetv.vip/en/play/1')?.id, 'wetv');
       expect(webSharePlatformFor('https://www.viu.com/ott/sg/en/vod/1')?.id,
           'viu');
-      expect(
-          webSharePlatformFor('https://www.dailymotion.com/video/x1')?.id,
+      expect(webSharePlatformFor('https://www.dailymotion.com/video/x1')?.id,
           'dailymotion');
     });
 
@@ -222,29 +220,8 @@ void main() {
       ]) {
         expect(webSharePlatformFor(u), isNull, reason: u);
         expect(guideOnlyPlatformFor(u), isNotNull, reason: u);
-        expect(looksLikeSocialShare(u), isFalse, reason: u);
       }
       expect(guideOnlyPlatformFor('https://tver.jp/episodes/1'), isNull);
-    });
-
-    test('backend hints reach gateway for intl domains', () {
-      for (final u in [
-        'https://tver.jp/episodes/ep1',
-        'https://abema.tv/video/episode/1',
-        'https://www.nicovideo.jp/watch/sm1',
-        'https://tv.naver.com/v/1',
-        'https://tv.kakao.com/channel/1/cliplink/1',
-        'https://www.bilibili.tv/en/play/1',
-        'https://www.iq.com/play/1',
-        'https://wetv.vip/en/play/1',
-        'https://www.viu.com/ott/sg/en/vod/1',
-        'https://www.dailymotion.com/video/x1',
-      ]) {
-        expect(looksLikeSocialShare(u), isTrue, reason: u);
-      }
-      // 凭据播单不外送：未知域名仍不认领
-      expect(looksLikeSocialShare('https://example.com/list?token=1'),
-          isFalse);
     });
 
     test('geo / drm classification incl JP/KR markers', () {
@@ -267,10 +244,8 @@ void main() {
           classifyWebSharePage(page('Log in to Instagram',
               finalUrl: 'https://www.instagram.com/accounts/login/')),
           WebSharePageKind.loginWall);
-      expect(classifyWebSharePage(page('内容不存在')),
-          WebSharePageKind.unavailable);
-      expect(classifyWebSharePage(page('请完成滑块验证')),
-          WebSharePageKind.captcha);
+      expect(classifyWebSharePage(page('内容不存在')), WebSharePageKind.unavailable);
+      expect(classifyWebSharePage(page('请完成滑块验证')), WebSharePageKind.captcha);
       expect(classifyWebSharePage(page('<html>hi</html>')),
           WebSharePageKind.unknown);
     });
@@ -282,45 +257,12 @@ void main() {
           WebSharePageKind.unknown);
       expect(classifyWebSharePage(page('<script>captcha widevine</script>')),
           WebSharePageKind.unknown);
-      expect(
-          classifyWebSharePage(page('<aside>Video unavailable</aside>')),
+      expect(classifyWebSharePage(page('<aside>Video unavailable</aside>')),
           WebSharePageKind.unknown);
       expect(
-          classifyWebSharePage(
-              page('', title: 'Video unavailable - Example')),
+          classifyWebSharePage(page('', title: 'Video unavailable - Example')),
           WebSharePageKind.unavailable);
-      expect(classifyWebSharePage(page('您所在地区天气晴朗')),
-          WebSharePageKind.unknown);
-    });
-  });
-
-  group('backend circuit breaker', () {
-    test('连接失败判定与瘦身提示', () {
-      expect(isBackendConnectionFailure('连不上解析服务：ClientException'),
-          isTrue);
-      expect(isBackendConnectionFailure('Connection closed before header'),
-          isTrue);
-      expect(isBackendConnectionFailure('解析服务返回错误（HTTP 500）'),
-          isFalse);
-      final note = backendFailureUserNote(
-          '连不上解析服务：ClientException: Connection closed, uri=http://x');
-      expect(note, contains('已跳过转交'));
-      expect(note, isNot(contains('ClientException')));
-    });
-
-    test('60 秒熔断、换地址与成功解除', () {
-      final b = BackendCircuitBreaker();
-      final t0 = DateTime(2026, 12, 22, 11);
-      expect(b.isOpen('http://a', t0), isFalse);
-      b.recordConnectionFailure('http://a', t0);
-      expect(b.isOpen('http://a', t0.add(const Duration(seconds: 30))),
-          isTrue);
-      expect(b.isOpen('http://b', t0.add(const Duration(seconds: 30))),
-          isFalse);
-      expect(b.isOpen('http://a', t0.add(const Duration(seconds: 61))),
-          isFalse);
-      b.recordSuccess();
-      expect(b.isOpen('http://a', t0), isFalse);
+      expect(classifyWebSharePage(page('您所在地区天气晴朗')), WebSharePageKind.unknown);
     });
   });
 
@@ -350,8 +292,10 @@ void main() {
       expect(attempts.length, 3);
       expect(attempts.first.url, contains('/reel/'));
       expect(attempts[1].url, contains('m.facebook.com'));
-      expect(isPlayableMediaUrl(
-          'https://video-hkg4-1.xx.fbcdn.net/v/t42.1790-2/abc'), isTrue);
+      expect(
+          isPlayableMediaUrl(
+              'https://video-hkg4-1.xx.fbcdn.net/v/t42.1790-2/abc'),
+          isTrue);
     });
 
     test('unescapeWebUrl restores encoding only', () {

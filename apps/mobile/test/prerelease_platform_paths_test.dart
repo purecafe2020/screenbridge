@@ -26,23 +26,24 @@ void main() {
     });
     test('抖音 Karan 链接识别', () {
       expect(isDouyinShareUrl('https://v.douyin.com/5ZArRiWTc60/'), isTrue);
-      expect(webSharePlatformFor('https://v.douyin.com/5ZArRiWTc60/'),
-          isNull);
+      expect(webSharePlatformFor('https://v.douyin.com/5ZArRiWTc60/'), isNull);
     });
     test('微信视频号 sph 链接识别', () {
       expect(
-          isWechatChannelsUrl('https://weixin.qq.com/sph/AbCdEf123'),
-          isTrue);
+          isWechatChannelsUrl('https://weixin.qq.com/sph/AbCdEf123'), isTrue);
       expect(isWechatChannelsUrl('https://weixin.qq.com/other'), isFalse);
     });
   });
 
   group('通用分享页平台矩阵（webSharePlatformFor）', () {
-    // id, 样本链接, 后端优先（日韩/国际流媒体主路走自建网关）
+    // id, 样本链接（第三项为历史占位，网关撤除后不再断言）
     const cases = <(String, String, bool)>[
       // 国外 App 内
-      ('x', 'https://x.com/Khazix0918/status/2131535183144996911/video/1',
-          false),
+      (
+        'x',
+        'https://x.com/Khazix0918/status/2131535183144996911/video/1',
+        false
+      ),
       ('instagram', 'https://www.instagram.com/reel/ABC123/', false),
       ('facebook', 'https://www.facebook.com/share/v/1J3fZhmKst/', false),
       ('facebook', 'https://fb.watch/abc123/', false),
@@ -51,7 +52,7 @@ void main() {
       ('threads', 'https://www.threads.net/@user/post/ABC', false),
       ('twitch', 'https://www.twitch.tv/videos/123', false),
       ('dailymotion', 'https://www.dailymotion.com/video/x123', false),
-      // 日韩/国际：后端优先
+      // 日韩/国际：App 内提取+自有账号登录
       ('tver', 'https://tver.jp/episodes/ep123', true),
       ('abema', 'https://abema.tv/video/episode/123', true),
       ('nhk', 'https://www.nhk.or.jp/example', true),
@@ -70,21 +71,18 @@ void main() {
       ('toutiao', 'https://www.toutiao.com/video/123/', false),
       ('pipix', 'https://h5.pipix.com/s/abc/', false),
       ('xuexi', 'https://www.xuexi.cn/example', false),
-      ('yangshipin', 'https://www.yangshipin.cn/video?type=0&vid=abc',
-          false),
+      ('yangshipin', 'https://www.yangshipin.cn/video?type=0&vid=abc', false),
     ];
-    for (final (id, url, backendFirst) in cases) {
-      test('$id 路由 backendFirst=$backendFirst', () {
+    for (final (id, url, _) in cases) {
+      test('$id 路由', () {
         final p = webSharePlatformFor(url);
         expect(p, isNotNull, reason: url);
         expect(p!.id, id);
-        expect(p.preferBackend, backendFirst);
         expect(guideOnlyPlatformFor(url), isNull);
       });
     }
     test('pipix.com 不误伤 x.com（host 精确匹配）', () {
-      expect(webSharePlatformFor('https://h5.pipix.com/s/abc/')!.id,
-          'pipix');
+      expect(webSharePlatformFor('https://h5.pipix.com/s/abc/')!.id, 'pipix');
     });
   });
 
@@ -103,11 +101,12 @@ void main() {
       });
     }
     test('Vimeo 走官方直链引导（平台解析器认领后给引导）', () {
-      expect(const PlatformStreamResolver()
-          .canHandle('https://vimeo.com/123456'), isTrue);
+      expect(
+          const PlatformStreamResolver().canHandle('https://vimeo.com/123456'),
+          isTrue);
       expect(webSharePlatformFor('https://vimeo.com/123456'), isNull);
     });
-    test('国内 DRM 四平台不进 App 内提取（后端/引导）', () {
+    test('国内 DRM 四平台不进 App 内提取（只引导）', () {
       for (final url in [
         'https://v.qq.com/x/cover/abc.html',
         'https://www.iqiyi.com/v_abc.html',
@@ -115,8 +114,6 @@ void main() {
         'https://www.mgtv.com/b/123/456.html',
       ]) {
         expect(webSharePlatformFor(url), isNull, reason: url);
-        // 在社交分享域名表内：配了自建后端才转交，未配不假装能解
-        expect(looksLikeSocialShare(url), isTrue, reason: url);
       }
     });
     test('番茄/喜马拉雅闭源平台永不认领', () {
@@ -125,7 +122,6 @@ void main() {
         'https://www.ximalaya.com/sound/123',
       ]) {
         expect(webSharePlatformFor(url), isNull, reason: url);
-        expect(looksLikeSocialShare(url), isFalse, reason: url);
       }
     });
   });
@@ -135,15 +131,18 @@ void main() {
     const streams = <(String, String, bool)>[
       ('X twimg HLS', 'https://video.twimg.com/ext_tw_video/pl.m3u8', false),
       ('X twimg MP4', 'https://video.twimg.com/ext_tw_video/v.mp4', false),
-      ('Facebook fbcdn MP4',
-          'https://video-lax3-1.xx.fbcdn.net/v/t42/v.mp4', false),
-      ('抖音 aweme MP4', 'https://aweme.snssdk.com/aweme/v1/play/v.mp4',
-          false),
-      ('YouTube HLS 清单',
-          'https://manifest.googlevideo.com/api/manifest/hls/playlist/x',
-          true),
-      ('YouTube 合成流', 'https://rr3.googlevideo.com/videoplayback?e=1',
-          false),
+      (
+        'Facebook fbcdn MP4',
+        'https://video-lax3-1.xx.fbcdn.net/v/t42/v.mp4',
+        false
+      ),
+      ('抖音 aweme MP4', 'https://aweme.snssdk.com/aweme/v1/play/v.mp4', false),
+      (
+        'YouTube HLS 清单',
+        'https://manifest.googlevideo.com/api/manifest/hls/playlist/x',
+        true
+      ),
+      ('YouTube 合成流', 'https://rr3.googlevideo.com/videoplayback?e=1', false),
       ('B站 bilivideo MP4', 'https://upos-sz.bilivideo.com/v.mp4', false),
       ('视频号本机代理', 'http://127.0.0.1:18080/sph/video', false),
       ('快手 MP4', 'https://v.kuaishou.com/v.mp4', false),
@@ -163,8 +162,7 @@ void main() {
           expect(demuxer, isEmpty);
         }
         // 网络流一律放行清单跨主机地址；绝不写空串格式
-        expect(playbackPlaylistProperties(url)['load-unsafe-playlists'],
-            'yes');
+        expect(playbackPlaylistProperties(url)['load-unsafe-playlists'], 'yes');
         expect(demuxer.values, isNot(contains('')));
       });
     }
@@ -174,24 +172,25 @@ void main() {
         'https://video-lax3-1.xx.fbcdn.net/v/t42/v.mp4',
       ]) {
         expect(
-            playbackDemuxerProperties(url, previouslyForced: true)[
-                'demuxer-lavf-format'],
+            playbackDemuxerProperties(url,
+                previouslyForced: true)['demuxer-lavf-format'],
             'mov');
       }
     });
     test('外挂音轨无扩展名清单挂载前重新强制', () {
-      const audio =
-          'https://manifest.googlevideo.com/api/manifest/hls/audio';
+      const audio = 'https://manifest.googlevideo.com/api/manifest/hls/audio';
       final props = playbackDemuxerProperties(audio);
       expect(props['demuxer-lavf-format'], 'hls');
       expect(props['reset-on-next-file'], 'demuxer-lavf-format');
     });
     test('本地合并产物不放行 unsafe playlists', () {
-      expect(playbackPlaylistProperties('/tmp/merged.flv')
-          ['load-unsafe-playlists'], 'no');
       expect(
-          playbackPlaylistProperties('file:///tmp/merged.flv')
-              ['load-unsafe-playlists'],
+          playbackPlaylistProperties(
+              '/tmp/merged.flv')['load-unsafe-playlists'],
+          'no');
+      expect(
+          playbackPlaylistProperties(
+              'file:///tmp/merged.flv')['load-unsafe-playlists'],
           'no');
     });
     test('缓存目录回退：无目录关磁盘缓存不拖垮播放', () {
@@ -209,9 +208,7 @@ void main() {
       ]) {
         expect(
             shouldUseSystemProxy(
-                url: url,
-                variant: PlaybackVariant.normal,
-                hasProxy: true),
+                url: url, variant: PlaybackVariant.normal, hasProxy: true),
             isFalse,
             reason: url);
       }
@@ -222,9 +219,7 @@ void main() {
       ]) {
         expect(
             shouldUseSystemProxy(
-                url: url,
-                variant: PlaybackVariant.normal,
-                hasProxy: true),
+                url: url, variant: PlaybackVariant.normal, hasProxy: true),
             isTrue,
             reason: url);
       }

@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
-import 'parse_backend.dart';
 import 'platform_login.dart';
 import 'l10n.dart';
 import 'playback_probe.dart' show cappedRangeGetStatus;
@@ -18,17 +17,17 @@ import 'web_page.dart';
 /// Bstation / iQIYI 国际版 / WeTV / Viu / meWATCH / TrueID / LiTV）等平台的分享链接，
 /// 统一走 App 内 WebView 打开
 /// 分享页、提取页面已暴露的播放地址（与抖音同一机制，见
-/// web_page.dart）。提取不到时自动转交用户配置的解析服务，
-/// 仍失败才如实报错并附诊断摘要。
+/// web_page.dart）。提取不到时如实报错并附诊断摘要，
+/// 不转交任何自建/第三方解析服务。
 ///
 /// 合规底线（与 docs/parsing-compliance.md 对应）：
 /// - 只打开用户主动粘贴的单个分享链接，不批量、不爬取；
 /// - 只提取页面自己暴露给访客/用户会话的播放地址：不伪造签名、
 ///   不注入脚本、不读 Cookie、不绕登录墙/付费墙/地区限制；
 /// - 需要登录才能看的内容提取不到就如实说明，引导用户用自己的
-///   账号在官方 App 打开或配置自建解析服务（Cookie 在用户服务器）；
+///   账号在官方页登录（地区平台）或在官方 App 打开；
 /// - 优酷/爱奇艺/芒果TV/腾讯视频等 DRM/付费墙平台不在此认领，
-///   交解析服务/引导，不假装能解（见 docs/parsing-coverage.md）；
+///   只给诚实引导，不假装能解（见 docs/parsing-coverage.md）；
 /// - Coupang Play / TVING / Wavve / CatchPlay 同为 DRM/付费墙，
 ///   不认领、不绕地区限制，只给诚实引导（见 guideOnlyPlatformFor）。
 class WebShareResolver implements StreamResolver {
@@ -64,32 +63,10 @@ class WebShareResolver implements StreamResolver {
     if (platform == null) {
       throw StreamSourceException(S.tr('这个链接不属于已支持的平台分享页。'));
     }
-    // yt-dlp 提取器强的日韩平台（TVer 等）：配了自建解析服务就
-    // 先走后端（页面本身不向访客暴露播放地址，WebView 干等
-    // 20 秒×2 只是浪费）；后端失败再回 App 内提取兜底。
-    // 已登录自己账号时登录态只在 App 内 WebView 会话里，
-    // 后端拿不到——跳过后端优先，先 App 内借会话重试，
-    // 失败仍由 resolveViaBackendOrThrow 转交后端兜底。
+    // 全部在本机 WebView 提取：已登录自己账号时借同一
+    // 会话重试，未登录走游客；提取不到如实报错。
     final loggedIn = platformLoginSpecFor(platform.id) != null &&
         await PlatformLoginState.isLoggedIn(platform.id);
-    var backendAttempted = false;
-    String? backendFailure;
-    if (platform.preferBackend &&
-        ParseBackend.configured &&
-        !loggedIn &&
-        !backendCircuitIsOpen()) {
-      backendAttempted = true;
-      try {
-        final resolved = await const RemoteParserResolver().resolve(target);
-        noteBackendAttemptResult(null);
-        return resolved;
-      } catch (e) {
-        // 落到下面 App 内提取；记住已转交结果，最终不再
-        // 重复转交第二次（审核 2026-12-22）。
-        backendFailure = e is StreamSourceException ? e.message : '$e';
-        noteBackendAttemptResult(backendFailure);
-      }
-    }
     final uas = platform.preferDesktopUa
         ? const [desktopUa, mobileUa]
         : const [mobileUa, desktopUa];
@@ -259,11 +236,8 @@ class WebShareResolver implements StreamResolver {
                   : '$lastLoadError',
             },
           ));
-    // App 内提取不到 → 转交用户自己的解析服务；preferBackend
-    // 已转交过的不重复转交，只并入上次结果。
-    return resolveViaBackendOrThrow(target, failure,
-        alreadyAttempted: backendAttempted,
-        priorBackendFailure: backendFailure);
+    // App 内提取不到 → 如实报错（不转交任何解析服务）。
+    throw failure;
   }
 
   Future<String> _failureMessage(WebSharePlatform platform, WebPageData page,
@@ -272,7 +246,7 @@ class WebShareResolver implements StreamResolver {
     final name = S.tr(platform.displayName);
     // 已标记登录仍撞登录墙：标记多半已失效（会话过期/
     // 当初误点登录完成）。自动清标记并引导重新登录，
-    // 不让假标记持续跳过后端优先、误导提示（审核
+    // 不让假标记误导提示（审核
     // 2026-12-22）。
     var effectiveLoggedIn = loggedIn;
     var clearedNote = '';
@@ -283,10 +257,12 @@ class WebShareResolver implements StreamResolver {
     }
     final base = switch (kind) {
       WebSharePageKind.loginWall => platformLoginSpecFor(platform.id) != null
-          ? S.tr('这个{p}内容需要登录才能看。{h}',
-              {'p': name, 'h': platformLoginHint(name, loggedIn: effectiveLoggedIn)})
+          ? S.tr('这个{p}内容需要登录才能看。{h}', {
+              'p': name,
+              'h': platformLoginHint(name, loggedIn: effectiveLoggedIn)
+            })
           : S.tr(
-              '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。',
+              '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里。',
               {'p': name},
             ),
       WebSharePageKind.unavailable => S.tr(
@@ -309,8 +285,7 @@ class WebShareResolver implements StreamResolver {
           '没能从{p}页面里提取到播放地址（页面结构可能已变化，或该内容不向访客暴露播放地址）。可以稍后重试，或在{p}里复制直链后粘贴播放。{h}',
           {
             'p': name,
-            'h': platformLoginSpecFor(platform.id) != null &&
-                    !effectiveLoggedIn
+            'h': platformLoginSpecFor(platform.id) != null && !effectiveLoggedIn
                 ? platformLoginHint(name, loggedIn: false)
                 : '',
           },
@@ -347,7 +322,6 @@ class WebSharePlatform {
     required this.hostHints,
     required this.referer,
     this.preferDesktopUa = false,
-    this.preferBackend = false,
   });
 
   final String id;
@@ -357,10 +331,6 @@ class WebSharePlatform {
   final List<String> hostHints;
   final String referer;
   final bool preferDesktopUa;
-
-  /// yt-dlp 有专用提取器且页面不暴露播放地址的平台：配了自建
-  /// 解析服务时先走后端，App 内 WebView 只作兜底。
-  final bool preferBackend;
 }
 
 const webSharePlatforms = <WebSharePlatform>[
@@ -420,15 +390,14 @@ const webSharePlatforms = <WebSharePlatform>[
   ),
   // —— 日韩 / 国际流媒体 ——
   // 免费广告支持或公开内容：TVer/ABEMA/NHK/Niconico 页面多不向
-  // 访客暴露播放地址，yt-dlp 提取器是主路（preferBackend），
-  // App 内只作页面恰好暴露地址时的兜底；地区限制如实报错。
+  // 访客暴露播放地址，App 内提取页面恰好暴露的地址，拿不到
+  // 如实报错并引导登录自己账号；地区限制如实报错。
   WebSharePlatform(
     id: 'tver',
     displayName: 'TVer',
     hostHints: ['tver.jp'],
     referer: 'https://tver.jp/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'abema',
@@ -436,7 +405,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['abema.tv'],
     referer: 'https://abema.tv/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'nhk',
@@ -444,7 +412,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['nhk.or.jp', 'nhk.jp'],
     referer: 'https://www.nhk.or.jp/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'niconico',
@@ -452,7 +419,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['nicovideo.jp', 'nicochannel.jp'],
     referer: 'https://www.nicovideo.jp/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'naver',
@@ -460,7 +426,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['tv.naver.com', 'naver.me'],
     referer: 'https://tv.naver.com/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'kakao',
@@ -468,18 +433,16 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['tv.kakao.com'],
     referer: 'https://tv.kakao.com/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   // 韩国直播双入口（热门国家清单第一批）：CHZZK/SOOP
-  // 页面不向访客暴露播放地址，yt-dlp 提取器经自建解析
-  // 服务为主路，App 内提取兜底；成人/付费内容不绕。
+  // 页面不向访客暴露播放地址，App 内提取+自有账号登录；
+  // 成人/付费内容不绕。
   WebSharePlatform(
     id: 'chzzk',
     displayName: 'CHZZK',
     hostHints: ['chzzk.naver.com'],
     referer: 'https://chzzk.naver.com/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'soop',
@@ -487,7 +450,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['sooplive.co.kr', 'sooplive.com', 'afreecatv.com'],
     referer: 'https://www.sooplive.co.kr/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'bstation',
@@ -495,7 +457,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['bilibili.tv'],
     referer: 'https://www.bilibili.tv/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'iqiyi-intl',
@@ -503,7 +464,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['iq.com'],
     referer: 'https://www.iq.com/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'wetv',
@@ -511,18 +471,16 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['wetv.vip'],
     referer: 'https://wetv.vip/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
-  // 热门国家清单第2批（新马泰/港台现成解析）：只解析
-  // 免费公开内容，VIP/Prime/付费频道用自己账号官方观看，
-  // DRM 不碰；页面不暴露地址时经自建解析服务为主路。
+  // 热门国家清单第2批（新马泰/港台）：只解析免费公开
+  // 内容，VIP/Prime/付费频道用自己账号官方观看，DRM 不碰；
+  // 页面不暴露地址时如实报错。
   WebSharePlatform(
     id: 'mewatch',
     displayName: 'meWATCH',
     hostHints: ['mewatch.sg'],
     referer: 'https://www.mewatch.sg/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'trueid',
@@ -530,7 +488,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['trueid.net'],
     referer: 'https://trueid.net/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'litv',
@@ -538,7 +495,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['litv.tv'],
     referer: 'https://www.litv.tv/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   WebSharePlatform(
     id: 'viu',
@@ -546,7 +502,6 @@ const webSharePlatforms = <WebSharePlatform>[
     hostHints: ['viu.com'],
     referer: 'https://www.viu.com/',
     preferDesktopUa: true,
-    preferBackend: true,
   ),
   // —— 国内 ——
   WebSharePlatform(
@@ -848,7 +803,7 @@ WebSharePageKind classifyWebSharePage(WebPageData page) {
 /// 键值，不构造、不猜测地址（Reddit HLS 派生是唯一例外且需验证）。
 const webShareVideoKeys = <String>[
   // 平台明示无水印档最优先（TikTok/抖音系 download_no_
-  // watermark_addr、网关 nwm_*、快手 srcNoMark/mainMvUrl）
+  // watermark_addr、nwm_* 无水印标记、快手 srcNoMark/mainMvUrl）
   'download_no_watermark_addr',
   'downloadNoWatermarkAddr',
   'nwm_video_url_HQ',

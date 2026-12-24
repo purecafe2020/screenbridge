@@ -4,7 +4,7 @@
 ///
 /// 只放官方公开入口：新闻台官方 YouTube 频道直播页、
 /// 平台官网。点选后填入地址栏走既有解析链（YouTube
-/// 专用解析 / 平台分享页解析 / 自建解析服务），不新增
+/// 专用解析 / 平台分享页解析），不新增
 /// 抓取逻辑。需对应地区网络时如实标注；DRM/付费墙
 /// 平台不进预设。频道 handle 与直播状态经 2026-12-22 逐个实测
 /// （TVBS/東森/中天 24h 直播中，TVB/RTHK 事件直播）才收录，未核实的（Now 新闻/HK01 等）不放假入口。
@@ -109,7 +109,8 @@ const regionalPresets = <RegionalPreset>[
   RegionalPreset(
     region: '台湾',
     name: '中天新聞直播',
-    url: 'https://www.youtube.com/@%E4%B8%AD%E5%A4%A9%E6%96%B0%E8%81%9Ectinews/live',
+    url:
+        'https://www.youtube.com/@%E4%B8%AD%E5%A4%A9%E6%96%B0%E8%81%9Ectinews/live',
     note: '官方频道 24 小时新闻直播',
   ),
   RegionalPreset(

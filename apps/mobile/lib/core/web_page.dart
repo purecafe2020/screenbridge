@@ -161,18 +161,6 @@ Future<bool> openWebLoginPage(String url, String userAgent) async {
   return ok ?? false;
 }
 
-/// 打开官方登录页并回传该站 Cookie 头（自建零门槛）。
-/// 仅 Android；用户点「登录完成」才回传，取消返回空串。
-/// 调用方必须先经用户显式同意，且只发往用户自己的网关。
-Future<String> openCookieLoginPage(String url, String userAgent) async {
-  if (!Platform.isAndroid) return '';
-  final cookie = await _channel.invokeMethod<String>(
-    'openCookieLoginPage',
-    {'url': url, 'userAgent': userAgent},
-  );
-  return cookie ?? '';
-}
-
 /// 失败诊断摘要：用户截图即可定位问题，不含 Cookie/签名等敏感信息。
 class WebPageDiagnostics {
   const WebPageDiagnostics({
@@ -210,9 +198,8 @@ class WebPageDiagnostics {
 
   String format() {
     final uri = Uri.tryParse(finalUrl);
-    final where = uri == null || uri.host.isEmpty
-        ? finalUrl
-        : '${uri.host}${uri.path}';
+    final where =
+        uri == null || uri.host.isEmpty ? finalUrl : '${uri.host}${uri.path}';
     final marks =
         markers.entries.map((e) => '${e.key}${e.value ? '✓' : '✗'}').join(' ');
     final t = title.length > 24 ? '${title.substring(0, 24)}…' : title;

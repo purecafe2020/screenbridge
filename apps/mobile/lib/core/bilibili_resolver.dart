@@ -42,15 +42,14 @@ class BilibiliResolver implements StreamResolver {
     await refreshEgressBeforeResolve();
     try {
       return await _resolveInApp(url);
-    } on StreamSourceException catch (e) {
-      // App 内直解失败（风控/地区/只有 DASH 等）→ 转交用户自己的
-      // 解析服务再试；没有配置或同样失败才抛原始诚实错误。
-      return resolveViaBackendOrThrow(url, e);
+    } on StreamSourceException {
+      // App 内直解失败（风控/地区/只有 DASH 等）如实报错，
+      // 不转交任何解析服务。
+      rethrow;
     } catch (e) {
-      // 畸形 JSON/类型转换等意外错误同样转交后端，
+      // 畸形 JSON/类型转换等意外错误包装成诚实错误，
       // 不让 TypeError 裸奔到 UI（P1）。
-      return resolveViaBackendOrThrow(
-          url, StreamSourceException(S.tr('B 站解析失败：{e}', {'e': '$e'})));
+      throw StreamSourceException(S.tr('B 站解析失败：{e}', {'e': '$e'}));
     }
   }
 
@@ -87,8 +86,8 @@ class BilibiliResolver implements StreamResolver {
           title: view.title,
           pages: [view.pages.first],
           totalParts: view.pages.length,
-          fetch: (page) =>
-            api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
+          fetch: (page) => api.playStream(
+              page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
           explicitPart: true,
         );
         channels.addAll(first.channels);
@@ -98,11 +97,11 @@ class BilibiliResolver implements StreamResolver {
             title: view.title, bvid: targetBvid, page: view.pages.first));
       }
       for (final page in view.pages.skip(1)) {
-        channels.add(
-            biliPendingChannel(title: view.title, bvid: targetBvid, page: page));
+        channels.add(biliPendingChannel(
+            title: view.title, bvid: targetBvid, page: page));
       }
-      final note = S.tr('共 {total} 集，点选任意集解析播放',
-          {'total': '${view.pages.length}'});
+      final note =
+          S.tr('共 {total} 集，点选任意集解析播放', {'total': '${view.pages.length}'});
       final first = channels.first;
       channels[0] = StreamChannel(
         name: first.name,
@@ -124,14 +123,15 @@ class BilibiliResolver implements StreamResolver {
           diagnostics: firstPartDiagnostics);
     }
     // 多 P 部分成功：单集失败跳过并注明，不再一集失败
-    // 整单全灭；全部失败才抛错（转交解析服务）。
-    final selected = selectBiliPages(view.pages, explicitPart: biliExplicitPart(url));
+    // 整单全灭；全部失败才如实抛错。
+    final selected =
+        selectBiliPages(view.pages, explicitPart: biliExplicitPart(url));
     final result = await collectBiliPartChannels(
       title: view.title,
       pages: selected,
       totalParts: view.pages.length,
       fetch: (page) =>
-            api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
+          api.playStream(page.bvid.isEmpty ? targetBvid : page.bvid, page.cid),
       explicitPart: biliExplicitPart(url) != null,
     );
     return ResolvedStream(
@@ -198,8 +198,7 @@ List<StreamChannel> parseBiliLiveChannels(
     Map<String, dynamic> json, int roomId) {
   final code = json['code'] is num ? (json['code'] as num).toInt() : -1;
   if (code != 0) {
-    throw StreamSourceException(
-        S.tr('B 站直播接口返回错误（代码 {c}）。', {'c': '$code'}));
+    throw StreamSourceException(S.tr('B 站直播接口返回错误（代码 {c}）。', {'c': '$code'}));
   }
   final data = json['data'] is Map
       ? (json['data'] as Map).cast<String, dynamic>()
@@ -208,8 +207,7 @@ List<StreamChannel> parseBiliLiveChannels(
     throw StreamSourceException(S.tr('B 站直播接口返回了无法识别的数据，解析停止。'));
   }
   if (data['encrypted'] == true || data['is_locked'] == true) {
-    throw StreamSourceException(
-        S.tr('这个直播间已加密或被锁定，无法播放（不绕过权限）。'));
+    throw StreamSourceException(S.tr('这个直播间已加密或被锁定，无法播放（不绕过权限）。'));
   }
   final liveStatus =
       data['live_status'] is num ? (data['live_status'] as num).toInt() : 0;
@@ -222,7 +220,8 @@ List<StreamChannel> parseBiliLiveChannels(
   final playurl = playurlInfo?['playurl'] is Map
       ? (playurlInfo!['playurl'] as Map).cast<String, dynamic>()
       : null;
-  final streams = playurl?['stream'] is List ? playurl!['stream'] as List : const [];
+  final streams =
+      playurl?['stream'] is List ? playurl!['stream'] as List : const [];
   // (优先级, 地址)：HLS ts AVC < FLV AVC < HLS fmp4 < 其余
   final found = <(int, String)>[];
   for (final st in streams) {
@@ -237,7 +236,8 @@ List<StreamChannel> parseBiliLiveChannels(
         if (co is! Map) continue;
         final codec = co['codec_name']?.toString() ?? '';
         final base = co['base_url']?.toString() ?? '';
-        final infos = co['url_info'] is List ? co['url_info'] as List : const [];
+        final infos =
+            co['url_info'] is List ? co['url_info'] as List : const [];
         for (final info in infos) {
           if (info is! Map) continue;
           final host = info['host']?.toString() ?? '';
@@ -256,8 +256,7 @@ List<StreamChannel> parseBiliLiveChannels(
     }
   }
   if (found.isEmpty) {
-    throw StreamSourceException(
-        S.tr('这个直播间没有给出可播放的拉流地址，可能需要登录或属于付费内容。'));
+    throw StreamSourceException(S.tr('这个直播间没有给出可播放的拉流地址，可能需要登录或属于付费内容。'));
   }
   found.sort((a, b) => a.$1.compareTo(b.$1));
   final urls = <String>[];
@@ -285,10 +284,70 @@ class WbiSigner {
   WbiSigner._();
 
   static const List<int> _mixinTab = [
-    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5,
-    49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24,
-    55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63,
-    57, 62, 11, 36, 20, 34, 44, 52,
+    46,
+    47,
+    18,
+    2,
+    53,
+    8,
+    23,
+    32,
+    15,
+    50,
+    10,
+    31,
+    58,
+    3,
+    45,
+    35,
+    27,
+    43,
+    5,
+    49,
+    33,
+    9,
+    42,
+    19,
+    29,
+    28,
+    14,
+    39,
+    12,
+    38,
+    41,
+    13,
+    37,
+    48,
+    7,
+    16,
+    24,
+    55,
+    40,
+    61,
+    26,
+    17,
+    0,
+    1,
+    60,
+    51,
+    30,
+    4,
+    22,
+    25,
+    54,
+    21,
+    56,
+    59,
+    6,
+    63,
+    57,
+    62,
+    11,
+    36,
+    20,
+    34,
+    44,
+    52,
   ];
 
   /// 由 img_key + sub_key 按置换表生成 mixin key（取前 32 字符）。
@@ -380,8 +439,7 @@ BiliView parseBiliView(Map<String, dynamic> json) {
       cid: cid.toInt(),
       part: (m['part'] is String ? m['part'] as String : '').trim(),
       page: m['page'] is num ? (m['page'] as num).toInt() : pages.length + 1,
-      durationSec:
-          m['duration'] is num ? (m['duration'] as num).toInt() : 0,
+      durationSec: m['duration'] is num ? (m['duration'] as num).toInt() : 0,
     ));
   }
   // 合集（ugc_season）：每集是独立稿件，集名/cid/BV 在
@@ -624,8 +682,7 @@ Future<BiliChainProbeResult> probeBiliCandidateChain(
       unknown.add(candidates[i]);
     } else {
       diag.add(status == 0 ? '$host=unreachable' : '$host=$status');
-      (_biliCandidateReachable(status) ? reachable : failed)
-          .add(candidates[i]);
+      (_biliCandidateReachable(status) ? reachable : failed).add(candidates[i]);
     }
   }
   return BiliChainProbeResult(
@@ -750,16 +807,15 @@ Future<BiliMultiPartResult> collectBiliPartChannels({
       final i = nextIndex++;
       try {
         final remaining = deadline - DateTime.now().difference(startedAt);
-        streams[i] = await fetch(pages[i]).timeout(
-            remaining > Duration.zero ? remaining : Duration.zero);
+        streams[i] = await fetch(pages[i])
+            .timeout(remaining > Duration.zero ? remaining : Duration.zero);
       } catch (e) {
         errors[i] = e;
       }
     }
   }
 
-  await Future.wait(List.generate(
-      concurrency.clamp(1, 8), (_) => worker()));
+  await Future.wait(List.generate(concurrency.clamp(1, 8), (_) => worker()));
   final channels = <StreamChannel>[];
   final skipped = <String>[];
   final failures = <String>[];

@@ -59,7 +59,7 @@ class DouyinResolver implements StreamResolver {
   @override
   bool canHandle(String url) {
     // Android 走系统 WebView 桥，Windows 走 WebView2 隐藏加载；
-    // 其他平台交回解析服务/引导，不在这里认领后假装能解。
+    // 其他平台交回通用分享页解析/引导，不在这里认领后假装能解。
     if (!douyinResolverSupported(
         isAndroid: Platform.isAndroid, isWindows: Platform.isWindows)) {
       return false;
@@ -72,21 +72,13 @@ class DouyinResolver implements StreamResolver {
     await refreshEgressBeforeResolve();
     try {
       return await _resolveInApp(url);
-    } on _DouyinFailure catch (e) {
-      // 登录墙/验证码/已删除：后端同样解不了，不转交、不激怒风控；
-      // 其余失败（壳页/结构变化/加载失败）转交用户自己的解析服务。
-      if (e.kind == DouyinPageKind.loginWall ||
-          e.kind == DouyinPageKind.captcha ||
-          e.kind == DouyinPageKind.unavailable) {
-        rethrow;
-      }
-      return resolveViaBackendOrThrow(url.trim(), e);
-    } on StreamSourceException catch (e) {
-      return resolveViaBackendOrThrow(url.trim(), e);
+    } on StreamSourceException {
+      // 登录墙/验证码/已删除/壳页等一律如实报错，不转交
+      // 任何解析服务、不激怒风控。
+      rethrow;
     } catch (e) {
-      // 畸形页面数据/类型转换意外：转交后端，不裸奔（P1）
-      return resolveViaBackendOrThrow(
-          url.trim(), StreamSourceException(S.tr('抖音解析失败：{e}', {'e': '$e'})));
+      // 畸形页面数据/类型转换意外：包装成诚实错误，不裸奔（P1）
+      throw StreamSourceException(S.tr('抖音解析失败：{e}', {'e': '$e'}));
     }
   }
 
@@ -274,7 +266,7 @@ class DouyinResolver implements StreamResolver {
   }
 }
 
-/// 带页面分类的抖音失败（决定是否转交解析服务）。
+/// 带页面分类的抖音失败（决定报错文案）。
 class _DouyinFailure extends StreamSourceException {
   const _DouyinFailure(this.kind, super.message);
   final DouyinPageKind kind;
@@ -327,7 +319,7 @@ bool douyinResolverSupported(
 /// WebView2 运行时缺失的错误码判定（纯函数，可单测）。
 bool isWebView2MissingCode(String? code) => code == 'WEBVIEW2_MISSING';
 
-/// 是否抖音分享链接（不含 TikTok——TikTok 维持走解析服务，不扩大范围）。
+/// 是否抖音分享链接（不含 TikTok——TikTok 走通用分享页解析）。
 bool isDouyinShareUrl(String url) {
   final u = url.toLowerCase();
   return u.contains('v.douyin.com') ||

@@ -5,14 +5,13 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 import 'l10n.dart';
-import 'magnet_client.dart' show MagnetFile, MagnetTask;
+import 'magnet_models.dart' show MagnetFile, MagnetTask;
 
 /// 内置磁力引擎（libtorrent，BSD）的 Dart FFI 桥。
 ///
 /// 零配置：引擎随包内置（Android arm64 / Windows x64 各一份精简
 /// 原生库，见 native/sb_torrent），粘贴磁力即下、边下边播，
-/// 不需要用户自建服务器。旧的网关+qBittorrent 路线降级为可选
-/// 高级项（magnet_client.dart），默认不暴露。
+/// 不需要用户自建服务器（网关+qBittorrent 路线已撤除）。
 ///
 /// 本包未内置引擎时（本地开发构建/不支持的平台）[available] 为
 /// false，UI 如实提示，不崩溃、不假装可用。
@@ -41,7 +40,7 @@ abstract class TorrentEngine {
   void saveResumeAll();
 }
 
-/// 桥 JSON → MagnetTask（与网关版共用模型，state 词表已对齐：
+/// 桥 JSON → MagnetTask（state 词表已对齐：
 /// meta/downloading/seeding/paused/checking/error/finished 在
 /// magnet_page 的 _stateLabel 里都有对应文案）。
 MagnetTask torrentTaskFromJson(Map<String, dynamic> j) => MagnetTask(
@@ -78,7 +77,9 @@ List<MagnetTask> parseTorrentListJson(String json) {
 
 ({bool ready, List<MagnetFile> files}) parseTorrentFilesJson(String json) {
   final obj = jsonDecode(json);
-  if (obj is! Map<String, dynamic>) return (ready: false, files: const <MagnetFile>[]);
+  if (obj is! Map<String, dynamic>) {
+    return (ready: false, files: const <MagnetFile>[]);
+  }
   return (
     ready: obj['ready'] == true,
     files: ((obj['files'] as List?) ?? const [])
@@ -162,8 +163,8 @@ class FfiTorrentEngine implements TorrentEngine {
       try {
         final lib = DynamicLibrary.open(name);
         // 探活符号，防加载到同名无关库。
-        final version = lib
-            .lookupFunction<_SbVersionNative, _SbVersion>('sb_version')();
+        final version =
+            lib.lookupFunction<_SbVersionNative, _SbVersion>('sb_version')();
         if (!version.toDartString().startsWith('sb_torrent')) {
           lastError = 'unexpected library';
           continue;
@@ -187,8 +188,8 @@ class FfiTorrentEngine implements TorrentEngine {
     _listJson = lib.lookupFunction<_SbJsonNative, _SbJson>('sb_list_json');
     _filesJson =
         lib.lookupFunction<_SbJsonIdNative, _SbJsonId>('sb_files_json');
-    _setPrio =
-        lib.lookupFunction<_SbSetPrioNative, _SbSetPrio>('sb_set_file_priorities');
+    _setPrio = lib
+        .lookupFunction<_SbSetPrioNative, _SbSetPrio>('sb_set_file_priorities');
     _pause = lib.lookupFunction<_SbIntNative, _SbInt>('sb_pause');
     _resume = lib.lookupFunction<_SbIntNative, _SbInt>('sb_resume');
     _remove = lib.lookupFunction<_SbRemoveNative, _SbRemove>('sb_remove');
@@ -219,8 +220,7 @@ class FfiTorrentEngine implements TorrentEngine {
     try {
       final rc = _init(a, b);
       if (rc != 0) {
-        _unavailableReason =
-            S.tr('磁力引擎启动失败（代码 {c}），其余功能不受影响。', {'c': '$rc'});
+        _unavailableReason = S.tr('磁力引擎启动失败（代码 {c}），其余功能不受影响。', {'c': '$rc'});
         _lib = null;
         return;
       }

@@ -35,7 +35,6 @@ dependencies:
   # 播放器手势：左侧上下滑调亮度
   screen_brightness: ^2.1.7
   url_launcher: ^6.3.3
-  share_plus: ^13.3.1
   # Windows 端抖音解析：WebView2 隐藏加载分享页（仅 Windows 平台实现）
   webview_windows: ^0.4.0
   # 无人推流播单：选本地视频文件（Android/Windows）

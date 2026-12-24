@@ -1,6 +1,6 @@
 # ScreenBridge 隐私政策
 
-更新日期：2026-12-10
+更新日期：2026-12-25
 
 ScreenBridge（以下简称"本应用"）是一款把安卓电视 / 投影画面捕获到手机、
 平板或电脑上的工具。本政策说明本应用处理哪些信息、如何处理。先说结论：
@@ -14,8 +14,7 @@ ScreenBridge（以下简称"本应用"）是一款把安卓电视 / 投影画面
 
 - 你捕获的截图、录像，以及解析后下载的文件（保存在系统相册或你
   自选的文件夹中）；
-- 你的设置与偏好：语言、水印设置、昵称与签名、频道收藏、地址历史、
-  你配置的解析后端地址；
+- 你的设置与偏好：语言、水印设置、昵称与签名、频道收藏、地址历史；
 - 授权状态（激活成功后保存在本机的凭证）。
 
 卸载应用即一并删除。
@@ -31,14 +30,9 @@ ScreenBridge（以下简称"本应用"）是一款把安卓电视 / 投影画面
 3. **检查更新**：向 GitHub 读取最新版本信息；你确认更新后下载安装
    包，并在安装前校验其 SHA-256 哈希。
 4. **源流解析**：
-   - B 站、YouTube 的公开视频由本应用在你的设备上直接向平台请求
-     解析，链接不经过任何中间服务器；
-   - 其他平台与网盘链接，只有在你**自行配置了自建解析后端**时，
-     才会发送到**你配置的那个地址**（你自己电脑 / NAS 上的服务）；
-     未配置时不会发送给任何人；
+   - 全部平台链接都由本应用在你的设备上直接向平台请求解析，
+     链接不经过任何中间服务器，也不发往任何解析服务；
    - 你输入的播放列表（M3U 等）地址由你的设备直接访问。
-5. **Star 计数**：设置页会向 GitHub 读取本仓库的公开 Star 数，
-   仅用于决定是否显示推广入口，不发送你的个人信息。
 
 ## 三、权限说明
 
@@ -52,7 +46,7 @@ ScreenBridge（以下简称"本应用"）是一款把安卓电视 / 投影画面
 ## 四、第三方服务
 
 本应用会与以下第三方服务发生上述有限通信，它们对数据的处理适用
-各自的隐私政策：GitHub（版本信息与 Star 数）、Gumroad（授权核验，
+各自的隐私政策：GitHub（版本信息）、Gumroad（授权核验，
 仅限 Gumroad 渠道购买的授权码）、Cloudflare（激活服务器的运行
 平台）。本应用不向任何第三方出售或共享你的个人信息——因为我们
 根本不持有。
@@ -73,7 +67,7 @@ https://github.com/purecafe2020/screenbridge
 
 ## Privacy Policy (English summary)
 
-Effective: 2026-12-10
+Effective: 2026-12-25
 
 ScreenBridge has **no accounts, no ads, and no analytics or tracking
 SDKs**. It does not collect or upload your captures, recordings, or
@@ -88,9 +82,9 @@ are sent to the activation server to verify it and enforce the
 official API); (3) update checks against GitHub, with SHA-256
 verification before install; (4) stream parsing — Bilibili and YouTube
 public videos are resolved on-device directly with the platforms,
-other links are sent only to a self-hosted backend **you** configure
-(never to us), and playlists are fetched by your device directly;
-(5) reading the repo's public GitHub star count.
+all links are resolved on-device directly with the platforms and are
+never sent to any parser service, and playlists are fetched by your
+device directly.
 
 Contact: admin@lnjianlong.com ·
 https://github.com/purecafe2020/screenbridge

@@ -24,7 +24,7 @@ import 'app_data.dart';
 /// 这里只存每平台一个布尔标记（用户确认登录完成），
 /// 不存账号、密码或任何 Cookie。
 
-/// Google 登录不可用提示（平台登录与取 Cookie 共用）：
+/// Google 登录不可用提示（地区平台登录用）：
 /// Google 判定嵌入式 WebView 不安全并拦截登录，换 UA
 /// 无效；平台自有账号（邮箱/手机号/ID）不受此限。
 const googleLoginWarning =
@@ -168,8 +168,7 @@ class PlatformLoginState {
     return map;
   }
 
-  static Future<bool> isLoggedIn(String id) async =>
-      (await all())[id] ?? false;
+  static Future<bool> isLoggedIn(String id) async => (await all())[id] ?? false;
 
   static Future<void> setLoggedIn(String id, bool value) async {
     final map = Map<String, bool>.of(await all());

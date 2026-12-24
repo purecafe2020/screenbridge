@@ -18,12 +18,11 @@ import '../core/hls_playlist.dart';
 import '../core/hls_recorder.dart';
 import '../core/license.dart';
 import '../core/live_clip.dart';
-import '../core/magnet_client.dart' show extractMagnetLink;
+import '../core/magnet_models.dart' show extractMagnetLink;
 import '../core/merged_playback.dart';
 import '../core/media_cache.dart';
 import '../core/obs_relay.dart';
 import '../core/media_save.dart';
-import '../core/parse_backend.dart';
 import '../core/parse_diagnostics.dart';
 import '../core/channel_health.dart';
 import '../core/playback_probe.dart';
@@ -106,15 +105,22 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   Future<void> _checkChannelHealth() async {
     if (_healthChecking || _channels.isEmpty) return;
-    setState(() { _healthChecking = true; _status = S.tr('正在检查频道健康…'); });
+    setState(() {
+      _healthChecking = true;
+      _status = S.tr('正在检查频道健康…');
+    });
     try {
       final results = await ChannelHealthChecker()
           .checkAll(_channels.where((c) => !c.isPending).toList());
       if (!mounted) return;
       setState(() {
-        for (final r in results) { _health[r.url] = r.status; }
-        final dead = results.where((r) => r.status == ChannelHealthStatus.dead).length;
-        final slow = results.where((r) => r.status == ChannelHealthStatus.slow).length;
+        for (final r in results) {
+          _health[r.url] = r.status;
+        }
+        final dead =
+            results.where((r) => r.status == ChannelHealthStatus.dead).length;
+        final slow =
+            results.where((r) => r.status == ChannelHealthStatus.slow).length;
         _status = S.tr('健康检查完成：{n} 个频道，失效 {d}，慢 {s}',
             {'n': '${results.length}', 'd': '$dead', 's': '$slow'});
       });
@@ -122,6 +128,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (mounted) setState(() => _healthChecking = false);
     }
   }
+
   bool _parsing = false;
   bool _playing = false; // 已打开频道、有画面可截图
   bool _isPlaying = false; // 播放器当前是否在播放（决定播放/暂停图标）
@@ -165,9 +172,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   bool _tlsRetryTried = false;
   bool _audioVariantTried = false;
   // 声音备选链各一级只试一次：备选地址（另一声音格式/合成流）
-  // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实报错。
+  // → 换 Innertube 客户端重解析 → 本地合并 → 如实报错。
   bool _audioAltClientTried = false;
-  bool _audioBackendTried = false;
   bool _mergeTried = false;
   // 声音警告常驻状态区：位置推进改写「正在播放」时也要带上，
   // 不能警告一闪而过又变回静默无声。
@@ -190,7 +196,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   // 状态区阶梯引导：解析 → 连接 → 缓冲 → 播放（失败如实终态）
   PlaybackStage _stage = PlaybackStage.idle;
   // 播放看门狗：open 后 10 秒位置没推进（黑屏一直缓冲）就
-  // 自动降级回退（限高重解析 → 解析服务 → 如实报错），
+  // 自动降级回退（限高重解析 → 如实报错），
   // 绝不无限转圈。状态栏在真正出画前只说「缓冲中」。
   Timer? _watchdogTimer;
   PlaybackFallbackStage _fallbackStage = PlaybackFallbackStage.primary;
@@ -356,9 +362,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           final name = _selected?.name ?? '';
           setState(() {
             _stage = PlaybackStage.playing;
-            _status = S.tr(
-                '正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像',
-                {'name': name});
+            _status =
+                S.tr('正在播放「{name}」— 点画面出控制层，可全屏 / 截图 / 录像', {'name': name});
           });
         }
       }
@@ -412,8 +417,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _overrunNoted = true;
         _diag.log('position-overrun', 'pos=$pos dur=$_duration');
         if (mounted) {
-          setState(() => _status =
-              '$_status ${S.tr('播放进度已超过标注时长，流可能不完整。')}');
+          setState(() => _status = '$_status ${S.tr('播放进度已超过标注时长，流可能不完整。')}');
         }
       }
       if (!mounted) return;
@@ -432,8 +436,16 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _position = pos;
       }
     }));
-    _subs.add(p.widthStream.listen((w) { if (mounted && identical(_player, p) && w != _videoWidth) setState(() => _videoWidth = w); }));
-    _subs.add(p.heightStream.listen((h) { if (mounted && identical(_player, p) && h != _videoHeight) setState(() => _videoHeight = h); }));
+    _subs.add(p.widthStream.listen((w) {
+      if (mounted && identical(_player, p) && w != _videoWidth) {
+        setState(() => _videoWidth = w);
+      }
+    }));
+    _subs.add(p.heightStream.listen((h) {
+      if (mounted && identical(_player, p) && h != _videoHeight) {
+        setState(() => _videoHeight = h);
+      }
+    }));
     _subs.add(p.durationStream.listen((dur) {
       if (!identical(_player, p)) return;
       if (dur > Duration.zero) _playbackStarted = true;
@@ -454,17 +466,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           unawaited(_tryFallbackChannel(channel,
               status: S.tr('当前流疑似只有预览片段（{a}，目标约 {e}），正在改播备选地址…', {
                 'a': formatPlaybackTime(dur),
-                'e': formatPlaybackTime(
-                    Duration(seconds: channel.durationSec)),
+                'e': formatPlaybackTime(Duration(seconds: channel.durationSec)),
               })));
         } else {
-          _audioWarning = S.tr(
-              '当前流可能只是预览片段（可播 {a}，目标约 {e}），完整内容可能需要登录或换一条链接。',
-              {
-                'a': formatPlaybackTime(dur),
-                'e': formatPlaybackTime(
-                    Duration(seconds: channel.durationSec)),
-              });
+          _audioWarning =
+              S.tr('当前流可能只是预览片段（可播 {a}，目标约 {e}），完整内容可能需要登录或换一条链接。', {
+            'a': formatPlaybackTime(dur),
+            'e': formatPlaybackTime(Duration(seconds: channel.durationSec)),
+          });
           setState(() => _status = '$_status $_audioWarning');
         }
       }
@@ -659,11 +668,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       ];
 
   List<Widget> _guidePlatform() => [
-        Text(S.tr('自建后端（一劳永逸，推荐）'),
+        Text(S.tr('平台分享链接（App 内解析）'),
             style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         Text(S.tr(
-            '在自己的电脑/NAS 上跑项目自带的解析后端（设置 → 解析服务 →「如何自建解析后端？」有最短步骤），抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接贴进来就能直接播。')),
+            '抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接直接贴进来，App 内解析播放，不用配置任何服务；需要登录的内容如实提示。')),
         const SizedBox(height: 10),
         Text(S.tr('Vimeo（付费账号）'),
             style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -687,8 +696,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         const SizedBox(height: 10),
         Text(S.tr('只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。')),
         const SizedBox(height: 10),
-        Text(S.tr(
-            '优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）；仍不行且配置了自建解析服务时自动转交处理。')),
+        Text(S.tr('优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）。')),
         const SizedBox(height: 10),
         Text(S.tr('只播你有权保存的内容。'), style: const TextStyle(fontSize: 12)),
       ];
@@ -833,8 +841,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           resolved = fresh ?? const ResolvedStream(channels: []);
         }
       }
-      _diag.log('parse', 'channels=${resolved.channels.length} '
-          'groups=${resolved.channels.map((c) => c.group).toSet().join(",")}');
+      _diag.log(
+          'parse',
+          'channels=${resolved.channels.length} '
+              'groups=${resolved.channels.map((c) => c.group).toSet().join(",")}');
       if (resolved.diagnostics.isNotEmpty) {
         _diag.log('parse-diagnostics', resolved.diagnostics);
       }
@@ -947,8 +957,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   Future<void> _openRecentEntryOnce(PlayHistoryEntry e, int gen) async {
     bool stale() => gen != _recentGen || !mounted;
     // 已缓存离线文件优先：断网也能播，不走重解析。
-    final cachedPath = await MediaCache.localPathFor(cacheKeyFor(
-        sourceUrl: e.sourceUrl, name: e.name, url: e.url));
+    final cachedPath = await MediaCache.localPathFor(
+        cacheKeyFor(sourceUrl: e.sourceUrl, name: e.name, url: e.url));
     if (stale()) return;
     if (cachedPath != null) {
       _diag.log('recent-restore', 'offline-cache name=${e.name}');
@@ -979,12 +989,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               final idx = fresh.indexOf(target);
               _page = idx < 0 ? 0 : idx ~/ _pageSize;
             });
-            _diag.log('recent-restore',
+            _diag.log(
+                'recent-restore',
                 'channels=${fresh.length} source=true reResolved=true '
-                'resume=${e.positionSec}s name=${e.name}');
+                    'resume=${e.positionSec}s name=${e.name}');
             await _selectChannel(target,
-                startPosition:
-                    e.positionSec > 0 ? Duration(seconds: e.positionSec) : null);
+                startPosition: e.positionSec > 0
+                    ? Duration(seconds: e.positionSec)
+                    : null);
             return;
           }
           _diag.log('recent-re-resolve-unmatched', 'name=${e.name}');
@@ -1012,19 +1024,19 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     final matched = matchRestoredChannel(restored, e.url, e.name);
     // 快照里找不到原集（url+name 都对不上）就播条目本身，
     // 不播快照第一条冒充。
-    final target = (matched != null &&
-            (matched.url == e.url || matched.name == e.name))
-        ? matched
-        : StreamChannel(
-            name: e.name,
-            url: e.url,
-            logo: e.logo,
-            headers: e.headers,
-            audioUrl: e.audioUrl,
-            audioHeaders: e.audioHeaders,
-            fallbackUrl: e.fallbackUrl,
-            durationSec: e.durationSec,
-          );
+    final target =
+        (matched != null && (matched.url == e.url || matched.name == e.name))
+            ? matched
+            : StreamChannel(
+                name: e.name,
+                url: e.url,
+                logo: e.logo,
+                headers: e.headers,
+                audioUrl: e.audioUrl,
+                audioHeaders: e.audioHeaders,
+                fallbackUrl: e.fallbackUrl,
+                durationSec: e.durationSec,
+              );
     setState(() {
       _channels = restored;
       _currentSourceUrl = e.sourceUrl;
@@ -1032,9 +1044,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       final idx = restored.indexOf(target);
       _page = idx < 0 ? 0 : idx ~/ _pageSize;
     });
-    _diag.log('recent-restore',
+    _diag.log(
+        'recent-restore',
         'channels=${restored.length} source=${e.sourceUrl.isNotEmpty} '
-        'resume=${e.positionSec}s name=${e.name}');
+            'resume=${e.positionSec}s name=${e.name}');
     await _selectChannel(target,
         startPosition:
             e.positionSec > 0 ? Duration(seconds: e.positionSec) : null);
@@ -1055,8 +1068,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     try {
       final resolver = StreamResolvers.detect(c.pendingSourceUrl);
       if (resolver == null) throw StateError('no resolver');
-      final resolved = await ResolvedStreamCache.instance
-          .dedupe(c.pendingSourceUrl, () => resolver.resolve(c.pendingSourceUrl));
+      final resolved = await ResolvedStreamCache.instance.dedupe(
+          c.pendingSourceUrl, () => resolver.resolve(c.pendingSourceUrl));
       if (!mounted) return;
       if (resolved.channels.isEmpty) {
         setState(() => _status = S.tr('这一集没有解析到可播放地址，可稍后重试'));
@@ -1144,8 +1157,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     // 状态条随下面的 setState 刷新频道名，不弹 toast 打扰。
     final obs = _obsRelay;
     if (obs != null && url.isNotEmpty && url != obs.sourceUrl) {
-      obs.swapSource(
-          sourceUrl: url, headers: c.headers, sourceName: c.name);
+      obs.swapSource(sourceUrl: url, headers: c.headers, sourceName: c.name);
     }
     setState(() {
       _selected = c;
@@ -1184,7 +1196,6 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _tlsRetryTried = false;
         _audioVariantTried = false;
         _audioAltClientTried = false;
-        _audioBackendTried = false;
         _mergeTried = false;
         _variantsTried.clear();
         _repairTried.clear();
@@ -1196,10 +1207,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _armWatchdog();
     final attemptWatch = Stopwatch()..start();
     _attemptInFlightGen = gen;
-    _diag.log('play-attempt',
+    _diag.log(
+        'play-attempt',
         'gen=$gen name=${c.name} form=${c.audioUrl.isEmpty ? 'single' : 'pair'} '
-        'stage=${stage ?? _fallbackStage} variant=$variant tlsVerify=$tlsVerify '
-        'fallback=${c.fallbackUrl.isEmpty ? 'none' : (c.fallbackAudioUrl.isEmpty ? 'single' : 'pair')}');
+            'stage=${stage ?? _fallbackStage} variant=$variant tlsVerify=$tlsVerify '
+            'fallback=${c.fallbackUrl.isEmpty ? 'none' : (c.fallbackAudioUrl.isEmpty ? 'single' : 'pair')}');
     try {
       // HLS 独立音轨（X/YouTube 清单声音不在视频变体里）：
       // 显式选画面变体 + 把声音播单作外挂音轨同播，不靠 mpv
@@ -1216,8 +1228,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         final probe =
             await probeSeparateAudioSelection(url, headers: c.headers);
         if (stale()) return;
-        _diag.log('separate-audio-probe',
-            'stage=${probe.stage} ${probe.diagnostic}');
+        _diag.log(
+            'separate-audio-probe', 'stage=${probe.stage} ${probe.diagnostic}');
         final selection = probe.selection;
         if (probe.stage == SeparateAudioProbeStage.separateAudio &&
             selection != null) {
@@ -1233,8 +1245,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 status: S.tr('{d}，正在改播备选地址…', {'d': audioDiagnostic}));
             return;
           }
-          _audioWarning = S.tr('{d}。若现在没有声音，请重新解析这条链接，或配置自建解析服务后自动转交处理。',
-              {'d': audioDiagnostic});
+          _audioWarning =
+              S.tr('{d}。若现在没有声音，请重新解析这条链接。', {'d': audioDiagnostic});
         }
       }
       // 备选声音格式（同画面另一声音地址）供合并层换格式重试。
@@ -1254,8 +1266,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 播放探针：首字节分类喂选项（清单强制 demuxer、
       // MP4 明确不强制、HTML 错误页如实警告），探针失败
       // 不拖垮播放。本地合并产物/本机代理不探。
-      var overrides = _repairOverrides.merge(PlaybackOptionOverrides(
-          hwdecOff: _hwdecOffUser ? true : null));
+      var overrides = _repairOverrides.merge(
+          PlaybackOptionOverrides(hwdecOff: _hwdecOffUser ? true : null));
       if (shouldProbePlaybackUrl(playUrl)) {
         // 直播选档与播放探针并行（两者都拉 master，串行
         // 白等一轮往返，真机起播 6.6s 偏慢 2026-12-16）。
@@ -1286,9 +1298,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           if (liveFuture != null) {
             final live = await liveFuture;
             if (stale()) return;
-            _diag.log('live-variant',
+            _diag.log(
+                'live-variant',
                 'gen=$gen elapsedMs=${attemptWatch.elapsedMilliseconds} ${live.diagnostic} '
-                'buffer=${liveBufferTargetSecs}s fill=${liveBufferFillSecs}s');
+                    'buffer=${liveBufferTargetSecs}s fill=${liveBufferFillSecs}s');
             final sel = live.selection;
             if (sel != null) {
               playUrl = sel.videoUrl;
@@ -1322,35 +1335,37 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 先记诊断再判 stale：被看门狗/切台抢先的尝试也必须
       // 留下形态/耗时/audioOk，不能静默消失（真机降级
       // 360p 时 1080 尝试在诊断里毫无痕迹）。
-      _diag.log('player-open',
+      _diag.log(
+          'player-open',
           'gen=$gen name=${c.name} elapsedMs=${attemptWatch.elapsedMilliseconds} '
-          'variant=${player.lastVariant} proxy=${player.lastProxyDescription} '
-          'headers=${player.lastHeaderNames} '
-          'audioPreset=${player.lastAudioPresetDiagnostic} '
-          'audioAttach=${player.lastAudioAttachDiagnostic} '
-          'audioIdentity=${player.lastAudioIdentityDiagnostic} audioOk=$audioOk '
-          'rangeProxy=${player.lastRangeProxyUsed} '
-          'stale=${stale()}');
+              'variant=${player.lastVariant} proxy=${player.lastProxyDescription} '
+              'headers=${player.lastHeaderNames} '
+              'audioPreset=${player.lastAudioPresetDiagnostic} '
+              'audioAttach=${player.lastAudioAttachDiagnostic} '
+              'audioIdentity=${player.lastAudioIdentityDiagnostic} audioOk=$audioOk '
+              'rangeProxy=${player.lastRangeProxyUsed} '
+              'stale=${stale()}');
       if (stale()) return;
       // 音轨挂载失败备选链（绝不静默无声）：直连重试（代理
       // 出口被拒时）→ 备选地址（另一声音格式/带声音合成流）
-      // → 换 Innertube 客户端重解析 → 转交解析服务 → 如实
-      // 报错带阶段诊断。每一级只试一次。
+      // → 换 Innertube 客户端重解析 → 本地合并 → 如实报错
+      // 带阶段诊断。每一级只试一次。
       final attachDiagnostic = player.lastAudioAttachDiagnostic;
       final failureDetail = [
         if (audioDiagnostic.isNotEmpty) audioDiagnostic,
         if (mergeDiagnostic.isNotEmpty) mergeDiagnostic,
         if (attachDiagnostic.isNotEmpty) attachDiagnostic,
       ].join('；');
-      // 直播外挂音轨失败不入点播备选链（换客户端/下载合并/
-      // 后端都会打断正在播的直播画面）：如实提示无声，
+      // 直播外挂音轨失败不入点播备选链（换客户端/下载合并
+      // 都会打断正在播的直播画面）：如实提示无声，
       // 出画失败归看门狗重解析。
       if (!audioOk && playAudioUrl.isNotEmpty && !c.effectiveIsLive) {
         if (variant == PlaybackVariant.normal &&
             player.lastProxyUsed &&
             !_audioVariantTried) {
           _audioVariantTried = true;
-          _diag.log('audio-fallback', 'gen=$gen step=noProxy detail=$failureDetail');
+          _diag.log(
+              'audio-fallback', 'gen=$gen step=noProxy detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.connecting;
             _status = S.tr('声音轨加载失败，正在改走直连重试…');
@@ -1394,7 +1409,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               return;
             }
           } catch (_) {
-            // 换客户端也拿不到：落到解析服务/如实报错
+            // 换客户端也拿不到：落到本地合并/如实报错
           } finally {
             _recovering = false;
           }
@@ -1404,7 +1419,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           // 双轨流式挂载失败兜底：下载双轨本地合并再播
           // （高清有声，不降清）；失败带诊断落到下一级。
           _mergeTried = true;
-          _diag.log('audio-fallback', 'gen=$gen step=merge detail=$failureDetail');
+          _diag.log(
+              'audio-fallback', 'gen=$gen step=merge detail=$failureDetail');
           setState(() {
             _stage = PlaybackStage.buffering;
             _status = S.tr('双轨声音加载失败，正在下载合并后播放…');
@@ -1413,38 +1429,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               alternateAudioUrl: alternateAudioUrl);
           if (stale()) return;
           if (merged.path != null) {
-            await _selectChannel(
-                c.copyWith(url: merged.path!, audioUrl: ''),
+            await _selectChannel(c.copyWith(url: merged.path!, audioUrl: ''),
                 keepRecovery: true);
             return;
           }
           mergeDiagnostic = merged.diagnostic;
-        }
-        if (!_audioBackendTried &&
-            ParseBackend.configured &&
-            source.startsWith('http')) {
-          _audioBackendTried = true;
-          _diag.log('audio-fallback', 'gen=$gen step=backend detail=$failureDetail');
-          setState(() {
-            _stage = PlaybackStage.connecting;
-            _status = S.tr('声音轨加载失败（{d}），正在转交解析服务重试…', {'d': failureDetail});
-          });
-          _recovering = true;
-          try {
-            final resolved = await const RemoteParserResolver().resolve(source);
-            if (stale()) return;
-            if (resolved.channels.isNotEmpty) {
-              setState(() => _channels = resolved.channels);
-              _fallbackTried = false;
-              await _selectChannel(resolved.channels.first, keepRecovery: true);
-              return;
-            }
-          } catch (_) {
-            // 解析服务也失败：落到如实报错
-          } finally {
-            _recovering = false;
-          }
-          if (!mounted) return;
         }
       }
       // 声音最终状态如实呈现并常驻：合并失败但外挂挂载成功
@@ -1452,11 +1441,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       if (!audioOk && playAudioUrl.isNotEmpty) {
         _diag.log('audio-terminal-failure', failureDetail);
         _audioWarning = S.tr(
-            '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端{backend}；'
-            '请重新解析这条链接，或配置自建解析服务后自动转交处理。',
+            '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端；'
+            '请重新解析这条链接。',
             {
               'd': failureDetail.isEmpty ? S.tr('声音轨加载失败') : failureDetail,
-              'backend': ParseBackend.configured ? S.tr('/解析服务') : '',
             });
       } else if (mergeDiagnostic.isNotEmpty) {
         _audioWarning = S.tr('（{d}，已改用外挂声音轨播放）', {'d': mergeDiagnostic});
@@ -1585,7 +1573,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
 
   /// 播放看门狗：open 后每秒检查位置是否推进；10 秒没推进
   /// （黑屏一直缓冲）按阶段自动回退：限高重解析（YouTube）
-  /// → 转交解析服务 → 如实报错停转圈。
+  /// → 如实报错停转圈。
   void _armWatchdog() {
     _watchdogTimer?.cancel();
     _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -1611,21 +1599,21 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         positionAdvanced: _positionAdvanced,
         canLowerQuality: !(_selected?.effectiveIsLive ?? false) &&
             const YoutubeResolver().canHandle(source),
-        backendConfigured: ParseBackend.configured,
         bufferingProgress: grew,
         openInFlight: _attemptInFlightGen != null,
         isLive: _selected?.effectiveIsLive ?? false,
-        liveReResolveAvailable: !_liveReResolveTried &&
-            source.startsWith('http'),
+        liveReResolveAvailable:
+            !_liveReResolveTried && source.startsWith('http'),
         buffered: _buffered,
         bufferingPct: _bufferingPct,
       );
       if (next == null) return;
-      _diag.log('watchdog-fallback',
+      _diag.log(
+          'watchdog-fallback',
           'from=$_fallbackStage to=$next '
-          'elapsedMs=${DateTime.now().difference(started).inMilliseconds} '
-          'buffered=$_buffered pct=$_bufferingPct '
-          'channel=${_selected?.name ?? '-'}');
+              'elapsedMs=${DateTime.now().difference(started).inMilliseconds} '
+              'buffered=$_buffered pct=$_bufferingPct '
+              'channel=${_selected?.name ?? '-'}');
       _watchdogTimer?.cancel();
       unawaited(_runWatchdogFallback(next, source));
     });
@@ -1638,16 +1626,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _recovering = true;
     try {
       if (stage == PlaybackFallbackStage.liveReResolve) {
-        // 直播旧清单超时不出画：先重解析拿新清单（后端
-        // 转交排后面）。_reResolveLiveOnce 自管 _recovering。
+        // 直播旧清单超时不出画：先重解析拿新清单。
+        // _reResolveLiveOnce 自管 _recovering。
         _fallbackStage = stage;
         _recovering = false;
         if (await _reResolveLiveOnce()) return;
         if (!mounted) return;
         await _runWatchdogFallback(
-          ParseBackend.configured
-              ? PlaybackFallbackStage.backend
-              : PlaybackFallbackStage.giveUp,
+          PlaybackFallbackStage.giveUp,
           source,
         );
         return;
@@ -1662,9 +1648,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               await const YoutubeResolver().resolveCapped(source, 480);
           if (!mounted) return;
           if (resolved.channels.isNotEmpty) {
-            _diag.log('watchdog-lower-quality',
+            _diag.log(
+                'watchdog-lower-quality',
                 'capped=480 channel=${resolved.channels.first.name} '
-                'form=${resolved.channels.first.audioUrl.isEmpty ? 'single' : 'pair'}');
+                    'form=${resolved.channels.first.audioUrl.isEmpty ? 'single' : 'pair'}');
             setState(() => _channels = resolved.channels);
             await _selectChannel(resolved.channels.first,
                 keepRecovery: true, stage: stage);
@@ -1673,52 +1660,15 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           _diag.log('watchdog-lower-quality', 'capped=480 channels=0');
         } catch (e) {
           _diag.log('watchdog-lower-quality', 'capped=480 failed: $e');
-          // 限高也拿不到：落到下一级（解析服务/如实报错）
+          // 限高也拿不到：如实报错
         }
         if (!mounted) return;
         _fallbackStage = stage;
         _recovering = false;
         await _runWatchdogFallback(
-          ParseBackend.configured
-              ? PlaybackFallbackStage.backend
-              : PlaybackFallbackStage.giveUp,
+          PlaybackFallbackStage.giveUp,
           source,
         );
-        return;
-      }
-      if (stage == PlaybackFallbackStage.backend) {
-        setState(() {
-          _stage = PlaybackStage.connecting;
-          _status = S.tr('App 内流一直缓冲不出画，正在转交解析服务重试…');
-        });
-        try {
-          final resolved = await ResolvedStreamCache.instance.dedupe(
-              source, () => const RemoteParserResolver().resolve(source));
-          if (!mounted) return;
-          if (resolved.channels.isNotEmpty) {
-            // 恢复路径的成功也要入缓存，否则下次又从零撞运气
-            unawaited(ResolvedStreamCache.instance.put(
-                source,
-                CachedResolvedStream(
-                    channels: resolved.channels,
-                    sourceUrl: resolved.sourceUrl,
-                    diagnostics: resolved.diagnostics)));
-            _diag.log('watchdog-backend',
-                'channel=${resolved.channels.first.name}');
-            setState(() => _channels = resolved.channels);
-            await _selectChannel(resolved.channels.first,
-                keepRecovery: true, stage: stage);
-            return;
-          }
-          _diag.log('watchdog-backend', 'channels=0');
-        } catch (e) {
-          _diag.log('watchdog-backend', 'failed: $e');
-          // 解析服务也失败：落到如实报错
-        }
-        if (!mounted) return;
-        _fallbackStage = stage;
-        _recovering = false;
-        await _runWatchdogFallback(PlaybackFallbackStage.giveUp, source);
         return;
       }
       // 看门狗阶段日志里有 403：先换请求形态重试，不直接放弃
@@ -1788,8 +1738,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _stage = PlaybackStage.failed;
         _status = S.tr(
             '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。'
-            '多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；'
-            '配置自建解析服务后可自动转交处理。',
+            '多为网络到播放服务器太慢或地址被限速，换网络或稍后重试。',
             {
               'type': channel?.hasSeparateAudio == true
                   ? S.tr('合流频道')
@@ -1799,7 +1748,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               'host': host,
               'stages': _fallbackStage == PlaybackFallbackStage.primary
                   ? S.tr('原始流')
-                  : S.tr('低清晰度/解析服务回退'),
+                  : S.tr('低清晰度回退'),
             });
         final logPart =
             logDiag.isEmpty ? '' : ' ${S.tr('播放器日志：{log}', {'log': logDiag})}';
@@ -1837,8 +1786,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         await res.stream
             .take(1)
             .timeout(const Duration(seconds: 2), onTimeout: (sink) {
-          sink.close();
-        }).drain<void>()
+              sink.close();
+            })
+            .drain<void>()
             .catchError((_) {});
         return 'HTTP ${res.statusCode}';
       } catch (e) {
@@ -1932,10 +1882,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             .reversed
             .map(redactUrlsInLog)
             .join(' | ');
-        _diag.log('audio-decode-error-context',
+        _diag.log(
+            'audio-decode-error-context',
             'channel=${channel.name} form=${channel.audioUrl.isEmpty ? 'single' : 'pair'} '
-            'pos=$_position dur=$_duration buffered=$_buffered '
-            'pct=$_bufferingPct mpvLog=$tail');
+                'pos=$_position dur=$_duration buffered=$_buffered '
+                'pct=$_bufferingPct mpvLog=$tail');
       }
       // 外挂音轨类错误不覆盖正在播放状态（画面在播是事实，
       // 声音问题走 _audioWarning 呈现）；其余错误先报横幅，
@@ -1999,8 +1950,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         playbackStarted: _playbackStarted,
         streamDead: isStreamDeadError(error));
     if (livePending != LivePendingErrorAction.notLive) {
-      _diag.log('player-error-live-pending',
-          'action=$livePending error=$error');
+      _diag.log(
+          'player-error-live-pending', 'action=$livePending error=$error');
       if (livePending == LivePendingErrorAction.reResolveNow) {
         unawaited(_reResolveLiveOnce());
       }
@@ -2113,8 +2064,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     if (source.startsWith('http')) {
       // 只有直链明确已死才动缓存（proven 还容忍一次）；
       // 解码/网络类瞬时错误保留好条目。
-      unawaited(ResolvedStreamCache.instance.notePlaybackFailure(source,
-          streamDead: isStreamDeadError(error)));
+      unawaited(ResolvedStreamCache.instance
+          .notePlaybackFailure(source, streamDead: isStreamDeadError(error)));
     }
     if (!_reResolveTried && source.startsWith('http')) {
       _reResolveTried = true;
@@ -2182,9 +2133,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
   /// 改播备选地址（备选是合流配对时带上声音轨）。
   Future<void> _tryFallbackChannel(StreamChannel channel,
       {required String status}) async {
-    _diag.log('play-fallback',
+    _diag.log(
+        'play-fallback',
         'from=${channel.name} form=${channel.audioUrl.isEmpty ? 'single' : 'pair'} '
-        'toForm=${channel.fallbackAudioUrl.isEmpty ? 'single' : 'pair'} status=$status');
+            'toForm=${channel.fallbackAudioUrl.isEmpty ? 'single' : 'pair'} status=$status');
     _fallbackTried = true;
     _recovering = true;
     setState(() {
@@ -2276,10 +2228,11 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     _armHideTimer();
     // 回读实际解码方式供设置菜单显示（auto-safe 落点）
     unawaited(_player?.hwdecCurrent().then((v) {
-      if (mounted && v.isNotEmpty && v != _hwdecCurrent) {
-        setState(() => _hwdecCurrent = v);
-      }
-    }) ?? Future.value());
+          if (mounted && v.isNotEmpty && v != _hwdecCurrent) {
+            setState(() => _hwdecCurrent = v);
+          }
+        }) ??
+        Future.value());
   }
 
   /// 共用进度条：已播/已缓冲双段，拖动显示目标时间，
@@ -2291,10 +2244,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         activeTrackColor: Theme.of(context).colorScheme.primary,
         secondaryActiveTrackColor: Colors.white54,
         inactiveTrackColor: Colors.white24,
-        thumbShape:
-            const RoundSliderThumbShape(enabledThumbRadius: 7),
-        overlayShape:
-            const RoundSliderOverlayShape(overlayRadius: 14),
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
       ),
       child: Slider(
         value: (_dragValue ??
@@ -2744,9 +2695,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       final file = await recorder.start(url,
           headers: channel.headers,
           // 点播从当前播放点录（直播从直播边缘）
-          startOffsetSec:
-              isLiveDuration(_duration) ? 0 : _position.inSeconds.toDouble(),
-          onProgress: (s) {
+          startOffsetSec: isLiveDuration(_duration)
+              ? 0
+              : _position.inSeconds.toDouble(), onProgress: (s) {
         if (!mounted) return;
         setState(() => _stats = s);
       });
@@ -2803,8 +2754,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       // 点播：从当前播放点开始录制截取（HLS 按分段跳点；
       // 非 HLS 如实说明用下载后剪辑，剪辑起始点已带入）。
       if (!isLiveDuration(_duration)) {
-        _toast(S.tr('从 {t} 开始截取，录够后点停止',
-            {'t': formatPlaybackTime(_position)}));
+        _toast(S.tr('从 {t} 开始截取，录够后点停止', {'t': formatPlaybackTime(_position)}));
         await _startRecording();
         return;
       }
@@ -2978,12 +2928,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               shrinkWrap: true,
               children: [
                 ListTile(
-                  leading: Icon(delivering
-                      ? Icons.cast_connected
-                      : Icons.cast_outlined),
-                  title: Text(delivering
-                      ? S.tr('交付 OBS（交付中）')
-                      : S.tr('交付 OBS（推荐）')),
+                  leading: Icon(
+                      delivering ? Icons.cast_connected : Icons.cast_outlined),
+                  title: Text(
+                      delivering ? S.tr('交付 OBS（交付中）') : S.tr('交付 OBS（推荐）')),
                   subtitle: Text(delivering
                       ? S.tr('点按换源到当前频道并复制地址，OBS 地址不变')
                       : S.tr('本地中继固定地址 {u}，点按复制，OBS 媒体源填一次即可',
@@ -3017,10 +2965,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                   child: Text(
-                    S.tr(
-                        '只用你自己账号的推流地址推流；推流码等同密码，不要分享给任何人，泄露后立即回后台重置。'),
-                    style:
-                        TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    S.tr('只用你自己账号的推流地址推流；推流码等同密码，不要分享给任何人，泄露后立即回后台重置。'),
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                   ),
                 ),
                 for (final e in rtmpPushGuideEntries)
@@ -3487,9 +3433,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
               const SizedBox(height: 12),
               ValueListenableBuilder<String>(
                 valueListenable: progressLabel,
-                builder: (_, label, __) => Text(value < 0
-                    ? label
-                    : '$label ${(value * 100).round()}%'),
+                builder: (_, label, __) => Text(
+                    value < 0 ? label : '$label ${(value * 100).round()}%'),
               ),
             ],
           ),
@@ -3512,8 +3457,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
       final dir = toCache
           ? await MediaCache.cacheDir()
           : await StreamDownloader.downloadDir();
-      final file = c.hasSeparateAudio &&
-              !StreamDownloader.isPlaylistUrl(c.url)
+      final file = c.hasSeparateAudio && !StreamDownloader.isPlaylistUrl(c.url)
           ? await StreamDownloader.downloadMergedPair(
               channel: c,
               dir: dir,
@@ -3523,31 +3467,30 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 progressLabel.value = switch (stage) {
                   'download-video' => S.tr('正在下载画面轨…'),
                   'download-audio' => S.tr('正在下载声音轨…'),
-                  'download-audio-alt' =>
-                    S.tr('首选声音轨失败，正在换备选声音格式下载…'),
+                  'download-audio-alt' => S.tr('首选声音轨失败，正在换备选声音格式下载…'),
                   _ => S.tr('正在合并音视频…'),
                 };
               },
             )
           : StreamDownloader.routeFor(c.url) == DownloadRoute.hlsVod
               ? await StreamDownloader.downloadHlsVod(
-              url: c.url,
-              headers: c.headers,
-              dir: dir,
-              fileName: StreamDownloader.fileNameFor(c),
-              recorder: hlsRecorder,
-              isCancelled: () => _dlCancelled,
-            )
-          : await StreamDownloader.downloadFile(
-              url: c.url,
-              headers: c.headers,
-              dir: dir,
-              fileName: StreamDownloader.fileNameFor(c),
-              client: client,
-              onProgress: (r, t) {
-                if (t > 0) progress.value = (r / t).clamp(0.0, 1.0);
-              },
-            );
+                  url: c.url,
+                  headers: c.headers,
+                  dir: dir,
+                  fileName: StreamDownloader.fileNameFor(c),
+                  recorder: hlsRecorder,
+                  isCancelled: () => _dlCancelled,
+                )
+              : await StreamDownloader.downloadFile(
+                  url: c.url,
+                  headers: c.headers,
+                  dir: dir,
+                  fileName: StreamDownloader.fileNameFor(c),
+                  client: client,
+                  onProgress: (r, t) {
+                    if (t > 0) progress.value = (r / t).clamp(0.0, 1.0);
+                  },
+                );
       if (!mounted) return;
       if (dialogOpen) {
         dialogOpen = false;
@@ -3587,9 +3530,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
         _status = toCache
             ? S.tr('缓存完成，断网也能播')
             : partialNote.isEmpty
-            ? S.tr('下载完成')
-            : S.tr(
-                '下载部分完成：{note}（文件：{p}）', {'note': partialNote, 'p': file.path});
+                ? S.tr('下载完成')
+                : S.tr('下载部分完成：{note}（文件：{p}）',
+                    {'note': partialNote, 'p': file.path});
       });
     } on StreamSourceException catch (e) {
       if (!mounted) return;
@@ -4008,10 +3951,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
             child: IconButton(
               tooltip: fullscreen ? S.tr('退出全屏') : S.tr('全屏'),
               onPressed: _toggleFullscreen,
-              icon: Icon(
-                  fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                  color: Colors.white,
-                  size: 24),
+              icon: Icon(fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                  color: Colors.white, size: 24),
               style: IconButton.styleFrom(backgroundColor: Colors.black45),
             ),
           ),
@@ -4042,7 +3983,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
           // 列表同屏；大屏/默认仍为屏高 52%。
           maxHeight: maxHeight ?? MediaQuery.sizeOf(context).height * 0.52,
         ),
-        child: AspectRatio(aspectRatio: playerWindowAspect(_videoWidth, _videoHeight), child: stack),
+        child: AspectRatio(
+            aspectRatio: playerWindowAspect(_videoWidth, _videoHeight),
+            child: stack),
       ),
     );
   }
@@ -4082,8 +4025,8 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                        S.tr('直播中 · 缓冲保护 {s} 秒',
-                            {'s': '$liveBufferTargetSecs'}),
+                        S.tr(
+                            '直播中 · 缓冲保护 {s} 秒', {'s': '$liveBufferTargetSecs'}),
                         style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -4243,15 +4186,14 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       child: Text(_hwdecOffUser
                           ? S.tr('解码：软解（点切换硬解）')
                           : S.tr('解码：硬解 {c}（点切换软解）', {
-                              'c': _hwdecCurrent.isEmpty ||
-                                      _hwdecCurrent == 'no'
-                                  ? S.tr('自动')
-                                  : _hwdecCurrent
+                              'c':
+                                  _hwdecCurrent.isEmpty || _hwdecCurrent == 'no'
+                                      ? S.tr('自动')
+                                      : _hwdecCurrent
                             })),
                     ),
                     PopupMenuItem(value: 'audio', child: Text(S.tr('音轨'))),
-                    PopupMenuItem(
-                        value: 'subtitle', child: Text(S.tr('字幕轨'))),
+                    PopupMenuItem(value: 'subtitle', child: Text(S.tr('字幕轨'))),
                   ],
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 4),
@@ -4515,8 +4457,9 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                   label: S.tr('剪辑'),
                   onDark: true,
                   onTap: () async {
-                    final trimmed =
-                        await VideoTrimPage.show(context, _resultPath!, startSec: _position.inSeconds.toDouble());
+                    final trimmed = await VideoTrimPage.show(
+                        context, _resultPath!,
+                        startSec: _position.inSeconds.toDouble());
                     if (trimmed == null || !mounted) return;
                     ShareFlow.show(
                       context,
@@ -4723,7 +4666,10 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                 tooltip: S.tr('频道健康检查'),
                 visualDensity: VisualDensity.compact,
                 icon: _healthChecking
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.monitor_heart_outlined, size: 20),
                 onPressed: _healthChecking ? null : _checkChannelHealth,
               ),
@@ -5112,9 +5058,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       }
                       _recentGen++;
                       await _selectChannel(StreamChannel(
-                          name: e.name,
-                          url: path,
-                          group: S.tr('离线缓存')));
+                          name: e.name, url: path, group: S.tr('离线缓存')));
                     },
                     onLongPress: remove,
                     onSecondaryTap: remove,
@@ -5133,8 +5077,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
                       onDeleted: remove,
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       visualDensity: VisualDensity.compact,
-                      materialTapTargetSize:
-                          MaterialTapTargetSize.shrinkWrap,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   );
                 },

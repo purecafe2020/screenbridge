@@ -526,13 +526,12 @@ def audit_features_20261215():
           has("youtube_resolver.dart", "dualTrackViable"))
     check("features: diagnostics redaction present",
           has("parse_diagnostics.dart", "redactUrlForDiagnostics"))
-    check("features: cookie upload consent gate present",
-          has("self_host.dart", "explicit user consent"))
+    check("slim: cookie upload removed (no self_host.dart)",
+          not (core / "self_host.dart").exists())
     check("features: channel health checker present",
           has("channel_health.dart", "ChannelHealth"))
-    gw = ROOT / "backend/gateway/gateway.py"
-    check("features: gateway pair/cookies endpoints present",
-          gw.exists() and "/pair/claim" in read(gw) and "/cookies" in read(gw))
+    check("slim: backend gateway removed",
+          not (ROOT / "backend").exists())
     # YouTube stability (2026-12-15): bounded-range proxy must
     # keep suffix-range translation + same-egress proxy, and
     # resolver collection must keep its total deadline.
@@ -652,7 +651,7 @@ def audit_features_20261215():
     # Live regression (2026-12-16 device): pending live errors
     # must not enter the VOD repair ladder (double-open cut the
     # loading manifest), watchdog re-resolves a fresh manifest
-    # before backend, duplicate selects deduped, no live resume.
+    # before give-up, duplicate selects deduped, no live resume.
     # RTMP push guide (2026-12-16): per-platform how to get own
     # server+key from dashboard, paste split into two fields,
     # key masked; wired into live push page.
@@ -819,12 +818,11 @@ def audit_signing_login():
     )
     ua = read(ROOT / "apps/mobile/lib/core/web_login_ua.dart")
     platform_page = read(ROOT / "apps/mobile/lib/ui/platform_login_page.dart")
-    self_host = read(ROOT / "apps/mobile/lib/core/self_host.dart")
     check(
-        "login: shared Firefox UA for retained OAuth platforms (regional/X/IG)",
+        "login: shared Firefox UA for retained regional platforms",
         "Firefox/" in ua
         and "androidWebLoginUa" in platform_page
-        and self_host.count("userAgent: androidWebLoginUa") == 2,
+        and "cookieLoginMobileUa" not in ua,
     )
     # YouTube/Google 登录入口已撤除（Google 拦截 WebView
     # 登录，Firefox UA 实测无效）：登录页/状态文件不得回来，
@@ -852,6 +850,78 @@ def audit_signing_login():
 
 
 
+
+# ------------------------------------------------- slim (2026-12-25)
+def audit_slim():
+    """做减法防回归：自建解析网关全套 + 设置推广入口已撤除。
+
+    - 网关文件/目录不得回来：backend/、self_host、parse_backend、
+      magnet_client（服务器磁力）、self_host_guide、growth。
+    - lib 内不得再出现转交路径符号（RemoteParserResolver /
+      resolveViaBackendOrThrow / ParseBackend / preferBackend /
+      backendConfigured / PlaybackFallbackStage.backend）。
+    - Cookie 不导出：Kotlin 桥不得有 getCookie/导出通道。
+    - 孤儿配置清理在位（.sb_parse_backend/.sb_growth 只删这两项）。
+    - 设置页不得再有解析服务/配对/取 Cookie/推广入口。
+    """
+    lib = ROOT / "apps/mobile/lib"
+    gone = [
+        ROOT / "backend",
+        lib / "core/self_host.dart",
+        lib / "core/parse_backend.dart",
+        lib / "core/magnet_client.dart",
+        lib / "core/growth.dart",
+        lib / "ui/self_host_guide.dart",
+    ]
+    check("slim: gateway/promo files removed",
+          not any(p.exists() for p in gone),
+          f"present={[str(p.relative_to(ROOT)) for p in gone if p.exists()]}")
+    banned = ["RemoteParserResolver", "resolveViaBackendOrThrow",
+              "ParseBackend", "preferBackend", "backendConfigured",
+              "PlaybackFallbackStage.backend", "SelfHostClient",
+              "PairingPayload", "cookieLoginTargets", "openCookieLoginPage",
+              "MagnetClient", "GatewayMagnetPage", "Growth."]
+    offenders = []
+    for dart in lib.rglob("*.dart"):
+        if dart.name == "l10n.dart":
+            continue  # 历史里程碑译文保留
+        body = read(dart)
+        for sym in banned:
+            if sym in body:
+                offenders.append(f"{dart.name}:{sym}")
+    check("slim: no gateway hand-off symbols in lib",
+          not offenders, f"offenders={offenders}")
+    bridge = read(ROOT / "apps/mobile/android/app/src/main/kotlin/io/"
+                  "screenbridge/screenbridge_mobile/web/DouyinWebBridge.kt")
+    login_activity = read(ROOT / "apps/mobile/android/app/src/main/kotlin/io/"
+                          "screenbridge/screenbridge_mobile/web/"
+                          "WebLoginActivity.kt")
+    check("slim: cookie never exported from WebView (Kotlin)",
+          "getCookie" not in bridge and "getCookie" not in login_activity
+          and "EXPORT_COOKIES" not in login_activity
+          and "openCookieLoginPage" not in bridge)
+    app_data = read(lib / "core/app_data.dart")
+    main_dart = read(lib / "main.dart")
+    check("slim: retired-store orphan cleanup wired",
+          "retiredStoreFiles" in app_data
+          and "'.sb_parse_backend'" in app_data
+          and "'.sb_growth'" in app_data
+          and "cleanupRetiredStores" in main_dart)
+    settings = read(lib / "ui/settings_page.dart")
+    check("slim: settings has no parser/pairing/cookie/promo entries",
+          all(s not in settings for s in
+              ["解析服务（可选）", "配对自建网关", "登录取 Cookie",
+               "给项目点个 Star", "推荐给朋友"])
+          and "手动代理" in settings
+          and "开通解析会员（Pro）" in settings)
+    home = read(lib / "ui/home_page.dart")
+    check("slim: home has no self-host card",
+          "_selfHostCard" not in home and "自建配置" not in home)
+    pubspec = read(PUBSPEC)
+    check("slim: share_plus dependency removed",
+          "share_plus" not in pubspec)
+
+
 def main():
     for path in [GRADLE, WORKFLOW, CMAKE, BRIDGE_CPP, SCRIPT_SH, SCRIPT_PS1,
                  PUBSPEC, CHANGELOG, STREAM_PLAYER, MERGED_PLAYBACK,
@@ -870,6 +940,7 @@ def main():
     audit_portable()
     audit_features_20261215()
     audit_signing_login()
+    audit_slim()
     audit_version()
 
     failed = [name for name, ok, _ in results if not ok]

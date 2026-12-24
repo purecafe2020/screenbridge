@@ -54,7 +54,8 @@ void main() {
     test('demuxer 强制形态：未强制过不写属性，强制过才复位', () {
       expect(playbackDemuxerProperties('https://v.douyin.com/x/'), isEmpty);
       expect(
-          playbackDemuxerProperties('https://manifest.googlevideo.com/api/manifest/hls/x'),
+          playbackDemuxerProperties(
+              'https://manifest.googlevideo.com/api/manifest/hls/x'),
           {
             'demuxer-lavf-format': 'hls',
             'reset-on-next-file': 'demuxer-lavf-format'
@@ -71,7 +72,6 @@ void main() {
             elapsed: const Duration(seconds: 30),
             positionAdvanced: false,
             canLowerQuality: true,
-            backendConfigured: true,
             bufferingProgress: true,
           ),
           isNull);
@@ -133,7 +133,10 @@ void main() {
 Uint8List box(String type, List<int> content) {
   final size = 8 + content.length;
   return Uint8List.fromList([
-    (size >> 24) & 0xff, (size >> 16) & 0xff, (size >> 8) & 0xff, size & 0xff,
+    (size >> 24) & 0xff,
+    (size >> 16) & 0xff,
+    (size >> 8) & 0xff,
+    size & 0xff,
     ...type.codeUnits,
     ...content,
   ]);
@@ -148,7 +151,8 @@ Uint8List buildSyntheticMp4() {
   const vSample = [0, 0, 0, 2, 0x65, 0x88]; // 6 字节
   const aSample = [0x11, 0x22, 0x33, 0x44]; // 4 字节
   final mdatContent = [...vSample, ...vSample, ...aSample, ...aSample];
-  final ftyp = box('ftyp', [...'isom'.codeUnits, ...u32(0x200), ...'isom'.codeUnits]);
+  final ftyp =
+      box('ftyp', [...'isom'.codeUnits, ...u32(0x200), ...'isom'.codeUnits]);
   final mdat = box('mdat', mdatContent);
   final mdatDataStart = ftyp.length + 8;
   final vChunkOffset = mdatDataStart;
@@ -161,13 +165,25 @@ Uint8List buildSyntheticMp4() {
         ...u16(0x55c4), ...u16(0),
       ];
   List<int> hdlr(String handler) => [
-        0, 0, 0, 0, ...u32(0), ...handler.codeUnits,
-        ...u32(0), ...u32(0), ...u32(0),
+        0,
+        0,
+        0,
+        0,
+        ...u32(0),
+        ...handler.codeUnits,
+        ...u32(0),
+        ...u32(0),
+        ...u32(0),
       ];
   List<int> stts(int count, int delta) =>
       [0, 0, 0, 0, ...u32(1), ...u32(count), ...u32(delta)];
   List<int> stsz(List<int> sizes) => [
-        0, 0, 0, 0, ...u32(0), ...u32(sizes.length),
+        0,
+        0,
+        0,
+        0,
+        ...u32(0),
+        ...u32(sizes.length),
         for (final s in sizes) ...u32(s),
       ];
   List<int> stsc(int perChunk) =>
@@ -178,9 +194,17 @@ Uint8List buildSyntheticMp4() {
   final sps = [0x67, 0x64, 0x00, 0x1f];
   final pps = [0x68, 0xee, 0x3c];
   final avcC = box('avcC', [
-    1, 0x64, 0, 0x1f, 0xff, 0xe1,
-    ...u16(sps.length), ...sps,
-    1, ...u16(pps.length), ...pps,
+    1,
+    0x64,
+    0,
+    0x1f,
+    0xff,
+    0xe1,
+    ...u16(sps.length),
+    ...sps,
+    1,
+    ...u16(pps.length),
+    ...pps,
   ]);
   final avc1 = box('avc1', [...List.filled(78, 0), ...avcC]);
   final vstsd = box('stsd', [0, 0, 0, 0, ...u32(1), ...avc1]);
@@ -229,25 +253,50 @@ Uint8List buildSyntheticMp4() {
   return Uint8List.fromList([...ftyp, ...mdat, ...moov]);
 }
 
-
 /// 合成 fMP4：moov(stsz 空 + mvex/trex) + moof×2 + mdat×2。
 Uint8List buildSyntheticFmp4() {
   const vSample = [0, 0, 0, 2, 0x65, 0x88];
   const aSample = [0x11, 0x22, 0x33, 0x44];
-  final ftyp = box('ftyp', [...'iso5'.codeUnits, ...u32(0x200), ...'iso5'.codeUnits]);
-  List<int> mdhd(int ts) => [0,0,0,0, ...u32(0), ...u32(0), ...u32(ts), ...u32(0), ...u16(0x55c4), ...u16(0)];
-  List<int> hdlr(String h) => [0,0,0,0, ...u32(0), ...h.codeUnits, ...u32(0), ...u32(0), ...u32(0)];
-  List<int> tkhd(int id) => [0,0,0,7, ...u32(0), ...u32(0), ...u32(id), ...u32(0), ...u32(0)];
+  final ftyp =
+      box('ftyp', [...'iso5'.codeUnits, ...u32(0x200), ...'iso5'.codeUnits]);
+  List<int> mdhd(int ts) => [
+        0,
+        0,
+        0,
+        0,
+        ...u32(0),
+        ...u32(0),
+        ...u32(ts),
+        ...u32(0),
+        ...u16(0x55c4),
+        ...u16(0)
+      ];
+  List<int> hdlr(String h) =>
+      [0, 0, 0, 0, ...u32(0), ...h.codeUnits, ...u32(0), ...u32(0), ...u32(0)];
+  List<int> tkhd(int id) =>
+      [0, 0, 0, 7, ...u32(0), ...u32(0), ...u32(id), ...u32(0), ...u32(0)];
   List<int> emptyStbl(Uint8List entry) => [
-        ...box('stsd', [0,0,0,0, ...u32(1), ...entry]),
-        ...box('stts', [0,0,0,0, ...u32(0)]),
-        ...box('stsc', [0,0,0,0, ...u32(0)]),
-        ...box('stsz', [0,0,0,0, ...u32(0), ...u32(0)]),
-        ...box('stco', [0,0,0,0, ...u32(0)]),
+        ...box('stsd', [0, 0, 0, 0, ...u32(1), ...entry]),
+        ...box('stts', [0, 0, 0, 0, ...u32(0)]),
+        ...box('stsc', [0, 0, 0, 0, ...u32(0)]),
+        ...box('stsz', [0, 0, 0, 0, ...u32(0), ...u32(0)]),
+        ...box('stco', [0, 0, 0, 0, ...u32(0)]),
       ];
   final sps = [0x67, 0x64, 0x00, 0x1f];
   final pps = [0x68, 0xee, 0x3c];
-  final avcC = box('avcC', [1,0x64,0,0x1f,0xff,0xe1, ...u16(sps.length), ...sps, 1, ...u16(pps.length), ...pps]);
+  final avcC = box('avcC', [
+    1,
+    0x64,
+    0,
+    0x1f,
+    0xff,
+    0xe1,
+    ...u16(sps.length),
+    ...sps,
+    1,
+    ...u16(pps.length),
+    ...pps
+  ]);
   final avc1 = box('avc1', [...List.filled(78, 0), ...avcC]);
   final vtrak = box('trak', [
     ...box('tkhd', tkhd(1)),
@@ -272,20 +321,42 @@ Uint8List buildSyntheticFmp4() {
       ...box('minf', [...box('stbl', emptyStbl(box('mp4a', mp4aContent)))]),
     ]),
   ]);
-  List<int> trex(int id, int dur, int size) =>
-      [...box('trex', [0,0,0,0, ...u32(id), ...u32(1), ...u32(dur), ...u32(size), ...u32(0)])];
+  List<int> trex(int id, int dur, int size) => [
+        ...box('trex', [
+          0,
+          0,
+          0,
+          0,
+          ...u32(id),
+          ...u32(1),
+          ...u32(dur),
+          ...u32(size),
+          ...u32(0)
+        ])
+      ];
   final moov = box('moov', [
-    ...vtrak, ...atrak,
+    ...vtrak,
+    ...atrak,
     ...box('mvex', [...trex(1, 1000, 6), ...trex(2, 1024, 4)]),
   ]);
   // moof: mfhd + traf(tfhd default-base-is-moof, tfdt, trun data-offset+sizes)
   Uint8List moof(int trackId, int sampleSize) {
-    final tfhd = box('tfhd', [0, 0x02, 0, 0, ...u32(trackId)]); // flags 0x020000
-    final tfdt = box('tfdt', [0,0,0,0, ...u32(0)]);
+    final tfhd =
+        box('tfhd', [0, 0x02, 0, 0, ...u32(trackId)]); // flags 0x020000
+    final tfdt = box('tfdt', [0, 0, 0, 0, ...u32(0)]);
     // trun flags: data-offset(0x1) + sample-size(0x200); placeholder offset
-    final trun = box('trun', [0,0,0x02,0x01, ...u32(2), ...u32(0), ...u32(sampleSize), ...u32(sampleSize)]);
+    final trun = box('trun', [
+      0,
+      0,
+      0x02,
+      0x01,
+      ...u32(2),
+      ...u32(0),
+      ...u32(sampleSize),
+      ...u32(sampleSize)
+    ]);
     final traf = box('traf', [...tfhd, ...tfdt, ...trun]);
-    final mfhd = box('mfhd', [0,0,0,0, ...u32(1)]);
+    final mfhd = box('mfhd', [0, 0, 0, 0, ...u32(1)]);
     final whole = box('moof', [...mfhd, ...traf]);
     // data-offset = moof 总长 + mdat 头 8，样本紧跟 mdat 头
     final dataOffset = whole.length + 8;
@@ -298,9 +369,11 @@ Uint8List buildSyntheticFmp4() {
     patched[pos + 3] = dataOffset & 0xff;
     return patched;
   }
+
   final vMoof = moof(1, 6);
   final vMdat = box('mdat', [...vSample, ...vSample]);
   final aMoof = moof(2, 4);
   final aMdat = box('mdat', [...aSample, ...aSample]);
-  return Uint8List.fromList([...ftyp, ...moov, ...vMoof, ...vMdat, ...aMoof, ...aMdat]);
+  return Uint8List.fromList(
+      [...ftyp, ...moov, ...vMoof, ...vMdat, ...aMoof, ...aMdat]);
 }

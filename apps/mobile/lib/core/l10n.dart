@@ -62,7 +62,8 @@ class S {
     '返回': 'Back',
     '分享': 'Share',
     '全屏': 'Fullscreen',
-    '红果短剧是广告模式闭源平台，剧集只在官方 App 内播放，本软件不解析。请在红果 App 内观看；自己录制/导出的文件可贴直链播放。': 'Hongguo is a closed ad-funded platform; episodes only play in its official app and are not parsed here. Watch in the Hongguo app; your own recorded/exported files can be pasted as direct links.',
+    '红果短剧是广告模式闭源平台，剧集只在官方 App 内播放，本软件不解析。请在红果 App 内观看；自己录制/导出的文件可贴直链播放。':
+        'Hongguo is a closed ad-funded platform; episodes only play in its official app and are not parsed here. Watch in the Hongguo app; your own recorded/exported files can be pasted as direct links.',
     '截图': 'Screenshot',
     '录像': 'Record',
     '录屏': 'Record',
@@ -91,14 +92,14 @@ class S {
     '粘贴': 'Paste',
     '下载': 'Download',
     '电视画面，一键到手机': 'Your TV screen, one tap to your phone',
-    '零安装抓大屏 · 源流解析 · OBS 交付': 'Zero-install capture · Stream parsing · OBS handoff',
+    '零安装抓大屏 · 源流解析 · OBS 交付':
+        'Zero-install capture · Stream parsing · OBS handoff',
     'OBS 交付优先': 'OBS handoff first',
     '交付 OBS（推荐）': 'Send to OBS (recommended)',
     '选一个频道播放，点捕获条「OBS」→「交付 OBS」复制固定地址 {u}，OBS 媒体源填一次即可':
         'Play a channel, tap OBS in the capture bar, then Send to OBS, to copy the fixed address {u}; enter it once as an OBS media source',
     '播单推流（官方 RTMP）': 'Playlist push (official RTMP)',
-    '无人直播，推到自己直播间的推流地址':
-        'Unattended live to your own stream key',
+    '无人直播，推到自己直播间的推流地址': 'Unattended live to your own stream key',
     '交付中': 'Live to OBS',
     '这个频道还没有可交付的源，先播放再点 OBS':
         'This channel has no source to hand off yet — play it first, then tap OBS',
@@ -168,8 +169,6 @@ class S {
     '贴 M3U 地址，录原画': 'Paste M3U link, record original stream',
     '源流解析·播放': 'Parse & play streams',
     '贴链接或 M3U，解析播放': 'Paste a link or M3U to parse and play',
-    '自建配置': 'Self-host setup',
-    '未配置，点此看自建引导': 'Not configured — tap for the self-host guide',
     '正在检查连接…': 'Checking connection…',
     '已连接 · {u}': 'Connected · {u}',
     '连不上 · {u}': 'Unreachable · {u}',
@@ -183,7 +182,8 @@ class S {
     '没有找到设备': 'No devices found',
     '搜索不到？': 'Cannot find it?',
     '想把大屏画面存下来？': 'Want to save what\'s on your big screen?',
-    '在电视上打开「无线调试」，然后点下方按钮扫描': 'Enable "Wireless debugging" on the TV, then tap Scan below',
+    '在电视上打开「无线调试」，然后点下方按钮扫描':
+        'Enable "Wireless debugging" on the TV, then tap Scan below',
     '开始搜索': 'Start scanning',
     '正在搜索电视，连上后即可截图/录屏': 'Searching for TV; connect to start capturing',
     '正在搜索无线调试设备…': 'Searching for wireless debugging devices…',
@@ -222,10 +222,12 @@ class S {
     '截图失败：{e}': 'Capture failed: {e}',
     '录制中 · 最长 {n} 秒': 'Recording · max {n} s',
     '停止 {t}': 'Stop {t}',
-    '已保存到{saved} · {sec} 秒 · {mb} MB{thumbs}': 'Saved to {saved} · {sec}s · {mb} MB{thumbs}',
+    '已保存到{saved} · {sec} 秒 · {mb} MB{thumbs}':
+        'Saved to {saved} · {sec}s · {mb} MB{thumbs}',
     '（无缩略图，点全屏可播放）': '(No thumbnail; tap Fullscreen to play)',
     '录像已保存到相册 ScreenBridge': 'Recording saved to ScreenBridge album',
-    '录像已保存，点右下「全屏」用系统播放器观看': 'Recording saved; tap Fullscreen (bottom right) to play',
+    '录像已保存，点右下「全屏」用系统播放器观看':
+        'Recording saved; tap Fullscreen (bottom right) to play',
     '相册不支持 .ts，已保存到应用目录': 'Album rejected .ts; saved to app folder',
     '保存录像失败：{e}': 'Failed to save recording: {e}',
     '录制中请先停止': 'Stop recording first',
@@ -245,8 +247,10 @@ class S {
     '网盘': 'Cloud drive',
     '平台直链': 'Platform link',
     '网盘直链': 'Cloud link',
-    '粘贴平台提供的 m3u8 / mp4 直链': 'Paste an m3u8 / mp4 direct link from the platform',
-    '粘贴网盘里拿到的 m3u8 / mp4 直链': 'Paste an m3u8 / mp4 direct link from your cloud drive',
+    '粘贴平台提供的 m3u8 / mp4 直链':
+        'Paste an m3u8 / mp4 direct link from the platform',
+    '粘贴网盘里拿到的 m3u8 / mp4 直链':
+        'Paste an m3u8 / mp4 direct link from your cloud drive',
     '{src} 地址': '{src} URL',
     '返回播放': 'Back to playback',
     '分享截图': 'Share screenshot',
@@ -275,8 +279,7 @@ class S {
         'Playback failed: {e} (expired URL or unsupported format)',
     '播放控制失败：{e}': 'Playback control failed: {e}',
     '清空地址': 'Clear address',
-    '首选地址播放失败，正在自动改播备选地址…':
-        'Primary URL failed, switching to the backup URL…',
+    '首选地址播放失败，正在自动改播备选地址…': 'Primary URL failed, switching to the backup URL…',
     'HLS 清单播放失败，正在改用合流配对重试…':
         'HLS manifest failed to play, retrying with the merged A/V pair…',
     '这是直播流，没有完整文件可下载；点「录像」可保存正在播的内容':
@@ -284,10 +287,8 @@ class S {
     '下载已取消': 'Download cancelled',
     '声音轨加载失败，正在改走直连重试…':
         'Audio track failed to load, retrying with a direct connection…',
-    '直播清单可能已过期，正在重新解析…':
-        'Live manifest may have expired; resolving again…',
-    '播放地址可能已过期，正在重新解析…':
-        'Playback URL may have expired, resolving again…',
+    '直播清单可能已过期，正在重新解析…': 'Live manifest may have expired; resolving again…',
+    '播放地址可能已过期，正在重新解析…': 'Playback URL may have expired, resolving again…',
     '播放失败：{kind}{stage}（{type}，{host}）。诊断：{raw}':
         'Playback failed: {kind}{stage} ({type}, {host}). Diagnostics: {raw}',
     '证书校验失败，正在仅对本次播放跳过证书校验重试…':
@@ -304,8 +305,7 @@ class S {
         'Probe found the playback URL returns an error page ({s}); it may have expired and will be re-resolved on failure.',
     '（含跳过证书校验重试仍失败）':
         ' (still failed after retrying without certificate verification)',
-    '（已带内置 CA 证书包仍失败）':
-        ' (still failed with the bundled CA certificates)',
+    '（已带内置 CA 证书包仍失败）': ' (still failed with the bundled CA certificates)',
     '服务器拒绝了播放请求（403，地址可能已过期或防盗链拦截）':
         'Server refused playback (403, URL may have expired or hotlink protection)',
     '播放地址不存在（404，内容可能已删除或地址已失效）':
@@ -331,11 +331,10 @@ class S {
     '主视频': 'Main video',
     '只播你自己的流。已加密（AES-128）的流不支持。截图、录像仅用于你有权保存的内容。':
         'Only play your own streams. AES-128 encrypted streams unsupported. Capture/record only content you may save.',
-    '请输入 http:// 或 https:// 开头的 M3U 地址': 'Enter an M3U URL starting with http:// or https://',
+    '请输入 http:// 或 https:// 开头的 M3U 地址':
+        'Enter an M3U URL starting with http:// or https://',
     '这不是可播放直链。请在平台自己的下载/导出功能里拿到 m3u8 或 mp4 地址再粘贴；分享页链接无法直接播放。':
         'Not a playable direct link. Get an m3u8 or mp4 URL from the platform\'s own download/export feature; share-page links cannot be played directly.',
-    '这不是可播放直链。可在网盘里对文件获取 m3u8 / mp4 直链再粘贴；或在「设置 → 解析服务」里配置解析服务后，直接贴分享链接自动换直链。':
-        'Not a playable direct link. Get an m3u8 / mp4 direct link from your cloud drive, or set up a Parser service in Settings and paste the share link directly.',
 
     // —— 关于页 ——
     '应用介绍': 'About this app',
@@ -345,16 +344,19 @@ class S {
         'Unified fixes after deep multi-platform testing: mid-stream interruptions recover in place, auto-next no longer skips episodes on premature EOF; local relay when the probe connects but the player cannot; full Bilibili collections, Facebook preview detection; always-visible seek bar, quality / hardware-decode / audio & subtitle track switching; highest quality tier by default; merged dual-track download to a file with sound (Pro); recent playback restores the channel list and position, expired links re-resolve automatically; YouTube bot checks refresh the guest identity once and report executable options.',
     '语言': 'Language',
     '语言 / Language': 'Language / 语言',
-    '请输入 http:// 或 https:// 开头的地址': 'Enter an address starting with http:// or https://',
+    '请输入 http:// 或 https:// 开头的地址':
+        'Enter an address starting with http:// or https://',
     '视频地址（自动识别）': 'Video URL (auto-detect)',
-    '粘贴 M3U、m3u8、mp4 或网盘/平台直链': 'Paste M3U, m3u8, mp4, or a cloud/platform direct link',
+    '粘贴 M3U、m3u8、mp4 或网盘/平台直链':
+        'Paste M3U, m3u8, mp4, or a cloud/platform direct link',
     '会自动识别来源并给出取直链引导，点右上 ? 查看':
         'Source is detected automatically; tap ? for a guide to get the direct link',
     '中文': 'Chinese',
     '跟随系统': 'Follow system',
     '版本': 'Version',
     '版本 {v}': 'Version {v}',
-    '开源地址：github.com/purecafe2020/screenbridge': 'Open source: github.com/purecafe2020/screenbridge',
+    '开源地址：github.com/purecafe2020/screenbridge':
+        'Open source: github.com/purecafe2020/screenbridge',
     '把电视或大屏上的画面存下来。连上电视即可截图、录屏；有自己的直播源，也能直接录原画。电视端不用装任何应用。':
         'Save what\'s on your TV or big screen. Connect to capture screenshots or recordings; with your own stream you can record the original picture. Nothing to install on the TV.',
     '首个公开版': 'First public release',
@@ -388,7 +390,8 @@ class S {
     '电视上：设置 → 播放列表 → 你的播放列表，里面那个 http:// 开头的链接就是。\n':
         'On TV: Settings → Playlist → your playlist, the http:// link inside is it.\n',
     '2. 如果是自己推的流': '2. If it\'s your own pushed stream',
-    'OBS / 推流软件里配置的 rtmp 或 hls 地址。\n': 'The rtmp or hls URL configured in OBS / streaming software.\n',
+    'OBS / 推流软件里配置的 rtmp 或 hls 地址。\n':
+        'The rtmp or hls URL configured in OBS / streaming software.\n',
     '安卓电视 / 电视盒子（通用）': 'Android TV / TV box (general)',
     '用遥控器打开「设置」→「关于本机 / 关于电视」连续点击「版本号」7 次，直到提示"开发者选项已开启"返回设置，找到「开发者选项」打开「USB 调试」和「无线调试」进入「无线调试」，记下屏幕上的 IP 和端口首次连接点「使用配对码配对设备」，把 6 位码填进本 App':
         'With remote: Settings → About → tap "Build number" 7× to enable Developer options. Then Developer options → enable USB debugging and Wireless debugging → open Wireless debugging, note the IP and port. First time, tap "Pair using pairing code" and enter the 6-digit code here.',
@@ -411,15 +414,20 @@ class S {
 
     // —— core 错误消息（技术诊断，en 也给出）——
     '桌面版暂不支持录屏': 'Screen recording is not supported on desktop',
-    '桌面版暂不支持录屏，请用手机端': 'Screen recording is not supported on desktop; use the phone app',
-    '桌面版暂不支持源流截图，请用手机端': 'Stream capture is not supported on desktop; use the phone app',
-    '桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP': 'Auto-discovery is unavailable on desktop; tap "Manual connect" to enter the TV IP',
+    '桌面版暂不支持录屏，请用手机端':
+        'Screen recording is not supported on desktop; use the phone app',
+    '桌面版暂不支持源流截图，请用手机端':
+        'Stream capture is not supported on desktop; use the phone app',
+    '桌面版暂不支持自动发现，请点右下角「手动连接」输入电视 IP':
+        'Auto-discovery is unavailable on desktop; tap "Manual connect" to enter the TV IP',
     '桌面版更新请手动下载安装包': 'On desktop, download updates manually',
     '原生侧没有返回结果': 'No result returned from native side',
-    'ADB 桥未加载（请确认在 Android 设备上运行）': 'ADB bridge not loaded (run on an Android device)',
+    'ADB 桥未加载（请确认在 Android 设备上运行）':
+        'ADB bridge not loaded (run on an Android device)',
     'Java 桥启动超时': 'Java bridge startup timed out',
     '桥未启动': 'Bridge not started',
-    'ADB 操作超时（设备不在线或未授权？）': 'ADB operation timed out (device offline or unauthorized?)',
+    'ADB 操作超时（设备不在线或未授权？）':
+        'ADB operation timed out (device offline or unauthorized?)',
     '找不到 Java 21 或桥接层。请先运行 desktop/bridge/build-bridge.ps1，并确保 JDK 21 可通过 JAVA_HOME 找到。':
         'Java 21 or the bridge was not found. Run desktop/bridge/build-bridge.ps1 and make JDK 21 available via JAVA_HOME.',
     'Java 桥退出，退出码 ': 'Java bridge exited, code ',
@@ -429,7 +437,8 @@ class S {
     '读取播放列表失败：HTTP ': 'Failed to read playlist: HTTP ',
     '取画面失败：': 'Failed to get frame: ',
     '播放列表里没有可截取的分段': 'No capturable segment in playlist',
-    '这个流是 AES-128 加密的，截图暂不支持': 'This stream is AES-128 encrypted; capture unsupported',
+    '这个流是 AES-128 加密的，截图暂不支持':
+        'This stream is AES-128 encrypted; capture unsupported',
     '这个流不是 TS 分段，截图暂不支持': 'This stream is not TS segments; capture unsupported',
     '这个分段解不出画面，试前一个': 'Cannot decode this segment; trying the previous one',
     '这个播放列表里没有可用的视频流': 'No usable video stream in this playlist',
@@ -442,10 +451,12 @@ class S {
     '下载更新': 'Download update',
     '正在下载更新包': 'Downloading update package',
     '更新包已下载，请按提示完成安装': 'Update downloaded; follow the prompts to install',
-    '设备未授权：请在电视上点「允许调试」': 'Device unauthorized: tap "Allow debugging" on the TV',
+    '设备未授权：请在电视上点「允许调试」':
+        'Device unauthorized: tap "Allow debugging" on the TV',
     '认证失败：配对码不正确或已过期': 'Auth failed: pairing code wrong or expired',
     '连接被拒绝：电视的无线调试是否开启？': 'Connection refused: is TV wireless debugging on?',
-    '连接超时：请确保手机与电视在同一 Wi-Fi': 'Connection timed out: phone and TV must be on the same Wi-Fi',
+    '连接超时：请确保手机与电视在同一 Wi-Fi':
+        'Connection timed out: phone and TV must be on the same Wi-Fi',
     '连接被拒绝': 'Connection refused',
     '连接超时': 'Connection timed out',
     '未授权': 'Unauthorized',
@@ -456,13 +467,18 @@ class S {
     '点下方「截图」抓取电视当前画面': 'Tap "Screenshot" below to capture the TV screen',
     '输入电视 IP，端口留空默认 5555。\n\n注意：不要填「使用配对码配对设备」那个端口，\n那是配对用的，不能用来连接。':
         'Enter the TV IP; leave port blank for 5555.\n\nNote: do NOT use the port from "Pair using pairing code"—that is for pairing, not connecting.',
-    '这个流是 AES-128 加密的，当前版本不支持': 'This stream is AES-128 encrypted; unsupported in this version',
-    '这个流是 fMP4 分段，当前版本只能拼 TS，暂不支持': 'This stream uses fMP4 segments; this version only supports TS',
+    '这个流是 AES-128 加密的，当前版本不支持':
+        'This stream is AES-128 encrypted; unsupported in this version',
+    '这个流是 fMP4 分段，当前版本只能拼 TS，暂不支持':
+        'This stream uses fMP4 segments; this version only supports TS',
     '连接': 'Connect',
     '连接被拒绝：电视的无线调试是否已开启？': 'Connection refused: is TV wireless debugging on?',
-    '连接超时：请确认手机与电视在同一 Wi-Fi': 'Connection timed out: check phone and TV are on the same Wi-Fi',
-    '配对成功！现在点「手动连接」，填电视无线调试页的连接端口': 'Paired! Now tap "Manual connect" and enter the connection port shown on the TV',
-    '配对成功，但未自动发现可连接端口，请手动输入 IP': 'Paired, but no connectable port found; enter the IP manually',
+    '连接超时：请确认手机与电视在同一 Wi-Fi':
+        'Connection timed out: check phone and TV are on the same Wi-Fi',
+    '配对成功！现在点「手动连接」，填电视无线调试页的连接端口':
+        'Paired! Now tap "Manual connect" and enter the connection port shown on the TV',
+    '配对成功，但未自动发现可连接端口，请手动输入 IP':
+        'Paired, but no connectable port found; enter the IP manually',
     '配对成功，正在查找可连接端口…': 'Paired, looking for a connectable port…',
     '配对码': 'Pairing code',
     '首次使用需要输入电视上的配对码': 'First use requires the pairing code shown on the TV',
@@ -480,7 +496,8 @@ class S {
     '公开分享文件 → 取文件 ID → 拼成 drive.google.com/uc?export=download&id=ID。非官方规则，可能失效。':
         'Share publicly → get the file ID → build drive.google.com/uc?export=download&id=ID. Unofficial rule, may break.',
     'Dropbox': 'Dropbox',
-    '分享链接末尾 dl=0 改成 dl=1，保留 rlkey。': 'Change dl=0 to dl=1 at the end of the share link; keep rlkey.',
+    '分享链接末尾 dl=0 改成 dl=1，保留 rlkey。':
+        'Change dl=0 to dl=1 at the end of the share link; keep rlkey.',
     'OneDrive': 'OneDrive',
     '公开分享后取直链；改写规则未文档化、可能失效。':
         'Share publicly then get the direct link; rewrite rules are undocumented and may break.',
@@ -513,27 +530,10 @@ class S {
     '桌面端直连 {h}:{p} 成功': 'Desktop direct connection to {h}:{p} succeeded',
     '付款或激活遇到问题？': 'Payment or activation issue?',
     '客服邮箱已复制': 'Support email copied',
-    // —— 解析服务（可选后端）/ 分发失败反馈 ——
+    // —— 分发失败反馈 ——
     '未能直接打开 {ch}，可改从相册选图/视频、粘贴文案手动发布。':
         'Could not open {ch}. Pick the image/video from the album and paste the caption to publish manually.',
-    '解析服务': 'Parser service',
-    '解析服务（可选）': 'Parser service (optional)',
-    '服务根地址': 'Service base URL',
-    '兼容 /parser?url= 接口（如 netdisk-fast-download 及其兼容站点）。配置后，贴的分享链接会发送给该服务换取直链，请只填你信任的服务；留空则保持引导模式。':
-        'Works with /parser?url= APIs (netdisk-fast-download and compatible sites). Pasted share links are sent to this service for a direct link—only use services you trust. Leave empty for guidance-only mode.',
-    '已配置：{u}': 'Configured: {u}',
-    '未配置：贴分享链接时仅显示获取直链的引导':
-        'Not set up: share links only show guidance for getting a direct link',
-    '解析服务已保存': 'Parser service saved',
-    '解析服务已清除': 'Parser service cleared',
     '清除': 'Clear',
-    '贴分享链接，交给解析服务换直链':
-        'Paste a share link; the parser service converts it to a direct link',
-    '解析直链': 'Parsed direct link',
-    '连不上解析服务：{e}。请检查服务地址或网络，也可在设置里更换解析服务。':
-        'Cannot reach the parser service: {e}. Check the URL or network, or switch services in Settings.',
-    '解析服务没有返回可用直链（HTTP {c}）。这个链接可能不被支持；可稍后重试或在设置里更换解析服务。':
-        'Parser service returned no usable direct link (HTTP {c}). This link may be unsupported; retry later or switch services in Settings.',
     // —— 分发 / 作品墙 ——
     '生成分享卡片': 'Create share card',
     '写一句文案（可选）': 'Write a caption (optional)',
@@ -568,8 +568,7 @@ class S {
     '分钟': 'min',
     '已设定：{m} 分钟后开始录制': 'Scheduled: recording starts in {m} min',
     '定时录制时长已到，自动停止': 'Scheduled recording duration reached; stopped',
-    '定时录制倒计时：{s} 秒后开始，录 {m} 分钟':
-        'Scheduled: starts in {s}s, records {m} min',
+    '定时录制倒计时：{s} 秒后开始，录 {m} 分钟': 'Scheduled: starts in {s}s, records {m} min',
     // —— 按时间段定时录制 / 阶梯状态 / 日韩平台 ——
     '按时间段自动录制（设备本地时间）。请保持 App 运行：退后台或关 App 可能错过任务，错过会如实标记。':
         'Record automatically by time range (device local time). Keep the app running: backgrounding or closing it may miss the task, and missed tasks are marked honestly.',
@@ -605,10 +604,8 @@ class S {
     '已按计划录制并保存': 'Recorded and saved as scheduled',
     '开录失败，见状态栏原因': 'Failed to start recording; see status for the reason',
     '正在解析链接…': 'Resolving link…',
-    '解析成功，共 {n} 个频道，点一个开始播放':
-        'Resolved: {n} channels, tap one to play',
-    '解析完成，但没解析出频道，检查地址是否正确':
-        'Resolved, but no channels found; check the URL',
+    '解析成功，共 {n} 个频道，点一个开始播放': 'Resolved: {n} channels, tap one to play',
+    '解析完成，但没解析出频道，检查地址是否正确': 'Resolved, but no channels found; check the URL',
     '解析失败：{m}': 'Resolve failed: {m}',
     '解析失败：{e}': 'Resolve failed: {e}',
     '解析成功，正在连接播放服务器「{name}」…':
@@ -637,7 +634,8 @@ class S {
     '本机截屏仅支持 Android': 'Local screen capture is Android-only',
     '请在系统弹窗中确认截屏授权…': 'Confirm the capture permission in the system dialog…',
     '已取消截屏': 'Capture cancelled',
-    '截取当前手机屏幕，加水印后分享': 'Capture the current phone screen, add watermark, then share',
+    '截取当前手机屏幕，加水印后分享':
+        'Capture the current phone screen, add watermark, then share',
     '截屏失败：{e}': 'Capture failed: {e}',
     '分发工作台': 'Distribution desk',
     '从相册选图或视频，加水印、拼卡片、一键分享':
@@ -686,16 +684,11 @@ class S {
     '历史记录': 'History',
     '清空': 'Clear',
     '录制中 · 免费版最长 {n} 秒': 'Recording - free version max {n}s',
-    '免费版录屏到 30 秒已停止；注册版可录更长':
-        'Free version stops at 30s; Pro records longer',
-    '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。':
-        'This source has a separate audio track in fMP4 format; recording cannot merge audio and video losslessly yet, so it was blocked to avoid a silent file. Use Download for the complete file, or re-resolve via your self-hosted parser.',
+    '免费版录屏到 30 秒已停止；注册版可录更长': 'Free version stops at 30s; Pro records longer',
     '这个源的声音是独立轨道且为 fMP4 格式，切片暂无法合并音画，已拦下避免存出无声文件。':
         'This source has a separate audio track in fMP4 format; clipping cannot merge audio and video yet, so it was blocked to avoid a silent file.',
-    '正在录制「{name}」…免费版 30 秒':
-        'Recording "{name}"... free version 30s',
-    '免费版录像到 30 秒已停止；注册版不限时':
-        'Free version stops at 30s; Pro is unlimited',
+    '正在录制「{name}」…免费版 30 秒': 'Recording "{name}"... free version 30s',
+    '免费版录像到 30 秒已停止；注册版不限时': 'Free version stops at 30s; Pro is unlimited',
     '已离线激活（国内网络暂不可达），功能已解锁':
         'Activated offline (server unreachable); all features unlocked',
     '{n}（配对）': '{n} (pairing)',
@@ -828,15 +821,12 @@ class S {
     // —— 通用平台分享页解析 ——
     '平台分享链接': 'Platform share links',
     '贴各平台视频分享链接': 'Paste a video share link from any platform',
-    '这个链接不属于已支持的平台分享页。':
-        'This link is not a supported platform share page.',
+    '这个链接不属于已支持的平台分享页。': 'This link is not a supported platform share page.',
     '这台 Windows 电脑没有安装 WebView2 运行时，无法在 App 内解析分享链接。请安装微软 WebView2 Runtime 后重试；也可以在平台里复制直链后粘贴播放。':
         'This Windows PC does not have the WebView2 Runtime installed, so share links cannot be parsed in-app. Install the Microsoft WebView2 Runtime and retry, or copy a direct link on the platform and paste it here.',
     '{p}视频': '{p} video',
     '{p}页面加载失败（{e}）。请检查网络后重试；也可以在平台里复制直链后粘贴播放。':
         'Failed to load the {p} page ({e}). Check your network and retry, or copy a direct link on the platform and paste it here.',
-    '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里；或配置自建解析服务并在服务侧放自己的 Cookie。':
-        'This {p} content requires login, so in-app parsing cannot get a playable address. Open it with your own account on {p} first, then copy a direct link and paste it here; or configure your own parser service with your cookies on the server side.',
     '这个{p}内容可能已被删除或设为私密，页面里没有可播放地址。':
         'This {p} content may have been deleted or made private; the page has no playable address.',
     '{p}对这次访问弹出了验证码，App 内解析被风控拦下。稍等一会儿再试，或先在{p}里打开这个内容再回来贴链接。':
@@ -860,8 +850,7 @@ class S {
     'B 站接口返回错误（代码 {c}）。': 'Bilibili API error (code {c}).',
     '没有读到这个视频的分集信息，解析停止。':
         'Could not read this video’s episode info; parsing stopped.',
-    'B 站没有给出播放地址（代码 {c}）。':
-        'Bilibili returned no playback URL (code {c}).',
+    'B 站没有给出播放地址（代码 {c}）。': 'Bilibili returned no playback URL (code {c}).',
     '这个视频没有可直接播放的单文件流：可能需要登录、大会员或属于付费/地区限定内容。本工具不绕过权限，请用你有权限的官方方式观看。':
         'This video has no directly playable single-file stream: it may need sign-in, a premium membership, or be paid/region-locked. This tool does not bypass access controls; please watch it through official means you are entitled to.',
     'B 站返回的播放地址为空，解析停止。':
@@ -889,8 +878,7 @@ class S {
     '直播': 'Live',
     'B站直播 · 房间 {id}': 'Bilibili Live · Room {id}',
     '哔哩哔哩 · 直播': 'Bilibili · Live',
-    'B 站直播接口返回错误（代码 {c}）。':
-        'Bilibili live API returned an error (code {c}).',
+    'B 站直播接口返回错误（代码 {c}）。': 'Bilibili live API returned an error (code {c}).',
     'B 站直播接口返回了无法识别的数据，解析停止。':
         'Bilibili live API returned unrecognized data; parsing stopped.',
     '这个直播间已加密或被锁定，无法播放（不绕过权限）。':
@@ -899,8 +887,6 @@ class S {
         'This live room is not streaming right now; try again once it goes live.',
     '这个直播间没有给出可播放的拉流地址，可能需要登录或属于付费内容。':
         'This live room returned no playable stream URL; it may require sign-in or be paid content.',
-    'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。':
-        'YouTube returned no directly playable stream: neither a muxed stream nor a pairable set of separate audio/video streams (signature-ciphered formats are not deciphered). Configure your own parser service and it will be handed off automatically.',
     '合流': 'merged A/V',
     '画面已播放，但合流声音轨加载失败（地址可能已过期），重新解析这条链接可重试':
         'Video is playing, but the separate audio track failed to load (the address may have expired). Resolve the link again to retry.',
@@ -910,38 +896,26 @@ class S {
     '正在下载画面轨…': 'Downloading video track…',
     '正在下载声音轨…': 'Downloading audio track…',
     '正在合并音视频…': 'Merging audio and video…',
-    '合流下载是注册版（Pro）功能：解锁后可把画面与声音合并保存为带声音的文件': 'Merged download is a Pro feature: unlock to save video and audio merged into one file with sound',
+    '合流下载是注册版（Pro）功能：解锁后可把画面与声音合并保存为带声音的文件':
+        'Merged download is a Pro feature: unlock to save video and audio merged into one file with sound',
     '画面轨不是可合并的 H.264 格式': 'Video track is not mergeable H.264',
     '声音轨不是可合并的 AAC 格式': 'Audio track is not mergeable AAC',
     '合并后没有可播放内容': 'Nothing playable after merging',
     '合并下载失败：HTTP {c}': 'Merge download failed: HTTP {c}',
     '文件太大，改用流式播放': 'File too large; falling back to streaming',
-    '合并下载失败：服务器没有返回内容':
-        'Merge download failed: server returned nothing',
-    '这是合流播放源（画面与声音是两条流），录像只能录到无声画面，已拦下避免存出坏文件。截图可用；需要完整文件时，配置自建解析服务后重新解析可拿到音画合一的地址再下载。':
-        'This is a merged A/V source (video and audio are separate streams); recording would capture silent video, so it is blocked to avoid a broken file. Screenshots still work. For a complete file, resolve again via your self-hosted parser service to get a single audio+video address, then download.',
+    '合并下载失败：服务器没有返回内容': 'Merge download failed: server returned nothing',
     '合流播放源（画面与声音分离）不支持切片；截图可用。':
         'Merged A/V sources (separate audio/video) do not support clipping; screenshots still work.',
-    '这是合流播放源（画面与声音是两条流），整文件下载只能下到无声画面，已拦下避免存出坏文件。配置自建解析服务后重新解析，可拿到音画合一的地址再下载。':
-        'This is a merged A/V source (video and audio are separate streams); a full-file download would be silent video, so it is blocked to avoid a broken file. Resolve again via your self-hosted parser service to get a single audio+video address, then download.',
     '合流播放源（画面与声音分离）不支持转推；转推目前支持 HLS 直播源。':
         'Merged A/V sources (separate audio/video) do not support relay; relay currently supports HLS live sources.',
     'YouTube 接口请求失败：HTTP {c}。': 'YouTube API request failed: HTTP {c}.',
     '连不上 YouTube 接口：{e}。请检查网络（海外站点常需代理）。':
         'Cannot reach the YouTube API: {e}. Check your network (overseas sites often need a proxy).',
-    '{m}（已自动转交你的解析服务，同样没有解析成功。）':
-        '{m} (Also handed off to your parser service automatically; it could not resolve it either.)',
-    '{m}（已自动转交你的解析服务，同样没有解析成功：{d}。若解析服务与本机走同一网络出口、或服务侧没有配置你自己的该平台账号 Cookie，平台的机器人检查/登录墙同样会拦它。）':
-        '{m} (Also handed off to your parser service automatically; it failed too: {d}. If the service shares this device\'s network exit, or has no cookie from your own account for that platform configured on the server side, the platform bot check / sign-in wall will block it the same way.)',
-    '出路：换一个网络/代理出口或稍后重试；或在设置里配置你自己的解析服务并在服务侧登录你自己的 YouTube 账号（Cookie 只留在你的服务器），之后这类链接会自动转交处理。':
-        'Options: switch network/proxy exit or retry later; or configure your own parser service in Settings and sign in with your own YouTube account on the server side (cookies stay on your server), after which links like this are handed off automatically.',
     'YouTube（App 内直解）': 'YouTube (in-app)',
     '贴视频链接（watch / youtu.be / Shorts 都行），App 直接解析出可播放的画面。':
         'Paste a video link (watch / youtu.be / Shorts); the app resolves a playable stream in-app.',
     '只支持公开视频；需要登录、会员或年龄验证的内容会如实提示，本工具不绕过。':
         'Public videos only; content needing sign-in, membership or age verification is reported honestly — this tool does not bypass access controls.',
-    '优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）；仍不行且配置了自建解析服务时自动转交处理。':
-        'Muxed streams with audio are preferred; when only separate audio/video streams exist they are played merged (two streams in sync); failing that, with a self-hosted parser service configured the link is handed off automatically.',
     // —— 一键分发队列 ——
     '可多选平台一次备齐：文案会按各平台习惯自动适配，图片按推荐比例生成变体。':
         'Select multiple platforms to prepare at once: captions adapt to each platform’s conventions and images get recommended-aspect variants.',
@@ -987,17 +961,9 @@ class S {
     '下载失败：HTTP {c}': 'Download failed: HTTP {c}',
     '下载失败：服务器没有返回内容': 'Download failed: the server returned no content',
     '下载失败：{e}': 'Download failed: {e}',
-    // —— 推广入口（可封存） ——
-    '给项目点个 Star': 'Star the project',
-    '在 GitHub 上鼓励一下，帮更多人发现 ScreenBridge':
-        'Give it a star on GitHub and help more people discover ScreenBridge',
-    '把 ScreenBridge 推荐给朋友': 'Recommend ScreenBridge to friends',
-    '电视截图、源流解析、一键分发，分享给用得上的人':
-        'TV capture, stream parsing and one-tap distribution — share it with people who need it',
     '开通解析会员（Pro）': 'Unlock Parsing Pro',
     '解锁平台/网盘解析、整文件下载与全部注册版功能':
         'Unlock platform & cloud-drive parsing, full-file downloads and all Pro features',
-    '推广文案已复制，去粘贴分享吧': 'Promo text copied — paste it anywhere to share',
     '保存解析文件前先确认': 'One check before saving parsed files',
     '整文件下载会把解析到的原始文件完整存到本机。请只下载你有权保存的内容（自己账号的、公开授权的，或供个人时移观看的），不要批量下载、传播或用于商业用途。\n\n会员、付费与 DRM 保护的内容，解析器不会提供下载，本工具也不会绕过。':
         'Full-file download saves the original parsed file to this device. Only download content you have the right to keep (your own account, openly licensed, or for personal time-shifting). Do not bulk-download, redistribute, or use commercially.\n\nMember-only, paid and DRM-protected content is never offered for download, and this tool does not bypass those protections.',
@@ -1007,7 +973,8 @@ class S {
         'You have completed {c} files today, about {gb} GB. To prevent bulk abuse, full-file downloads have a daily safety limit (the same for everyone, unrelated to payment). It resets tomorrow.',
     '知道了': 'Got it',
     // —— 黑屏帧引导 / 分享卡模板 / 我的 ——
-    '这段内容受保护，只能截到黑屏': 'This content is protected; only a black frame can be captured',
+    '这段内容受保护，只能截到黑屏':
+        'This content is protected; only a black frame can be captured',
     '这段内容截不到图': 'This content cannot be captured',
     '电视正在播放的内容受版权保护（DRM/安全窗口），系统截图只能得到黑屏，本工具不会绕过保护。\n\n换个路子：如果这段内容来自视频平台或直播源，到「源流」页贴上链接解析播放，解析到的画面可以截图、录制和下载。':
         'What the TV is playing is protected (DRM / secure window), so system capture only gets a black frame, and this tool does not bypass that protection.\n\nAnother route: if the content comes from a video platform or a live stream, paste its link on the Streams page and play it there — parsed playback can be captured, recorded and downloaded.',
@@ -1069,10 +1036,6 @@ class S {
         'Merged audio track failed to load (link may have expired); picture is buffering. Re-resolve the link to retry',
     '高清流一直缓冲不出画，正在改用低清晰度重试…':
         'HD stream keeps buffering with no picture; retrying at lower quality…',
-    'App 内流一直缓冲不出画，正在转交解析服务重试…':
-        'In-app stream keeps buffering with no picture; handing off to your parse service…',
-    '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。多为网络到播放服务器太慢或地址被限速，换网络或稍后重试；配置自建解析服务后可自动转交处理。':
-        'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later. A self-hosted parse service enables automatic hand-off.',
     '播放器日志：{log}': 'Player log: {log}',
     '播放被服务器拒绝（403），正在改走直连重试…':
         'Server rejected playback (403); retrying with a direct connection…',
@@ -1081,36 +1044,16 @@ class S {
     '请求形态：{d}': 'Request shape: {d}',
     '有界 {a}，开放 {b}': 'bounded {a}, open-ended {b}',
     '原始流': 'the original stream',
-    '低清晰度/解析服务回退': 'lower-quality / parse-service fallback',
     '源流播放器化': 'Stream playback becomes a real player',
     '源流播放补齐完整播放器操作：全屏横屏、点画面出控制层（上下频道/进度/倍速）、双击快进快退、直播标记、播放常亮；捕获按钮移到窗口下方不挡画面；大屏自动双栏，左播放右频道。':
         'Full player controls for stream playback: fullscreen landscape, tap for controls (prev/next channel, seek, speed), double-tap seek, LIVE badge, screen stays awake; capture buttons moved below the window; wide screens get a two-pane layout.',
     '分享与解析体验改进': 'Sharing & parsing experience pass',
     '粘贴整段分享文案自动截出网址；分享卡日期可定制；更新包下载位置可选；新增自建解析后端引导；Pro 价格口径与购买页统一。':
         'Pasted share text yields its URL automatically; share-card date is customizable; the update download folder is selectable; self-hosted parser guidance added; Pro pricing aligned with the store pages.',
-    '自建解析后端': 'Self-hosted parser backend',
-    '如何自建解析后端？': 'How do I self-host a parser backend?',
-    '抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接，需要一个跑在你自己电脑或 NAS 上的解析后端（项目自带、免费开源）。App 本身不运营解析服务器，你的链接只发给自己的后端。':
-        'Share links from Douyin, Kuaishou, Xiaohongshu, Weibo, X, Instagram, Facebook, Reddit and similar platforms need a parser backend running on your own PC or NAS (included with the project, free and open source). The app runs no parsing servers; your links go only to your own backend.',
-    '1. 在电脑上装好 Docker，打开项目的 backend 文件夹':
-        '1. Install Docker on your PC and open the project\'s backend folder',
-    '2. 一条命令启动：docker compose up -d --build（Windows 可直接运行 backend 里的 deploy-windows.ps1 一键脚本）':
-        '2. Start it with one command: docker compose up -d --build (on Windows, just run deploy-windows.ps1 in backend)',
-    '3. 手机与电脑连同一个 Wi-Fi，在「设置 → 解析服务」里填 http://电脑局域网IP:8080 并保存':
-        '3. Put phone and PC on the same Wi-Fi, then enter http://<PC LAN IP>:8080 under Settings → Parse service and save',
-    '配好后，贴这些平台的分享链接就能直接解析播放。B 站与 YouTube 公开视频 App 内已能直解，不需要后端。':
-        'Once set up, share links from those platforms resolve and play directly. Bilibili and public YouTube videos resolve in-app and need no backend.',
-    '只在自己的局域网内使用，不要把端口映射到公网；个别站点需要的 Cookie 只放在你自己的后端里，不经过 App。':
-        'Use it only on your own LAN; never forward the ports to the public internet. Cookies some sites need live only in your own backend, never in the app.',
-    '完整部署指南': 'Full deployment guide',
-    '自建后端（一劳永逸，推荐）': 'Self-hosted backend (set up once, recommended)',
-    '在自己的电脑/NAS 上跑项目自带的解析后端（设置 → 解析服务 →「如何自建解析后端？」有最短步骤），抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接贴进来就能直接播。':
-        'Run the included parser backend on your own PC/NAS (shortest steps under Settings → Parse service → "How do I self-host?"), and share links from Douyin, Kuaishou, Xiaohongshu, Weibo, X, Instagram, Facebook, Reddit and more will just play.',
     '一次性买断 {p}': 'One-time purchase: {p}',
     '流媒体平台与网盘解析属于注册版功能。个人免费版可正常使用直连截图/录屏与 M3U 源流。':
         'Platform and cloud-drive parsing are Pro features. The free version covers direct capture and M3U streams.',
-    '在「关于」页输入授权码即可解锁。':
-        'Enter a license code on the About page to unlock.',
+    '在「关于」页输入授权码即可解锁。': 'Enter a license code on the About page to unlock.',
     '选择文件夹…': 'Choose folder…',
     '选择下载位置…': 'Choose download location…',
     '打开文件夹': 'Open folder',
@@ -1132,10 +1075,6 @@ class S {
     '请按 host:端口 填写': 'use host:port',
     '已设置：{u}（覆盖自动检测）': 'Set: {u} (overrides auto-detection)',
     '未设置：自动检测系统代理': 'Not set: auto-detect system proxy',
-    '配对自建网关': 'Pair self-hosted gateway',
-    '粘贴配对码一键配置，免手填地址': 'Paste a pairing code to auto-configure',
-    '登录取 Cookie': 'Sign in for cookies',
-    '登录自己的账号，Cookie 只发往你的网关': 'Sign in with your account; cookies go only to your gateway',
     '双轨声音加载失败，正在下载合并后播放…': 'Dual-track audio failed; downloading to merge…',
     '频道健康检查': 'Channel health check',
     '正在检查频道健康…': 'Checking channel health…',
@@ -1159,32 +1098,42 @@ class S {
     '停止推流': 'Stop streaming',
     '切片': 'Clip',
     '切片失败：{e}': 'Clip failed: {e}',
-    '切片目前支持 HLS 直播源；这个源可用「录像」手动截取': 'Clipping currently supports HLS live sources; use Record to capture this source manually',
-    '切片缓冲还没准备好，直播播放几秒后再试': 'Clip buffer is not ready yet — play the live stream for a few seconds and retry',
+    '切片目前支持 HLS 直播源；这个源可用「录像」手动截取':
+        'Clipping currently supports HLS live sources; use Record to capture this source manually',
+    '切片缓冲还没准备好，直播播放几秒后再试':
+        'Clip buffer is not ready yet — play the live stream for a few seconds and retry',
     '加密流缺少密钥地址': 'Encrypted stream is missing its key URL',
     '去解锁': 'Unlock',
     '只保存在内存里，不会存到手机上': 'Kept in memory only, never stored on this phone',
-    '只支持 rtmp:// 或 rtmps:// 推流地址': 'Only rtmp:// or rtmps:// stream URLs are supported',
-    '在你直播间后台的「开播设置」里获取': 'From the streaming settings in your live room dashboard',
+    '只支持 rtmp:// 或 rtmps:// 推流地址':
+        'Only rtmp:// or rtmps:// stream URLs are supported',
+    '在你直播间后台的「开播设置」里获取':
+        'From the streaming settings in your live room dashboard',
     '已切片最近 {s} 秒': 'Clipped the last {s} seconds',
     '已开始推流': 'Streaming started',
     '已有一路推流在进行，先停止当前推流': 'A stream is already live — stop it first',
     '开始推流': 'Start streaming',
     '我确认': 'I confirm',
-    '把解析到的直播流转推到你自己的直播间，属于注册版功能。电视画面推流免费可用。': 'Relaying a parsed live stream to your own live room is a Pro feature. TV-screen streaming is free.',
+    '把解析到的直播流转推到你自己的直播间，属于注册版功能。电视画面推流免费可用。':
+        'Relaying a parsed live stream to your own live room is a Pro feature. TV-screen streaming is free.',
     '推流': 'Stream',
     '推流中 {t}': 'Live {t}',
-    '推流地址缺少应用名，应形如 rtmp://服务器/应用名': 'Stream URL is missing the app name, e.g. rtmp://server/app',
+    '推流地址缺少应用名，应形如 rtmp://服务器/应用名':
+        'Stream URL is missing the app name, e.g. rtmp://server/app',
     '推流已停止': 'Streaming stopped',
     '推流服务器地址': 'Stream server URL',
-    '推流服务器地址格式不对，应形如 rtmp://服务器/应用名': 'Stream server URL looks wrong; expected rtmp://server/app',
+    '推流服务器地址格式不对，应形如 rtmp://服务器/应用名':
+        'Stream server URL looks wrong; expected rtmp://server/app',
     '推流码': 'Stream key',
     '推流连接已断开': 'Stream connection lost',
     '推流连接被服务器关闭': 'Stream connection closed by the server',
     '服务器创建推流通道失败': 'Server failed to create the publish stream',
-    '服务器拒绝了连接（检查推流地址与应用名）': 'Server rejected the connection (check the stream URL and app name)',
-    '服务器未接受推流（推流码可能已过期，请到直播间后台重新获取）': 'Server did not accept the stream (the stream key may have expired — get a fresh one from your live room dashboard)',
-    '桌面版暂不支持电视推流，请用手机端': 'TV streaming is not supported on desktop yet; use the phone app',
+    '服务器拒绝了连接（检查推流地址与应用名）':
+        'Server rejected the connection (check the stream URL and app name)',
+    '服务器未接受推流（推流码可能已过期，请到直播间后台重新获取）':
+        'Server did not accept the stream (the stream key may have expired — get a fresh one from your live room dashboard)',
+    '桌面版暂不支持电视推流，请用手机端':
+        'TV streaming is not supported on desktop yet; use the phone app',
     '正在连接推流服务器…': 'Connecting to stream server…',
     '注册版功能': 'Pro feature',
     '源直播已结束，转推停止': 'Source live stream ended; relay stopped',
@@ -1193,17 +1142,24 @@ class S {
     '请先确认转推合规声明': 'Please confirm the relay compliance notice first',
     '请填写推流服务器地址': 'Enter the stream server URL',
     '请填写推流码（在你直播间后台获取）': 'Enter the stream key (from your live room dashboard)',
-    '转推你有权分发的内容到你自己的直播间': 'Relay content you have the right to distribute, to your own live room',
+    '转推你有权分发的内容到你自己的直播间':
+        'Relay content you have the right to distribute, to your own live room',
     '转推到我的直播间': 'Relay to my live room',
     '转推合规确认': 'Relay compliance confirmation',
     '转推是注册版功能': 'Relay is a Pro feature',
-    '转推目前支持 TS 分段的 HLS 直播源，这个源是 fMP4 格式': 'Relay currently supports HLS live sources with TS segments; this source is fMP4',
-    '这个流用的是 {m} 加密，当前只支持 AES-128': 'This stream uses {m} encryption; only AES-128 is supported',
+    '转推目前支持 TS 分段的 HLS 直播源，这个源是 fMP4 格式':
+        'Relay currently supports HLS live sources with TS segments; this source is fMP4',
+    '这个流用的是 {m} 加密，当前只支持 AES-128':
+        'This stream uses {m} encryption; only AES-128 is supported',
     '连不上推流服务器：{e}': 'Cannot reach the stream server: {e}',
-    '这个源的编码是 {c}，转推目前只支持 H.264 + AAC': 'This source uses {c}; relay currently supports H.264 + AAC only',
-    '转推是把你解析到的直播流，推送到你自己填写的 RTMP 地址（你自己的直播间）。\n\n请确认：\n· 只转推你有权分发的内容（你自己的直播、已获授权的内容）；\n· 未经授权转播他人直播内容可能侵犯版权，责任由你自行承担；\n· 本工具不提供任何直播源，也不与任何平台账号打通。\n\n点击「我确认」表示你已阅读并接受以上约定。': 'Relay pushes the live stream you parsed to the RTMP address you entered (your own live room).\n\nPlease confirm:\n· Only relay content you have the right to distribute (your own stream, or content you are licensed for);\n· Rebroadcasting others’ live content without permission may infringe copyright, and that responsibility is yours;\n· This tool provides no live sources and does not integrate with any platform account.\n\nTapping “I confirm” means you have read and accept the above.',
-    '说明：转推的是你当前解析播放的这一条直播流，目标是你自己的直播间。只转推你有权分发的内容；同时只能转推一路；转推内容不保存在手机上。目前支持 TS 分段的 HLS 源（H.264 + AAC）。': 'Note: this relays the live stream you are currently playing, to your own live room. Only relay content you have the right to distribute; one relay at a time; relayed content is not stored on this phone. Currently supports HLS sources with TS segments (H.264 + AAC).',
-    '说明：把已连接电视的画面实时推到你自己的直播间，电视端不用装任何东西。只有画面、没有声音（电视录屏不采集音频）；电视端单次录制上限约 3 分钟，到期会自动续上，续上瞬间画面可能短暂停顿。受 DRM 保护的内容系统层面无法截取，推流同样会是黑屏。': 'Note: streams the connected TV screen live to your own live room, with nothing installed on the TV. Video only, no audio (TV screen recording captures no sound); the TV records in ~3-minute stretches and restarts automatically, which may cause a brief pause. DRM-protected content cannot be captured at system level and will stream as a black screen.',
+    '这个源的编码是 {c}，转推目前只支持 H.264 + AAC':
+        'This source uses {c}; relay currently supports H.264 + AAC only',
+    '转推是把你解析到的直播流，推送到你自己填写的 RTMP 地址（你自己的直播间）。\n\n请确认：\n· 只转推你有权分发的内容（你自己的直播、已获授权的内容）；\n· 未经授权转播他人直播内容可能侵犯版权，责任由你自行承担；\n· 本工具不提供任何直播源，也不与任何平台账号打通。\n\n点击「我确认」表示你已阅读并接受以上约定。':
+        'Relay pushes the live stream you parsed to the RTMP address you entered (your own live room).\n\nPlease confirm:\n· Only relay content you have the right to distribute (your own stream, or content you are licensed for);\n· Rebroadcasting others’ live content without permission may infringe copyright, and that responsibility is yours;\n· This tool provides no live sources and does not integrate with any platform account.\n\nTapping “I confirm” means you have read and accept the above.',
+    '说明：转推的是你当前解析播放的这一条直播流，目标是你自己的直播间。只转推你有权分发的内容；同时只能转推一路；转推内容不保存在手机上。目前支持 TS 分段的 HLS 源（H.264 + AAC）。':
+        'Note: this relays the live stream you are currently playing, to your own live room. Only relay content you have the right to distribute; one relay at a time; relayed content is not stored on this phone. Currently supports HLS sources with TS segments (H.264 + AAC).',
+    '说明：把已连接电视的画面实时推到你自己的直播间，电视端不用装任何东西。只有画面、没有声音（电视录屏不采集音频）；电视端单次录制上限约 3 分钟，到期会自动续上，续上瞬间画面可能短暂停顿。受 DRM 保护的内容系统层面无法截取，推流同样会是黑屏。':
+        'Note: streams the connected TV screen live to your own live room, with nothing installed on the TV. Video only, no audio (TV screen recording captures no sound); the TV records in ~3-minute stretches and restarts automatically, which may cause a brief pause. DRM-protected content cannot be captured at system level and will stream as a black screen.',
     '播单里没有启用的条目': 'No enabled items in the playlist',
     '推流中': 'Streaming',
     '开始推流「{t}」': 'Now streaming "{t}"',
@@ -1219,21 +1175,28 @@ class S {
     '播单第 {n} 轮播完，开始下一轮': 'Playlist round {n} done; starting next round',
     '无人推流直播是注册版功能': 'Unattended loop streaming is a Pro feature',
     '文件不存在：{p}': 'File not found: {p}',
-    '文件超过 512MB，无人推流暂不支持这么大的本地文件': 'File is over 512MB; unattended streaming does not support local files that large yet',
-    '无人推流的网络条目目前支持 HLS 源，这个地址不是 HLS 播放列表': 'Network items currently support HLS sources; this URL is not an HLS playlist',
-    '无人推流目前支持 TS 分段的 HLS 源，这个源是 fMP4 格式': 'Currently supports HLS sources with TS segments; this source is fMP4',
-    '这个源的编码是 {c}，无人推流目前只支持 H.264 + AAC': 'This source uses {c}; unattended streaming currently supports H.264 + AAC only',
+    '文件超过 512MB，无人推流暂不支持这么大的本地文件':
+        'File is over 512MB; unattended streaming does not support local files that large yet',
+    '无人推流的网络条目目前支持 HLS 源，这个地址不是 HLS 播放列表':
+        'Network items currently support HLS sources; this URL is not an HLS playlist',
+    '无人推流目前支持 TS 分段的 HLS 源，这个源是 fMP4 格式':
+        'Currently supports HLS sources with TS segments; this source is fMP4',
+    '这个源的编码是 {c}，无人推流目前只支持 H.264 + AAC':
+        'This source uses {c}; unattended streaming currently supports H.264 + AAC only',
     '添加 HLS 频道': 'Add HLS channel',
     'HLS 地址（m3u8）': 'HLS URL (m3u8)',
     '名称（可空）': 'Name (optional)',
-    '最近播放里没有 HLS 频道，先去源流解析播放一条': 'No HLS channels in recent playback yet — play one from stream parsing first',
+    '最近播放里没有 HLS 频道，先去源流解析播放一条':
+        'No HLS channels in recent playback yet — play one from stream parsing first',
     '从最近播放添加 HLS 频道': 'Add HLS channel from recent playback',
     '已开始无人推流': 'Unattended streaming started',
     '无人推流已停止': 'Unattended streaming stopped',
-    '无人推流直播（播单循环推流）属于注册版功能。电视画面推流免费可用。': 'Unattended loop streaming is a Pro feature. TV-screen streaming is free.',
+    '无人推流直播（播单循环推流）属于注册版功能。电视画面推流免费可用。':
+        'Unattended loop streaming is a Pro feature. TV-screen streaming is free.',
     '无人推流直播': 'Unattended loop streaming',
     '播单（按顺序推，播完自动下一条）': 'Playlist (plays in order, auto-advances)',
-    '播单是空的：添加本地视频文件或 HLS 频道。': 'Playlist is empty: add local video files or HLS channels.',
+    '播单是空的：添加本地视频文件或 HLS 频道。':
+        'Playlist is empty: add local video files or HLS channels.',
     '添加本地视频': 'Add local video',
     '添加文件夹（整批循环）': 'Add folder (batch loop)',
     '读取文件夹失败：{e}': 'Could not read folder: {e}',
@@ -1243,10 +1206,13 @@ class S {
     '水印叠加': 'watermark overlay',
     '转码': 'transcode',
     '大文件': 'large file',
-    '水印需要本机 ffmpeg，未探测到，本条不叠水印照常推流': 'Watermark needs a local ffmpeg; none found, streaming this item without watermark',
-    '这个格式需要本机 ffmpeg 转码推流，未探测到 ffmpeg（放到程序同目录或加入 PATH 后重试）': 'This format needs a local ffmpeg to transcode; none found (put ffmpeg next to the app or on PATH and retry)',
+    '水印需要本机 ffmpeg，未探测到，本条不叠水印照常推流':
+        'Watermark needs a local ffmpeg; none found, streaming this item without watermark',
+    '这个格式需要本机 ffmpeg 转码推流，未探测到 ffmpeg（放到程序同目录或加入 PATH 后重试）':
+        'This format needs a local ffmpeg to transcode; none found (put ffmpeg next to the app or on PATH and retry)',
     '推流时 Logo 作水印（右上角）': 'Logo as watermark while streaming (top-right)',
-    '需桌面版本机 ffmpeg 转码；没有则不叠水印照常推流': 'Needs a local ffmpeg on desktop; without it, streams without watermark',
+    '需桌面版本机 ffmpeg 转码；没有则不叠水印照常推流':
+        'Needs a local ffmpeg on desktop; without it, streams without watermark',
     '从最近播放添加': 'Add from recent',
     '循环播放播单': 'Loop playlist',
     '关：整单播完自动停止': 'Off: stop after the playlist finishes',
@@ -1255,8 +1221,10 @@ class S {
     '开始无人推流': 'Start unattended streaming',
     '推流日志': 'Streaming log',
     '无人推流直播（播单循环）': 'Unattended loop streaming (playlist)',
-    '无人推流直播是把你播单里的内容（本地文件 / 你添加的频道），循环推送到你自己填写的 RTMP 地址（你自己的直播间）。\n\n请确认：\n· 只推你有权分发的内容（你自己的作品、已获授权的内容）；\n· 未经授权直播他人内容可能侵犯版权，责任由你自行承担；\n· 本工具不提供任何直播源，也不与任何平台账号打通；\n· 直播平台对无人/循环直播的规则由你自行遵守。\n\n点击「我确认」表示你已阅读并接受以上约定。': 'Unattended loop streaming pushes your playlist (local files / channels you added) in a loop to the RTMP address you entered (your own live room).\n\nPlease confirm:\n· Only stream content you have the right to distribute (your own work, or content you are licensed for);\n· Streaming others’ content without permission may infringe copyright, and that responsibility is yours;\n· This tool provides no live sources and does not integrate with any platform account;\n· Platform rules on unattended/loop streaming are yours to follow.\n\nTapping “I confirm” means you have read and accept the above.',
-    '说明：本地 H.264 + AAC 的 MP4/MOV 直接推；桌面版探测到本机 ffmpeg 时，其他格式/编码、大文件自动转码推，个人包装里开启后 Logo 作水印叠右上角（ffmpeg 放程序同目录或加入 PATH）。网络条目支持 TS 分段的 HLS 源，直播频道没有结束点会一直推。条目切换不是帧级无缝，会有短暂间隔。推流期间保持唤醒；安卓退后台仍可能被系统回收，建议保持 App 在前台。只推你有权分发的内容，直播平台对无人直播的规则由你自行遵守。': 'Note: local H.264 + AAC MP4/MOV streams directly; on desktop with a local ffmpeg detected, other formats/codecs and large files transcode automatically, and the Logo can overlay as a top-right watermark when enabled in Personal packaging (put ffmpeg next to the app or on PATH). Network items support HLS with TS segments, and live channels have no end point so they stream until stopped or error. Item transitions are not frame-seamless — expect a brief gap. The device stays awake while streaming; on Android the app may still be reclaimed in the background, so keep it in the foreground. Only stream content you have the right to distribute; platform rules on unattended streaming are yours to follow.',
+    '无人推流直播是把你播单里的内容（本地文件 / 你添加的频道），循环推送到你自己填写的 RTMP 地址（你自己的直播间）。\n\n请确认：\n· 只推你有权分发的内容（你自己的作品、已获授权的内容）；\n· 未经授权直播他人内容可能侵犯版权，责任由你自行承担；\n· 本工具不提供任何直播源，也不与任何平台账号打通；\n· 直播平台对无人/循环直播的规则由你自行遵守。\n\n点击「我确认」表示你已阅读并接受以上约定。':
+        'Unattended loop streaming pushes your playlist (local files / channels you added) in a loop to the RTMP address you entered (your own live room).\n\nPlease confirm:\n· Only stream content you have the right to distribute (your own work, or content you are licensed for);\n· Streaming others’ content without permission may infringe copyright, and that responsibility is yours;\n· This tool provides no live sources and does not integrate with any platform account;\n· Platform rules on unattended/loop streaming are yours to follow.\n\nTapping “I confirm” means you have read and accept the above.',
+    '说明：本地 H.264 + AAC 的 MP4/MOV 直接推；桌面版探测到本机 ffmpeg 时，其他格式/编码、大文件自动转码推，个人包装里开启后 Logo 作水印叠右上角（ffmpeg 放程序同目录或加入 PATH）。网络条目支持 TS 分段的 HLS 源，直播频道没有结束点会一直推。条目切换不是帧级无缝，会有短暂间隔。推流期间保持唤醒；安卓退后台仍可能被系统回收，建议保持 App 在前台。只推你有权分发的内容，直播平台对无人直播的规则由你自行遵守。':
+        'Note: local H.264 + AAC MP4/MOV streams directly; on desktop with a local ffmpeg detected, other formats/codecs and large files transcode automatically, and the Logo can overlay as a top-right watermark when enabled in Personal packaging (put ffmpeg next to the app or on PATH). Network items support HLS with TS segments, and live channels have no end point so they stream until stopped or error. Item transitions are not frame-seamless — expect a brief gap. The device stays awake while streaming; on Android the app may still be reclaimed in the background, so keep it in the foreground. Only stream content you have the right to distribute; platform rules on unattended streaming are yours to follow.',
     '全部推流通道已断开': 'All stream channels disconnected',
     '至少添加一个推流通道': 'Add at least one stream channel',
     '全部推流通道连接失败': 'All stream channels failed to connect',
@@ -1266,12 +1234,18 @@ class S {
     '快手（需平台权限）': 'Kuaishou (platform permission required)',
     '微信视频号（需平台权限）': 'WeChat Channels (platform permission required)',
     '自定义地址': 'Custom endpoint',
-    '在 B 站直播中心开播后复制推流地址与推流码（地址可能因账号而异，以后台为准）': 'Copy the stream URL and key from Bilibili Live Center after starting a stream (the URL may vary by account)',
-    '在 YouTube 直播控制室复制串流网址与串流密钥': 'Copy the stream URL and stream key from YouTube Live Control Room',
-    '在 Twitch 创作者仪表板复制主串流密钥': 'Copy your primary stream key from the Twitch Creator Dashboard',
-    '抖音第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里': 'Third-party RTMP to Douyin requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
-    '快手第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里': 'Third-party RTMP to Kuaishou requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
-    '视频号第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里': 'Third-party RTMP to WeChat Channels requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
+    '在 B 站直播中心开播后复制推流地址与推流码（地址可能因账号而异，以后台为准）':
+        'Copy the stream URL and key from Bilibili Live Center after starting a stream (the URL may vary by account)',
+    '在 YouTube 直播控制室复制串流网址与串流密钥':
+        'Copy the stream URL and stream key from YouTube Live Control Room',
+    '在 Twitch 创作者仪表板复制主串流密钥':
+        'Copy your primary stream key from the Twitch Creator Dashboard',
+    '抖音第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里':
+        'Third-party RTMP to Douyin requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
+    '快手第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里':
+        'Third-party RTMP to Kuaishou requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
+    '视频号第三方 RTMP 推流需平台直播权限/白名单；有权限时把平台给的推流地址填到服务器地址里':
+        'Third-party RTMP to WeChat Channels requires platform live permission/whitelist; if you have it, paste the platform-provided stream URL as the server address',
     '填你自己直播间/服务器的 RTMP 地址': 'Enter the RTMP URL of your own live room/server',
     '推流通道（可同时推多个直播间）': 'Stream channels (push to multiple live rooms at once)',
     '平台': 'Platform',
@@ -1286,20 +1260,26 @@ class S {
     '背景色': 'Background color',
     '强调色': 'Accent color',
     '片头每轮都播': 'Play intro every round',
-    '关：片头只在开播时播一次；片尾每轮末尾播': 'Off: intro plays once at start; outro plays at the end of each round',
+    '关：片头只在开播时播一次；片尾每轮末尾播':
+        'Off: intro plays once at start; outro plays at the end of each round',
     '生成封面卡': 'Generate cover card',
-    '封面卡已生成，可在播单页查看，也可上传到直播间作封面': 'Cover card generated — see it on the playlist page, or upload it as your live room cover',
+    '封面卡已生成，可在播单页查看，也可上传到直播间作封面':
+        'Cover card generated — see it on the playlist page, or upload it as your live room cover',
     '封面卡生成失败：{e}': 'Cover card failed: {e}',
     '包装槽位': 'Branding slot',
     '普通条目': 'Regular item',
     '设为片头': 'Set as intro',
     '设为片尾': 'Set as outro',
-    '说明：包装只加你自己的品牌（昵称/Logo/标题/片头片尾），不去除或遮挡他人水印与品牌标识。封面卡可作播单封面，也可上传到直播间作封面；把封面卡做成片头短片（静帧+静音）需要编码管线，排在包装二期，当前可用自己的片头视频文件代替。': 'Note: branding only adds your own identity (nickname/logo/title/intro/outro); it never removes or covers others’ watermarks or branding. The cover card works as playlist cover and can be uploaded as your live room cover; turning it into an intro clip (still image + silence) needs an encoding pipeline, planned for branding phase 2 — use your own intro video file for now.',
+    '说明：包装只加你自己的品牌（昵称/Logo/标题/片头片尾），不去除或遮挡他人水印与品牌标识。封面卡可作播单封面，也可上传到直播间作封面；把封面卡做成片头短片（静帧+静音）需要编码管线，排在包装二期，当前可用自己的片头视频文件代替。':
+        'Note: branding only adds your own identity (nickname/logo/title/intro/outro); it never removes or covers others’ watermarks or branding. The cover card works as playlist cover and can be uploaded as your live room cover; turning it into an intro clip (still image + silence) needs an encoding pipeline, planned for branding phase 2 — use your own intro video file for now.',
     '直播推流与切片': 'Live streaming & clipping',
     '熄屏播放、直播推流与切片': 'Screen-off playback, live streaming & clipping',
-    '源流可熄屏/后台播放（注册版，含睡眠定时、锁屏控制、断点续播）；电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Screen-off/background playback for streams (Pro, with sleep timer, lock-screen controls and resume); stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
-    '电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。': 'Stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
-    '转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表': 'Relay currently supports HLS live sources; this URL is not an HLS playlist',
+    '源流可熄屏/后台播放（注册版，含睡眠定时、锁屏控制、断点续播）；电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。':
+        'Screen-off/background playback for streams (Pro, with sleep timer, lock-screen controls and resume); stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
+    '电视画面可实时推到自己的直播间（免费，零安装、无音频）；解析到的直播流可转推到自己的 RTMP 地址（注册版，只转推有权分发的内容，首次需合规确认）；播放 HLS 直播时可一键切片最近约 60 秒进剪辑与分发。':
+        'Stream the TV screen live to your own live room (free, zero install, video only); relay a parsed live stream to your own RTMP address (Pro, only content you have the right to distribute, one-time compliance confirmation); clip the last ~60 seconds of an HLS live stream into editing and distribution.',
+    '转推目前支持 HLS 直播源，这个地址不是 HLS 播放列表':
+        'Relay currently supports HLS live sources; this URL is not an HLS playlist',
     '全平台解析、合流播放与无人推流':
         'All-platform parsing, merged playback & unattended streaming',
     '解析覆盖 X/Facebook/Reddit/TikTok/快手/微博/小红书/西瓜/头条/学习强国等国内外平台（App 内 WebView 提取 + 自建解析服务兜底）；YouTube 分离音视频流真合流播放；循环播单无人推流直播、多通道同时推流、个人包装封面卡与片头片尾——源流解析 → 包装推流 → 无人直播一条链打通。':
@@ -1311,33 +1291,38 @@ class S {
     '贴视频号分享链接直接解析播放/下载：用自己的腾讯元宝登录态（官方登录页，Cookie 不出设备）换播放凭证，本机解密代理出明文 MP4。只解自己能看的公开内容，付费/私密不绕过。':
         'Paste a WeChat Channels share link to play/download: your own Tencent Yuanbao session (official login page, cookies never leave the device) exchanges a playback credential, and a local decrypting proxy serves plain MP4. Only public content you can view; paid/private never bypassed.',
     '首页改版': 'Home redesign',
-    '首页去掉分发工作台（分享图片/视频），换成自建配置入口（带连接状态探活）与最近播放快捷；「源流录制」改名「源流解析·播放」。分发流程仍可从捕获结果与作品墙进入。': 'Home drops the distribution workbench (share photo/video) for a self-host setup entry with live connection status and a recently-played shortcut; "Stream capture" is renamed "Parse & play streams". Distribution remains reachable from capture results and the works wall.',
+    '首页去掉分发工作台（分享图片/视频），换成自建配置入口（带连接状态探活）与最近播放快捷；「源流录制」改名「源流解析·播放」。分发流程仍可从捕获结果与作品墙进入。':
+        'Home drops the distribution workbench (share photo/video) for a self-host setup entry with live connection status and a recently-played shortcut; "Stream capture" is renamed "Parse & play streams". Distribution remains reachable from capture results and the works wall.',
     // —— 磁力 P1 / YouTube 声音备选链 / 智能填充+BGM + 历史缺译补齐（v0.23） ——
     '配乐文件里没有可用的 AAC 音频帧': 'No usable AAC audio frames in the music file',
     '配乐文件采样率不受支持': 'Unsupported sample rate in the music file',
     '配乐文件不存在：{p}': 'Music file not found: {p}',
-    '配乐文件超过 128MB，暂不支持这么大的文件': 'Music file is over 128MB; files that large are not supported yet',
-    '这个文件里没有 AAC 音轨，无法作配乐/配音': 'This file has no AAC audio track, so it cannot be used as music/voiceover',
-    '配乐/配音目前支持 AAC 文件（.aac/.m4a），这个格式需要转码，请先转成 .m4a 再选': 'Music/voiceover currently supports AAC files (.aac/.m4a); this format needs transcoding — convert it to .m4a first',
-    '配乐文件音频参数中途变化（采样率/声道不一致），暂不支持': 'Music file audio parameters change mid-file (sample rate/channels differ); not supported yet',
-    '密钥长度不对（需要 16 字节 AES-128）': 'Wrong key length (needs a 16-byte AES-128 key)',
+    '配乐文件超过 128MB，暂不支持这么大的文件':
+        'Music file is over 128MB; files that large are not supported yet',
+    '这个文件里没有 AAC 音轨，无法作配乐/配音':
+        'This file has no AAC audio track, so it cannot be used as music/voiceover',
+    '配乐/配音目前支持 AAC 文件（.aac/.m4a），这个格式需要转码，请先转成 .m4a 再选':
+        'Music/voiceover currently supports AAC files (.aac/.m4a); this format needs transcoding — convert it to .m4a first',
+    '配乐文件音频参数中途变化（采样率/声道不一致），暂不支持':
+        'Music file audio parameters change mid-file (sample rate/channels differ); not supported yet',
+    '密钥长度不对（需要 16 字节 AES-128）':
+        'Wrong key length (needs a 16-byte AES-128 key)',
     '已探到独立声音轨': 'Separate audio track detected',
-    '该源音画合一，无独立声音轨': 'This source has muxed audio/video, no separate audio track',
-    '声音轨探测：清单声明了独立音频组「{g}」却没有可用的声音地址，只播画面会无声': 'Audio probe: the playlist declares a separate audio group "{g}" but has no usable audio URL; playing video only would be silent',
-    '声音轨探测失败：抓取播放清单被拒绝（HTTP {c}），无法确认声音形态': 'Audio probe failed: fetching the playlist was rejected (HTTP {c}); cannot confirm the audio layout',
-    '声音轨探测失败：连不上播放清单（{e}），无法确认声音形态': 'Audio probe failed: cannot reach the playlist ({e}); cannot confirm the audio layout',
-    '声音轨探测失败：播放清单内容无法识别，无法确认声音形态': 'Audio probe failed: playlist content not recognized; cannot confirm the audio layout',
-    '智能填充：源 {w}x{h} 与 16:9 比例不同，视频合成需要转码管线，当前推流为原画面（封面图填充已生效）': 'Smart fill: source {w}x{h} is not 16:9; video compositing needs a transcoding pipeline, so this stream pushes the original frame (cover-image fill is active)',
-    '源本身有声音，配乐/配音混音需要转码管线，本条跳过配乐（原声照常）': 'Source already has audio; mixing music/voiceover needs a transcoding pipeline, so music is skipped for this item (original audio unchanged)',
+    '该源音画合一，无独立声音轨':
+        'This source has muxed audio/video, no separate audio track',
+    '声音轨探测：清单声明了独立音频组「{g}」却没有可用的声音地址，只播画面会无声':
+        'Audio probe: the playlist declares a separate audio group "{g}" but has no usable audio URL; playing video only would be silent',
+    '声音轨探测失败：抓取播放清单被拒绝（HTTP {c}），无法确认声音形态':
+        'Audio probe failed: fetching the playlist was rejected (HTTP {c}); cannot confirm the audio layout',
+    '声音轨探测失败：连不上播放清单（{e}），无法确认声音形态':
+        'Audio probe failed: cannot reach the playlist ({e}); cannot confirm the audio layout',
+    '声音轨探测失败：播放清单内容无法识别，无法确认声音形态':
+        'Audio probe failed: playlist content not recognized; cannot confirm the audio layout',
+    '智能填充：源 {w}x{h} 与 16:9 比例不同，视频合成需要转码管线，当前推流为原画面（封面图填充已生效）':
+        'Smart fill: source {w}x{h} is not 16:9; video compositing needs a transcoding pipeline, so this stream pushes the original frame (cover-image fill is active)',
+    '源本身有声音，配乐/配音混音需要转码管线，本条跳过配乐（原声照常）':
+        'Source already has audio; mixing music/voiceover needs a transcoding pipeline, so music is skipped for this item (original audio unchanged)',
     '源无声音，已铺上配乐/配音（循环）': 'Source is silent; music/voiceover added (looping)',
-    '尚未配置解析服务，磁力任务需要自建网关': 'No parser service configured; magnet tasks need your own gateway',
-    '先在「设置 → 解析服务」填你的自建网关地址（如 http://192.168.0.1:8090），网关再连你自己的 qBittorrent。': 'First enter your gateway address in Settings → Parser service (e.g. http://192.168.0.1:8090); the gateway then connects to your own qBittorrent.',
-    '连接解析网关超时': 'Timed out connecting to the parser gateway',
-    '确认手机与网关在同一局域网（或已连 VPN/Tailscale），且网关正在运行。': 'Make sure the phone and gateway are on the same LAN (or connected via VPN/Tailscale) and the gateway is running.',
-    '连不上解析网关：{e}': 'Cannot reach the parser gateway: {e}',
-    '确认「设置 → 解析服务」的地址正确，且手机与网关在同一局域网。': 'Check the address in Settings → Parser service, and that the phone and gateway are on the same LAN.',
-    '网关返回了无法解析的数据（HTTP {c}）': 'Gateway returned unparseable data (HTTP {c})',
-    '确认解析服务地址指向 ScreenBridge 网关，且网关已更新到支持磁力的版本。': 'Make sure the parser address points to the ScreenBridge gateway and the gateway is updated to a version with magnet support.',
     '磁力任务请求失败': 'Magnet task request failed',
     '磁力任务请求失败（HTTP {c}）': 'Magnet task request failed (HTTP {c})',
     '下载画面轨': 'Downloading video track',
@@ -1349,58 +1334,85 @@ class S {
     '合并播放失败（{stage}{http}）：{m}': 'Merged playback failed ({stage}{http}): {m}',
     '合并后没有声音轨': 'No audio track after merging',
     '合并后没有画面轨': 'No video track after merging',
-    '{m}（首选声音轨先失败：{first}）': '{m} (preferred audio track failed first: {first})',
+    '{m}（首选声音轨先失败：{first}）':
+        '{m} (preferred audio track failed first: {first})',
     '连不上播放服务器：{e}': 'Cannot reach the playback server: {e}',
-    '服务器拒绝了下载请求（地址可能已过期或防盗链拦截）': 'Server rejected the download (the URL may have expired or hotlink protection blocked it)',
+    '服务器拒绝了下载请求（地址可能已过期或防盗链拦截）':
+        'Server rejected the download (the URL may have expired or hotlink protection blocked it)',
     '下载中途中断：{e}': 'Download interrupted: {e}',
     '服务器没有返回内容': 'Server returned no content',
-    '这个流是 fMP4 分段，截图暂不支持（录制已支持）': 'This stream uses fMP4 segments; screenshots are not supported yet (recording is)',
-    '这个流用的是 {m} 加密，截图只支持 AES-128': 'This stream uses {m} encryption; screenshots support AES-128 only',
-    '画面轨一直没有加载出来，声音轨无从挂载': 'Video track never loaded, so the audio track could not be attached',
-    '播放器拒绝挂载声音轨（重试 {n} 次）': 'Player refused to attach the audio track (retried {n} times)',
-    '声音轨挂载后始终没有出现（重试 {n} 次，地址可能被拒绝或格式不支持）': 'Audio track never appeared after attaching (retried {n} times; the URL may be rejected or the format unsupported)',
+    '这个流是 fMP4 分段，截图暂不支持（录制已支持）':
+        'This stream uses fMP4 segments; screenshots are not supported yet (recording is)',
+    '这个流用的是 {m} 加密，截图只支持 AES-128':
+        'This stream uses {m} encryption; screenshots support AES-128 only',
+    '画面轨一直没有加载出来，声音轨无从挂载':
+        'Video track never loaded, so the audio track could not be attached',
+    '播放器拒绝挂载声音轨（重试 {n} 次）':
+        'Player refused to attach the audio track (retried {n} times)',
+    '声音轨挂载后始终没有出现（重试 {n} 次，地址可能被拒绝或格式不支持）':
+        'Audio track never appeared after attaching (retried {n} times; the URL may be rejected or the format unsupported)',
     '外挂声音轨失败：{stage}': 'External audio track failed: {stage}',
-    '外挂声音轨失败：{stage}。播放器日志：{log}': 'External audio track failed: {stage}. Player log: {log}',
-    '更新包校验失败（SHA-256 不一致），已拒绝安装': 'Update package verification failed (SHA-256 mismatch); installation refused',
+    '外挂声音轨失败：{stage}。播放器日志：{log}':
+        'External audio track failed: {stage}. Player log: {log}',
+    '更新包校验失败（SHA-256 不一致），已拒绝安装':
+        'Update package verification failed (SHA-256 mismatch); installation refused',
     'YouTube 解析失败（{client}）：{m}': 'YouTube parsing failed ({client}): {m}',
-    'YouTube 全部客户端解析失败。{detail}': 'YouTube parsing failed on all clients. {detail}',
-    '连不上 YouTube 接口（{client}）：{e}。请检查网络（海外站点常需代理）。': 'Cannot reach the YouTube API ({client}): {e}. Check your network (overseas sites often need a proxy).',
-    'YouTube 接口请求失败（{client}）：HTTP {c}。': 'YouTube API request failed ({client}): HTTP {c}.',
+    'YouTube 全部客户端解析失败。{detail}':
+        'YouTube parsing failed on all clients. {detail}',
+    '连不上 YouTube 接口（{client}）：{e}。请检查网络（海外站点常需代理）。':
+        'Cannot reach the YouTube API ({client}): {e}. Check your network (overseas sites often need a proxy).',
+    'YouTube 接口请求失败（{client}）：HTTP {c}。':
+        'YouTube API request failed ({client}): HTTP {c}.',
     '中英双语与授权边界': 'Bilingual UI & licensing boundaries',
-    '全 App 中英双语、入口按语言切换优先级；频道分页每页20条；明确个人免费/商用需授权的许可边界。': 'Full Chinese/English UI with language-ordered entry points; channels paged 20 per page; clear personal-free / commercial-license boundaries.',
+    '全 App 中英双语、入口按语言切换优先级；频道分页每页20条；明确个人免费/商用需授权的许可边界。':
+        'Full Chinese/English UI with language-ordered entry points; channels paged 20 per page; clear personal-free / commercial-license boundaries.',
     '功能分层与注册版': 'Feature tiers & Pro',
-    '个人免费版锁平台/网盘解析与水印自定义；注册码离线验签打通；注册版可改水印文字或关闭水印。': 'Free tier locks platform/cloud-drive parsing and watermark customization; offline license-code verification works; Pro can change or disable the watermark.',
+    '个人免费版锁平台/网盘解析与水印自定义；注册码离线验签打通；注册版可改水印文字或关闭水印。':
+        'Free tier locks platform/cloud-drive parsing and watermark customization; offline license-code verification works; Pro can change or disable the watermark.',
     '接入 Gumroad 自动验证': 'Gumroad auto-verification',
-    '国外注册码改走 Gumroad 联网验证，区分码无效与网络不通；国内码继续离线验签。': 'Overseas license codes verify online via Gumroad, distinguishing invalid codes from network failures; domestic codes keep offline verification.',
+    '国外注册码改走 Gumroad 联网验证，区分码无效与网络不通；国内码继续离线验签。':
+        'Overseas license codes verify online via Gumroad, distinguishing invalid codes from network failures; domestic codes keep offline verification.',
     '商业化就绪': 'Commercialization ready',
-    '国内码联网激活一码限2台、卸载重装不占名额；全 App 中英双语补齐；新增客服邮箱；修正 Gumroad 商品 ID。': 'Domestic codes activate online, one code for 2 devices, reinstalls do not consume a slot; bilingual UI completed; support email added; Gumroad product ID fixed.',
+    '国内码联网激活一码限2台、卸载重装不占名额；全 App 中英双语补齐；新增客服邮箱；修正 Gumroad 商品 ID。':
+        'Domestic codes activate online, one code for 2 devices, reinstalls do not consume a slot; bilingual UI completed; support email added; Gumroad product ID fixed.',
     '国内可用与三合一': 'Domestic usability & unified entry',
-    '国内网络连不上时离线兜底激活；首页加设置入口、语言切换提速；源流改统一地址栏自动识别来源并给针对性引导。': 'Offline activation fallback when the domestic network cannot connect; Settings entry on home, faster language switching; unified stream address bar with source detection and targeted guidance.',
+    '国内网络连不上时离线兜底激活；首页加设置入口、语言切换提速；源流改统一地址栏自动识别来源并给针对性引导。':
+        'Offline activation fallback when the domestic network cannot connect; Settings entry on home, faster language switching; unified stream address bar with source detection and targeted guidance.',
     '独立设置页': 'Dedicated Settings page',
-    '语言切换、授权、水印、客服统一进设置页，关于页只留应用信息与发展历程；release 构建强制固定签名，杜绝异签名安装包。': 'Language, licensing, watermark and support moved into Settings; About keeps only app info and history; release builds enforce a fixed signature, no mismatched-signature packages.',
+    '语言切换、授权、水印、客服统一进设置页，关于页只留应用信息与发展历程；release 构建强制固定签名，杜绝异签名安装包。':
+        'Language, licensing, watermark and support moved into Settings; About keeps only app info and history; release builds enforce a fixed signature, no mismatched-signature packages.',
     '收尾细节': 'Finishing details',
-    '源流地址历史留存、一键填回；设置里可选自定义保存目录（注册版）；录屏按时长分档：免费 30 秒、注册版直连 180 秒 / 源流不限时。': 'Stream URL history with one-tap refill; custom save folder in Settings (Pro); recording length tiers: free 30s, Pro 180s direct / unlimited for streams.',
+    '源流地址历史留存、一键填回；设置里可选自定义保存目录（注册版）；录屏按时长分档：免费 30 秒、注册版直连 180 秒 / 源流不限时。':
+        'Stream URL history with one-tap refill; custom save folder in Settings (Pro); recording length tiers: free 30s, Pro 180s direct / unlimited for streams.',
     '分发为核心': 'Distribution first',
-    '新增分发工作台：选图/选视频→水印+文案卡片→一键分享→作品墙，默认分享后清理本地；注册版定时录制；频道收藏与搜索。': 'New distribution workbench: pick image/video → watermark + caption card → one-tap share → works wall, local cleanup after sharing by default; scheduled recording (Pro); channel favorites and search.',
+    '新增分发工作台：选图/选视频→水印+文案卡片→一键分享→作品墙，默认分享后清理本地；注册版定时录制；频道收藏与搜索。':
+        'New distribution workbench: pick image/video → watermark + caption card → one-tap share → works wall, local cleanup after sharing by default; scheduled recording (Pro); channel favorites and search.',
     '渠道可见': 'Visible channels',
-    '分发加渠道网格：中文国内优先、英文海外优先，点平台拉起对应App或网页版；改为确认已发布后才归档清理本地。': 'Channel grid for distribution: domestic-first in Chinese, overseas-first in English; tapping a platform opens its app or web version; local cleanup only after you confirm publishing.',
+    '分发加渠道网格：中文国内优先、英文海外优先，点平台拉起对应App或网页版；改为确认已发布后才归档清理本地。':
+        'Channel grid for distribution: domestic-first in Chinese, overseas-first in English; tapping a platform opens its app or web version; local cleanup only after you confirm publishing.',
     '一步到位与解析服务': 'One-step sharing & parser service',
-    '分发弹层合并：文案+选平台一步完成；声明目标包可见性（manifest queries），指定平台可真正直达；打开失败明确提示、素材兜底在相册与剪贴板；新增可选解析服务：兼容 /parser?url= 后端，网盘/平台分享链接贴上即换直链播放。': 'Merged share sheet: caption + platform in one step; declared package visibility (manifest queries) so target platforms truly open; clear failure messages with album/clipboard fallback; optional parser service compatible with /parser?url= backends — paste cloud-drive/platform share links to get direct playback links.',
+    '分发弹层合并：文案+选平台一步完成；声明目标包可见性（manifest queries），指定平台可真正直达；打开失败明确提示、素材兜底在相册与剪贴板；新增可选解析服务：兼容 /parser?url= 后端，网盘/平台分享链接贴上即换直链播放。':
+        'Merged share sheet: caption + platform in one step; declared package visibility (manifest queries) so target platforms truly open; clear failure messages with album/clipboard fallback; optional parser service compatible with /parser?url= backends — paste cloud-drive/platform share links to get direct playback links.',
     'PC 端分发与解析路由修复': 'PC distribution & parser routing fixes',
-    '修复配置解析服务后，无扩展名的播放列表被误送解析导致播不出（v0.14.0 回归；带凭据的列表不再发去第三方）；PC 端分享：成品图直接进剪贴板（聊天框 Ctrl+V 即发）、已装微信时自动拉起客户端。': 'Fixed extension-less playlists being misrouted to the parser after configuring a parser service (v0.14.0 regression; credentialed playlists no longer go to third parties); PC sharing: finished image goes straight to the clipboard (Ctrl+V in chat), WeChat client auto-opens if installed.',
+    '修复配置解析服务后，无扩展名的播放列表被误送解析导致播不出（v0.14.0 回归；带凭据的列表不再发去第三方）；PC 端分享：成品图直接进剪贴板（聊天框 Ctrl+V 即发）、已装微信时自动拉起客户端。':
+        'Fixed extension-less playlists being misrouted to the parser after configuring a parser service (v0.14.0 regression; credentialed playlists no longer go to third parties); PC sharing: finished image goes straight to the clipboard (Ctrl+V in chat), WeChat client auto-opens if installed.',
     '安全与解析升级': 'Security & parsing upgrade',
-    '授权系统换 Ed25519 非对称签名，杜绝注册码伪造，旧码平滑过渡；HLS 录制支持 AES-128 加密流与 fMP4 格式、直播流按序号追踪、多段并发预取；应用内更新下载后先验 SHA-256 校验再安装；双平台并行构建发版。': 'Licensing moved to Ed25519 asymmetric signatures, ending code forgery with smooth migration for old codes; HLS recording supports AES-128 encrypted streams and fMP4, sequence-tracked live streams and parallel segment prefetch; in-app updates verify SHA-256 before installing; parallel dual-platform release builds.',
-    '创建磁力下载任务属于注册版功能；查看已有任务进度与媒体库免费。': 'Creating magnet download tasks is a Pro feature; viewing existing task progress and the library is free.',
+    '授权系统换 Ed25519 非对称签名，杜绝注册码伪造，旧码平滑过渡；HLS 录制支持 AES-128 加密流与 fMP4 格式、直播流按序号追踪、多段并发预取；应用内更新下载后先验 SHA-256 校验再安装；双平台并行构建发版。':
+        'Licensing moved to Ed25519 asymmetric signatures, ending code forgery with smooth migration for old codes; HLS recording supports AES-128 encrypted streams and fMP4, sequence-tracked live streams and parallel segment prefetch; in-app updates verify SHA-256 before installing; parallel dual-platform release builds.',
+    '创建磁力下载任务属于注册版功能；查看已有任务进度与媒体库免费。':
+        'Creating magnet download tasks is a Pro feature; viewing existing task progress and the library is free.',
     '磁力下载确认': 'Magnet download confirmation',
-    '磁力任务只下载你自己粘贴的链接，下载发生在你自己的服务器上。\n\n· 只下载你有权获取的内容，版权责任自负；\n· 本工具不提供资源搜索、索引或推荐，也不内置任何来源；\n· 做种默认分享率 1.0 或 24 小时先到为准，可在 qBittorrent 里调整。': 'Magnet tasks only download links you paste yourself, and downloading happens on your own server.\n\n· Only download content you have the right to obtain; copyright responsibility is yours;\n· This tool provides no resource search, index or recommendations, and has no built-in sources;\n· Seeding defaults to a 1.0 ratio or 24 hours, whichever comes first; adjustable in qBittorrent.',
-    '不是合法的磁力链接（需要 magnet:?xt=urn:btih:… 形态）': 'Not a valid magnet link (needs the magnet:?xt=urn:btih:… form)',
+    '不是合法的磁力链接（需要 magnet:?xt=urn:btih:… 形态）':
+        'Not a valid magnet link (needs the magnet:?xt=urn:btih:… form)',
     '任务已添加，正在获取元数据…': 'Task added, fetching metadata…',
-    '元数据还没到达（做种者少或网络慢），任务已暂停保留，稍后点任务的「文件」再选': 'Metadata has not arrived yet (few seeders or slow network); the task is kept paused — tap Files on the task later to choose',
+    '元数据还没到达（做种者少或网络慢），任务已暂停保留，稍后点任务的「文件」再选':
+        'Metadata has not arrived yet (few seeders or slow network); the task is kept paused — tap Files on the task later to choose',
     '正在获取元数据（文件列表）…': 'Fetching metadata (file list)…',
     '稍后再选': 'Choose later',
     '选择要下载的文件': 'Choose files to download',
     '开始下载': 'Start download',
-    '任务保持暂停，点任务的「文件」可再选': 'Task stays paused; tap Files on the task to choose again',
+    '任务保持暂停，点任务的「文件」可再选':
+        'Task stays paused; tap Files on the task to choose again',
     '已开始下载': 'Download started',
     '元数据还没到达，稍后再试': 'Metadata has not arrived yet; try again later',
     '删除任务': 'Delete task',
@@ -1420,78 +1432,96 @@ class S {
     '刷新': 'Refresh',
     '磁力链接': 'Magnet link',
     '添加中…': 'Adding…',
-    '下载发生在你自己的服务器（qBittorrent）上，文件不出你的网络；只处理你自己粘贴的链接。': 'Downloading happens on your own server (qBittorrent); files never leave your network; only links you paste are handled.',
     '服务器磁盘剩余 {s}': 'Server disk free: {s}',
     '还没有下载任务，贴一条磁力链接开始': 'No download tasks yet — paste a magnet link to start',
     '媒体库（已下载文件）': 'Library (downloaded files)',
     '竖屏智能填充': 'Vertical smart fill',
     '模糊填充': 'Blur fill',
     '镜像填充': 'Mirror fill',
-    '封面图立即生效：竖图补成 16:9，画面完整不拉伸。视频推流合成填充需要转码管线，当前推流仍为原画面。': 'Applies to cover images immediately: vertical images are filled to 16:9, complete and unstretched. Compositing fill into streamed video needs a transcoding pipeline; streaming currently pushes the original frame.',
+    '封面图立即生效：竖图补成 16:9，画面完整不拉伸。视频推流合成填充需要转码管线，当前推流仍为原画面。':
+        'Applies to cover images immediately: vertical images are filled to 16:9, complete and unstretched. Compositing fill into streamed video needs a transcoding pipeline; streaming currently pushes the original frame.',
     '配乐/配音（无人推流）': 'Music/voiceover (unattended streaming)',
     '选择配乐文件': 'Choose music file',
-    '支持 AAC 文件（.aac/.m4a），循环铺到无声源上；源本身有声音时混音需要转码管线，会如实跳过配乐。': 'Supports AAC files (.aac/.m4a), looped over silent sources; if the source already has audio, mixing needs a transcoding pipeline and music is honestly skipped.',
+    '支持 AAC 文件（.aac/.m4a），循环铺到无声源上；源本身有声音时混音需要转码管线，会如实跳过配乐。':
+        'Supports AAC files (.aac/.m4a), looped over silent sources; if the source already has audio, mixing needs a transcoding pipeline and music is honestly skipped.',
     '选图片生成封面（智能填充）': 'Pick an image to make a cover (smart fill)',
     '当前：{n}': 'Current: {n}',
     '{d}，正在改播备选地址…': '{d}; switching to the fallback URL…',
-    '{d}。若现在没有声音，请重新解析这条链接，或配置自建解析服务后自动转交处理。': '{d}. If there is still no sound, re-parse this link, or configure your own parser service so it is handed over automatically.',
-    '声音轨加载失败（{d}），正在改播备选地址…': 'Audio track failed to load ({d}); switching to the fallback URL…',
-    '声音轨加载失败（{d}），正在换 YouTube 客户端重新解析…': 'Audio track failed to load ({d}); re-parsing with a different YouTube client…',
-    '声音轨加载失败（{d}），正在转交解析服务重试…': 'Audio track failed to load ({d}); handing over to the parser service to retry…',
-    '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端{backend}；请重新解析这条链接，或配置自建解析服务后自动转交处理。': 'Video only, no sound right now. {d}. Fallback audio/clients{backend} were already tried automatically; re-parse this link, or configure your own parser service so it is handed over automatically.',
+    '声音轨加载失败（{d}），正在改播备选地址…':
+        'Audio track failed to load ({d}); switching to the fallback URL…',
+    '声音轨加载失败（{d}），正在换 YouTube 客户端重新解析…':
+        'Audio track failed to load ({d}); re-parsing with a different YouTube client…',
     '声音轨加载失败': 'Audio track failed to load',
-    '/解析服务': '/parser service',
     '（{d}，已改用外挂声音轨播放）': '({d}; now playing with an external audio track)',
-    '声音轨加载失败，现在只有画面；诊断见状态区': 'Audio track failed to load; video only now — see the status area for diagnostics',
+    '声音轨加载失败，现在只有画面；诊断见状态区':
+        'Audio track failed to load; video only now — see the status area for diagnostics',
     '{label} {pct}%': '{label} {pct}%',
-    '首选声音轨失败，正在换备选声音格式下载…': 'Preferred audio track failed; downloading the fallback audio format…',
+    '首选声音轨失败，正在换备选声音格式下载…':
+        'Preferred audio track failed; downloading the fallback audio format…',
     '合并播放失败：{m}': 'Merged playback failed: {m}',
     '合并播放失败：{e}': 'Merged playback failed: {e}',
     '磁力任务、声音备选链与智能填充': 'Magnet tasks, audio fallback chain & smart fill',
-    '磁力任务中心正式可用（注册版创建、查看免费）：贴你自己的磁力链接，经自建网关转交你自己的 qBittorrent 下载（首次合规确认，做种分享率 1.0/24 小时），选文件、看进度，已完成文件进媒体库播放；加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。': 'Magnet task center is live (Pro to create, free to view): paste your own magnet link and your gateway hands it to your own qBittorrent (one-time compliance confirmation, seeding ratio 1.0 / 24h); pick files, watch progress, play completed files from the library; adding to streaming playlists comes in a later version. When separate audio tracks (YouTube etc.) fail, playback automatically tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
     // —— 内置磁力引擎（零配置，v0.23） ——
-    '服务器下载（高级）': 'Server download (advanced)',
     '做种者': 'seeders',
     '磁力下载中': 'Magnet downloading',
-    'ScreenBridge 正在下载你添加的磁力任务': 'ScreenBridge is downloading your magnet tasks',
-    '内置引擎本机下载、边下边播，无需自建服务器；只处理你自己粘贴的链接，文件只落本机。': 'Built-in engine downloads on this device and streams while downloading — no server needed. Only links you paste are handled; files stay on this device.',
-    '本机磁力文件占用 {s}（删任务时选「连文件一起删」可清理）': 'Magnet files on this device: {s} (delete a task with its files to clean up)',
-    '此安装包未内置磁力引擎（{e}）。请使用官方发布的 Android/Windows 包；其余功能不受影响。': 'This package does not bundle the magnet engine ({e}). Please use the official Android/Windows build; other features are unaffected.',
-    '磁力引擎启动失败（代码 {c}），其余功能不受影响。': 'Magnet engine failed to start (code {c}); other features are unaffected.',
-    '磁力链接无法解析，请确认链接完整。': 'Could not parse the magnet link; make sure it is complete.',
-    '磁力任务只下载你自己粘贴的链接，下载在本机进行、文件只落本机。\n\n· 只下载你有权获取的内容，版权责任自负；\n· 本工具不提供资源搜索、索引或推荐，也不内置任何来源；\n· 做种默认分享率 1.0 或 24 小时先到为准，达到自动停止。': 'Magnet tasks only download links you paste yourself, on this device; files stay on this device.\n\n· Only download content you have the right to obtain; copyright responsibility is yours;\n· This tool provides no resource search, index or recommendations, and has no built-in sources;\n· Seeding stops automatically at a 1.0 ratio or 24 hours, whichever comes first.',
-    '磁力任务中心正式可用（注册版创建、查看免费，零配置）：引擎内置本机下载、边下边播，不用自建服务器；贴你自己的磁力链接（首次合规确认，做种分享率 1.0/24 小时自动停），选文件、看进度，已完成文件进媒体库播放；网关+qBittorrent 保留为可选高级项，加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。': 'Magnet task center is live (Pro to create, free to view, zero config): the engine is built in — download on-device and stream while downloading, no server needed. Paste your own magnet link (one-time compliance confirmation; seeding auto-stops at ratio 1.0 / 24h), pick files, watch progress, play completed files from the library. Gateway + qBittorrent remains an optional advanced route; adding to streaming playlists comes later. When separate audio tracks (YouTube etc.) fail, playback tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
+    'ScreenBridge 正在下载你添加的磁力任务':
+        'ScreenBridge is downloading your magnet tasks',
+    '内置引擎本机下载、边下边播，无需自建服务器；只处理你自己粘贴的链接，文件只落本机。':
+        'Built-in engine downloads on this device and streams while downloading — no server needed. Only links you paste are handled; files stay on this device.',
+    '本机磁力文件占用 {s}（删任务时选「连文件一起删」可清理）':
+        'Magnet files on this device: {s} (delete a task with its files to clean up)',
+    '此安装包未内置磁力引擎（{e}）。请使用官方发布的 Android/Windows 包；其余功能不受影响。':
+        'This package does not bundle the magnet engine ({e}). Please use the official Android/Windows build; other features are unaffected.',
+    '磁力引擎启动失败（代码 {c}），其余功能不受影响。':
+        'Magnet engine failed to start (code {c}); other features are unaffected.',
+    '磁力链接无法解析，请确认链接完整。':
+        'Could not parse the magnet link; make sure it is complete.',
+    '磁力任务只下载你自己粘贴的链接，下载在本机进行、文件只落本机。\n\n· 只下载你有权获取的内容，版权责任自负；\n· 本工具不提供资源搜索、索引或推荐，也不内置任何来源；\n· 做种默认分享率 1.0 或 24 小时先到为准，达到自动停止。':
+        'Magnet tasks only download links you paste yourself, on this device; files stay on this device.\n\n· Only download content you have the right to obtain; copyright responsibility is yours;\n· This tool provides no resource search, index or recommendations, and has no built-in sources;\n· Seeding stops automatically at a 1.0 ratio or 24 hours, whichever comes first.',
+    '磁力任务中心正式可用（注册版创建、查看免费，零配置）：引擎内置本机下载、边下边播，不用自建服务器；贴你自己的磁力链接（首次合规确认，做种分享率 1.0/24 小时自动停），选文件、看进度，已完成文件进媒体库播放；网关+qBittorrent 保留为可选高级项，加入播单推流排在后续版本。YouTube 等分离音轨声音失败时自动换备选声音格式/客户端/解析服务，仍失败如实报诊断，绝不静默无声。竖屏智能填充（模糊/镜像）用于封面图，配乐/配音 AAC 可循环铺到无声源推流；视频画面合成填充与有声源混音需要转码管线，当前如实提示不假装。':
+        'Magnet task center is live (Pro to create, free to view, zero config): the engine is built in — download on-device and stream while downloading, no server needed. Paste your own magnet link (one-time compliance confirmation; seeding auto-stops at ratio 1.0 / 24h), pick files, watch progress, play completed files from the library. Gateway + qBittorrent remains an optional advanced route; adding to streaming playlists comes later. When separate audio tracks (YouTube etc.) fail, playback tries fallback audio formats/clients/parser service and reports diagnostics if all fail — never silently soundless. Vertical smart fill (blur/mirror) for cover images, and AAC music/voiceover looped over silent sources when streaming; compositing fill into video and mixing over audible sources need a transcoding pipeline and are honestly flagged, not faked.',
     // —— 源流解析修复收尾（2026-12-14）：stall/partial/probe 文案 ——
     '画面长时间不动': 'Picture frozen for a long time',
     '一直缓冲不出画': 'Buffering with no picture',
     '直播流已断开': 'Live stream disconnected',
     '直播流中断': 'Live stream interrupted',
-    '{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…': '{r}; reconnecting to the same channel in {s}s (attempt {n}/{m})…',
-    '{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道': '{r}; {m} automatic reconnects did not recover it — please replay manually or switch channel',
-    '直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…': 'Live stream interrupted; reconnecting to the same channel (attempt {n}/{m})…',
-    '直播流自动重连失败（第 {n}/{m} 次）：{e}': 'Automatic live reconnect failed (attempt {n}/{m}): {e}',
-    '直播流已恢复播放（自动重连 {n} 次）': 'Live stream recovered (after {n} automatic reconnects)',
-    '已交付部分文件（{seg} 段 · {kb} KB），内容不完整': 'Partial file delivered ({seg} segments · {kb} KB); content is incomplete',
-    '跳过 {n} 个失败分段，缺失处播放会跳变': '{n} failed segments skipped; playback will jump at the gaps',
+    '{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…':
+        '{r}; reconnecting to the same channel in {s}s (attempt {n}/{m})…',
+    '{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道':
+        '{r}; {m} automatic reconnects did not recover it — please replay manually or switch channel',
+    '直播流中断，正在重新连接同一频道（第 {n}/{m} 次）…':
+        'Live stream interrupted; reconnecting to the same channel (attempt {n}/{m})…',
+    '直播流自动重连失败（第 {n}/{m} 次）：{e}':
+        'Automatic live reconnect failed (attempt {n}/{m}): {e}',
+    '直播流已恢复播放（自动重连 {n} 次）':
+        'Live stream recovered (after {n} automatic reconnects)',
+    '已交付部分文件（{seg} 段 · {kb} KB），内容不完整':
+        'Partial file delivered ({seg} segments · {kb} KB); content is incomplete',
+    '跳过 {n} 个失败分段，缺失处播放会跳变':
+        '{n} failed segments skipped; playback will jump at the gaps',
     '源重启不连续 {n} 处': '{n} source-restart discontinuities',
     '录制部分完成：{note}': 'Recording partially complete: {note}',
     '已跳过 {n} 个失败分段': '{n} failed segments skipped',
     '下载部分完成：{note}（文件：{p}）': 'Download partially complete: {note} (file: {p})',
-    '部分文件已保存到相册 ScreenBridge：{note}': 'Partial file saved to the ScreenBridge album: {note}',
-    '已按计划录制，但部分分段缺失，交付的是部分文件（见状态栏）': 'Recorded as scheduled, but some segments are missing — a partial file was delivered (see status area)',
-    '定时录制部分完成（有分段缺失）：{name}': 'Scheduled recording partially complete (segments missing): {name}',
+    '部分文件已保存到相册 ScreenBridge：{note}':
+        'Partial file saved to the ScreenBridge album: {note}',
+    '已按计划录制，但部分分段缺失，交付的是部分文件（见状态栏）':
+        'Recorded as scheduled, but some segments are missing — a partial file was delivered (see status area)',
+    '定时录制部分完成（有分段缺失）：{name}':
+        'Scheduled recording partially complete (segments missing): {name}',
     '地址探测：{probe}': 'URL probe: {probe}',
-    '分段 {seq} 获取失败已跳过：{e}': 'Segment {seq} failed to fetch and was skipped: {e}',
-    '直播序号回退（源可能已重启），已按不连续继续录制': 'Live sequence went backwards (source may have restarted); recording continues across the discontinuity',
+    '分段 {seq} 获取失败已跳过：{e}':
+        'Segment {seq} failed to fetch and was skipped: {e}',
+    '直播序号回退（源可能已重启），已按不连续继续录制':
+        'Live sequence went backwards (source may have restarted); recording continues across the discontinuity',
     '录制没有拿到任何分段': 'Recording captured no segments',
     '录制没有拿到任何分段：{e}': 'Recording captured no segments: {e}',
     '获取 fMP4 初始化段失败：{e}': 'Failed to fetch the fMP4 init segment: {e}',
     '已跳过 {n} 个分集：{parts}': 'Skipped {n} parts: {parts}',
-    '共 {total} 集，只解析前 {n} 集': '{total} parts in total; only the first {n} were parsed',
-    '播放列表过大（超过 {n} MB），已中止下载。': 'Playlist too large (over {n} MB); download aborted.',
-    '解析服务报告解析失败，没有可用直链。': 'Parser service reported a parse failure; no usable direct link.',
-    '解析服务返回内容过大（超过 {n} MB），已中止读取。': 'Parser service response too large (over {n} MB); reading aborted.',
-    '解析服务返回错误（HTTP {c}），没有可用直链。': 'Parser service returned an error (HTTP {c}); no usable direct link.',
+    '共 {total} 集，只解析前 {n} 集':
+        '{total} parts in total; only the first {n} were parsed',
+    '播放列表过大（超过 {n} MB），已中止下载。':
+        'Playlist too large (over {n} MB); download aborted.',
     // —— 直播间地址获取辅助 ——
     '如何获取直播间地址': 'How to get a live room URL',
     '在直播间里点「分享 → 复制链接」，回来粘贴即可；整段分享文案也能直接贴，会自动截出网址。':
@@ -1540,15 +1570,12 @@ class S {
         'Open the streamer channel page and copy twitch.tv/channel from the browser address bar',
     '手机 App 里点频道页「分享」→「复制链接」也可以':
         'In the mobile app, tap Share → Copy link on the channel page',
-    'Twitch 直播页不向访客暴露播放地址，App 内多半解不出；配置自建解析服务后可自动转交处理。':
-        'Twitch live pages do not expose playback URLs to visitors, so in-app parsing usually fails. With a self-hosted parser service configured, it is handed off automatically.',
     'TikTok 直播': 'TikTok Live',
     '进入直播间，点「分享」→「复制链接」': 'Open the live room and tap Share → Copy link',
     '电脑浏览器也可以复制 tiktok.com/@用户名/live 地址':
         'On desktop, you can also copy the tiktok.com/@user/live address',
     'X 直播': 'X Live',
-    '打开正在直播的帖子，点「分享」→「复制链接」':
-        'Open the live post and tap Share → Copy link',
+    '打开正在直播的帖子，点「分享」→「复制链接」': 'Open the live post and tap Share → Copy link',
     '电脑浏览器也可以复制 x.com/i/broadcasts/… 地址':
         'On desktop, you can also copy the x.com/i/broadcasts/… address',
     '普通帖子链接不是直播间，地址里要带 /broadcasts/。':
@@ -1560,8 +1587,7 @@ class S {
         'Your stream endpoint is in your own channel dashboard under stream settings: server URL in the first field, stream key in the second. Paste the whole copied text and it will be split automatically.',
     '剪贴板是空的，先去直播间后台复制推流地址再回来。':
         'Clipboard is empty. Copy the stream endpoint from your channel dashboard first, then come back.',
-    '已拆出服务器地址和推流码：{masked}':
-        'Split into server URL and stream key: {masked}',
+    '已拆出服务器地址和推流码：{masked}': 'Split into server URL and stream key: {masked}',
     '填入服务器与推流码': 'Fill in server and key',
     '这是服务器地址，还缺推流码。回开播后台把推流码（串流密钥）也复制过来。':
         'This is the server URL; the stream key is still missing. Copy the stream key from your dashboard too.',
@@ -1585,8 +1611,7 @@ class S {
     '串流密钥每次开播可能刷新，推流失败先回后台重新复制；需要先开通直播权限。':
         'The stream key may refresh each session; if streaming fails, copy it again from the dashboard. Live permission must be enabled first.',
     '抖音推流': 'Douyin streaming',
-    'rtmp://…（以开播后台显示为准）':
-        'rtmp://… (as shown in your dashboard)',
+    'rtmp://…（以开播后台显示为准）': 'rtmp://… (as shown in your dashboard)',
     '电脑浏览器打开抖音创作者服务中心，登录自己的账号':
         'Open the Douyin creator center in a desktop browser and sign in to your own account',
     '进入「开播设置」，查看是否有第三方推流/网页开播入口':
@@ -1616,15 +1641,13 @@ class S {
     'Twitch 推流': 'Twitch streaming',
     '电脑浏览器打开 Twitch 创作者仪表板，进入「设置」→「直播」':
         'Open the Twitch Creator Dashboard and go to Settings → Stream',
-    '复制「主直播密钥」，填到推流码栏':
-        'Copy the Primary Stream Key into the key field',
+    '复制「主直播密钥」，填到推流码栏': 'Copy the Primary Stream Key into the key field',
     '服务器栏填 rtmp://live.twitch.tv/app':
         'Put rtmp://live.twitch.tv/app in the server field',
     '直播密钥等同密码，不要截图分享；泄露后在同一页面重置。':
         'The stream key is like a password; never share screenshots of it, and reset it on the same page if it leaks.',
     '微信视频号推流': 'WeChat Channels streaming',
-    'rtmp://…（以视频号助手显示为准）':
-        'rtmp://… (as shown in Channels Assistant)',
+    'rtmp://…（以视频号助手显示为准）': 'rtmp://… (as shown in Channels Assistant)',
     '电脑浏览器打开微信视频号助手，扫码登录自己的视频号':
         'Open WeChat Channels Assistant in a desktop browser and sign in to your own Channels account',
     '进入「直播」，选择推流开播（第三方推流）':
@@ -1633,6 +1656,33 @@ class S {
         'The page shows a stream URL and stream key; copy them into the two fields here',
     '需要先开通视频号直播权限；没有推流开播入口时先在助手里确认权限状态。':
         'Channels live permission must be enabled first; if there is no stream-push entry, check your permission status in the assistant.',
+    // —— 做减法后新文案（2026-12-25） ——
+    '这不是可播放直链。可在网盘里对文件获取 m3u8 / mp4 直链再粘贴播放。':
+        'This is not a playable direct link. Get an m3u8 / mp4 direct link for the file in your cloud drive and paste it here.',
+    '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件。':
+        'This source has a separate audio track in fMP4 format; recording cannot merge audio and video losslessly yet, so it was blocked to avoid a silent file. Use Download for the complete file.',
+    '这个{p}内容需要登录才能看，App 内解析拿不到播放地址。可以先在{p}里用自己的账号打开确认能播，再复制直链粘贴到这里。':
+        'This {p} content requires login, so in-app parsing cannot get a playable address. Open it with your own account on {p} first, then copy a direct link and paste it here.',
+    'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。请稍后重试或换网络出口。':
+        'YouTube returned no directly playable stream: neither a muxed stream nor a pairable set of separate audio/video streams (signature-ciphered formats are not deciphered). Retry later or switch network exit.',
+    '出路：换一个网络/代理出口或稍后重试。': 'Options: switch network/proxy exit or retry later.',
+    '优先取带声音的合成流；只有分离音视频流时自动合流播放（画面+声音两条流同播）。':
+        'Muxed streams with audio are preferred; when only separate audio/video streams exist they are played merged (two streams in sync).',
+    '平台分享链接（App 内解析）': 'Platform share links (in-app parsing)',
+    '抖音、快手、小红书、微博、X、Instagram、Facebook、Reddit 等平台的分享链接直接贴进来，App 内解析播放，不用配置任何服务；需要登录的内容如实提示。':
+        'Paste share links from Douyin, Kuaishou, Xiaohongshu, Weibo, X, Instagram, Facebook, Reddit and similar platforms — they resolve and play in-app, no service to configure. Content that needs sign-in is reported honestly.',
+    '{d}。若现在没有声音，请重新解析这条链接。':
+        '{d}. If there is still no sound, re-resolve this link.',
+    '现在只有画面、没有声音。{d}。已自动试过备选声音/客户端；请重新解析这条链接。':
+        'Video only, no sound right now. {d}. Fallback audio/clients were already tried automatically; re-resolve this link.',
+    '播放失败：一直缓冲不出画（{type}，{host}）。已自动试过{stages}。多为网络到播放服务器太慢或地址被限速，换网络或稍后重试。':
+        'Playback failed: buffering with no picture ({type}, {host}). Already tried {stages}. Usually the network path to the playback server is too slow or the URL is throttled; try another network or later.',
+    '低清晰度回退': 'lower-quality fallback',
+    'Twitch 直播页不向访客暴露播放地址，App 内多半解不出；可在官方页确认能播后复制直链粘贴。':
+        'Twitch live pages do not expose a playable address to visitors, so in-app parsing usually cannot resolve them; confirm it plays on the official page, then copy a direct link and paste it here.',
+
+    '（2026-12-25 做减法：自建解析网关、配对与 Cookie 上传、服务器磁力下载、设置页推广入口已撤除，解析全部在 App 内完成，点开就能用。）':
+        ' (2026-12-25 slimming: the self-hosted parser gateway, pairing and cookie upload, server-side magnet download and the Settings promo entries were removed; all parsing now happens in-app, ready to use on open.)',
   };
 
   /// 语言词表注册表：key 是语言代码，value 是该语言的词表。

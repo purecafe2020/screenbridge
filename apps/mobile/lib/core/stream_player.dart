@@ -263,15 +263,16 @@ class StreamPlayer {
     bool viaProxy(String u) =>
         !_isHlsUrl(u) &&
         (needsBoundedRangeProxy(u) || overrides.useRangeProxy == true);
-    lastRangeProxyUsed = viaProxy(url) ||
-        (audioUrl.isNotEmpty && viaProxy(audioUrl));
+    lastRangeProxyUsed =
+        viaProxy(url) || (audioUrl.isNotEmpty && viaProxy(audioUrl));
     if (viaProxy(url)) {
       playUrl = await BoundedRangeProxy.instance
           .register(url, proxyHeaders, proxyUrl: egressProxy, role: 'video');
     }
     if (audioUrl.isNotEmpty && viaProxy(audioUrl)) {
-      playAudioUrl = await BoundedRangeProxy.instance
-          .register(audioUrl, proxyHeaders, proxyUrl: egressProxy, role: 'audio');
+      playAudioUrl = await BoundedRangeProxy.instance.register(
+          audioUrl, proxyHeaders,
+          proxyUrl: egressProxy, role: 'audio');
     }
     final preset = await _applyAudioFilesProperty(playAudioUrl);
     // 代次守卫：属性/代理注册期间用户已切台，旧 open 不得
@@ -332,15 +333,13 @@ class StreamPlayer {
     // 回归的头号嫌疑。国内主机永远直连，恢复已验证路径。
     // 与探针共用同一出口决策（playbackProxyUrl）：探针结论
     // 才与 mpv 实际出口对得上（缺陷 8）。
-    final proxyUrl =
-        playbackProxyUrl(url: url, variant: variant, proxy: info);
+    final proxyUrl = playbackProxyUrl(url: url, variant: variant, proxy: info);
     final useProxy = proxyUrl != null;
     lastProxyUsed = useProxy;
     lastProxyDescription = describePlaybackProxy(info, used: useProxy);
     final platform = player.platform;
     if (platform is NativePlayer) {
-      for (final e
-          in playbackNetworkProperties(proxy: proxyUrl).entries) {
+      for (final e in playbackNetworkProperties(proxy: proxyUrl).entries) {
         try {
           await platform.setProperty(e.key, e.value);
         } catch (_) {}
@@ -449,8 +448,7 @@ class StreamPlayer {
   Future<void> _applyLiveProperties(_OpenRequest request) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
-    final props = livePlaybackProperties(
-        isLive: request.isLive);
+    final props = livePlaybackProperties(isLive: request.isLive);
     for (final e in props.entries) {
       try {
         await platform.setProperty(e.key, e.value);
@@ -484,7 +482,6 @@ class StreamPlayer {
       // 最坏退化为无 UA/Referer，由错误诊断如实呈现。
     }
   }
-
 
   /// audio-file 预置写入/回读诊断（复制诊断用，不含完整地址）。
   String lastAudioPresetDiagnostic = '';
@@ -541,8 +538,9 @@ class StreamPlayer {
         // 预置成功（旧 bug 回读 contains 命中却存的是坏名）。
         final ok = back.contains(u) &&
             !RegExp(r'%\d+%' + RegExp.escape(u)).hasMatch(back);
-        lastAudioPresetDiagnostic =
-            ok ? 'audio-files preset ok' : 'audio-files preset readback mismatch';
+        lastAudioPresetDiagnostic = ok
+            ? 'audio-files preset ok'
+            : 'audio-files preset readback mismatch';
         return ok;
       } catch (_) {
         lastAudioPresetDiagnostic = 'audio-files preset readback unavailable';
@@ -640,6 +638,7 @@ class StreamPlayer {
       }
       return false;
     }
+
     bool videoLoaded() =>
         hasRealTrackId(player.state.tracks.video.map((t) => t.id)) ||
         player.state.duration > Duration.zero ||
@@ -839,8 +838,8 @@ class StreamPlayer {
             !_stallWatchdog.gaveUp) {
           _setStallStatus(_stallWatchdog.attempts == 0
               ? ''
-              : S.tr('直播流已恢复播放（自动重连 {n} 次）',
-                  {'n': '${_stallWatchdog.attempts}'}));
+              : S.tr(
+                  '直播流已恢复播放（自动重连 {n} 次）', {'n': '${_stallWatchdog.attempts}'}));
         }
       case StallActionKind.reopen:
         _setStallStatus(formatStallStatus(decision,
@@ -859,9 +858,7 @@ class StreamPlayer {
     try {
       // 退避等待期间用户切台/暂停/退出则作废本次重连。
       await Future<void>.delayed(decision.delay);
-      if (_disposed ||
-          _userPaused ||
-          !identical(_lastOpenRequest, request)) {
+      if (_disposed || _userPaused || !identical(_lastOpenRequest, request)) {
         return;
       }
       // 卡顿重连重开直播边缘（不 seek 回旧位置：直播
@@ -953,9 +950,7 @@ class StreamPlayer {
       _OpenRequest request, Duration position) async {
     try {
       final audioOk = await _openInternal(request);
-      if (_disposed ||
-          _userPaused ||
-          !identical(_lastOpenRequest, request)) {
+      if (_disposed || _userPaused || !identical(_lastOpenRequest, request)) {
         return;
       }
       // 重开后等文件真正加载（时长/真实轨出现）再 seek：
@@ -1371,8 +1366,7 @@ bool needsForcedHlsDemuxer(String url) {
 /// 地址路径是否 .m3u8 清单（纯函数）。
 /// 是否 HLS 清单地址（纯函数）：中转兜底不适用于清单
 /// （分片改写未做），逐轨门控用。
-bool _isHlsUrl(String url) =>
-    _isM3u8Path(url) || needsForcedHlsDemuxer(url);
+bool _isHlsUrl(String url) => _isM3u8Path(url) || needsForcedHlsDemuxer(url);
 
 bool _isM3u8Path(String url) =>
     (Uri.tryParse(url.trim())?.path.toLowerCase() ?? '').endsWith('.m3u8');
@@ -1529,8 +1523,7 @@ class ExternalAudioTrackInfo {
 /// media_kit Tracks 丢弃 external 标记，只能读原始表：
 /// type=audio 且 external=true 的条目，带 external-filename
 /// 作身份。JSON 畸形/非数组返回空，不抛错。
-List<ExternalAudioTrackInfo> externalAudioTracksFromTrackListJson(
-    String json) {
+List<ExternalAudioTrackInfo> externalAudioTracksFromTrackListJson(String json) {
   try {
     final decoded = jsonDecode(json);
     if (decoded is! List) return const [];
@@ -1785,8 +1778,7 @@ bool shouldClearFailureBanner({
   required Duration prevPosition,
   required Duration position,
 }) =>
-    bannerShown &&
-    position > prevPosition + const Duration(milliseconds: 250);
+    bannerShown && position > prevPosition + const Duration(milliseconds: 250);
 
 /// 播放看门狗回退阶段：出画失败时依次降级，绝不无限转圈。
 enum PlaybackFallbackStage {
@@ -1796,12 +1788,8 @@ enum PlaybackFallbackStage {
   /// 限高重解析（低清晰度配对/合成流）。
   lowerQuality,
 
-  /// 直播清单过期：重解析源链接拿新清单（直播专用，
-  /// 排在转交解析服务之前——旧清单 EOF 时后端无意义）。
+  /// 直播清单过期：重解析源链接拿新清单（直播专用）。
   liveReResolve,
-
-  /// 转交用户自己的解析服务。
-  backend,
 
   /// 全部失败，如实报错。
   giveUp,
@@ -1811,15 +1799,13 @@ enum PlaybackFallbackStage {
 /// [positionAdvanced] 表示播放位置已真正推进（出画证据）。
 /// 位置推进过就永不触发；等待超过 [timeout]（默认 10 秒）
 /// 还没推进，按当前阶段给出下一级回退动作。
-/// [canLowerQuality]：来源支持限高重解析（如 YouTube）；
-/// [backendConfigured]：用户配了解析服务。
+/// [canLowerQuality]：来源支持限高重解析（如 YouTube）。
 /// 不可用的阶段自动跳过。
 PlaybackFallbackStage? watchdogNextStage({
   required PlaybackFallbackStage stage,
   required Duration elapsed,
   required bool positionAdvanced,
   required bool canLowerQuality,
-  required bool backendConfigured,
   bool bufferingProgress = false,
   bool openInFlight = false,
   bool isLive = false,
@@ -1861,13 +1847,9 @@ PlaybackFallbackStage? watchdogNextStage({
         return PlaybackFallbackStage.liveReResolve;
       }
       if (canLowerQuality) return PlaybackFallbackStage.lowerQuality;
-      if (backendConfigured) return PlaybackFallbackStage.backend;
       return PlaybackFallbackStage.giveUp;
     case PlaybackFallbackStage.lowerQuality:
     case PlaybackFallbackStage.liveReResolve:
-      if (backendConfigured) return PlaybackFallbackStage.backend;
-      return PlaybackFallbackStage.giveUp;
-    case PlaybackFallbackStage.backend:
       return PlaybackFallbackStage.giveUp;
     case PlaybackFallbackStage.giveUp:
       return null;
@@ -2098,8 +2080,7 @@ Duration stallBackoffDelay(
 
 /// 看门狗状态文案（纯函数）：如实报原因与第几次/上限，
 /// 放弃时明确说已试满、请手动处理，不假装还在恢复。
-String formatStallStatus(StallDecision decision,
-    {required int maxAttempts}) {
+String formatStallStatus(StallDecision decision, {required int maxAttempts}) {
   final reason = switch (decision.reason) {
     StallReason.positionStalled => S.tr('画面长时间不动'),
     StallReason.bufferingProlonged => S.tr('一直缓冲不出画'),
@@ -2108,15 +2089,13 @@ String formatStallStatus(StallDecision decision,
     null => S.tr('直播流中断'),
   };
   return switch (decision.kind) {
-    StallActionKind.reopen => S.tr(
-        '{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…', {
+    StallActionKind.reopen => S.tr('{r}，{s} 秒后自动重新连接同一频道（第 {n}/{m} 次）…', {
         'r': reason,
         's': '${decision.delay.inSeconds}',
         'n': '${decision.attempt}',
         'm': '$maxAttempts',
       }),
-    StallActionKind.giveUp => S.tr(
-        '{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道', {
+    StallActionKind.giveUp => S.tr('{r}，已自动重连 {m} 次仍未恢复，请手动重播或切换频道', {
         'r': reason,
         'm': '$maxAttempts',
       }),

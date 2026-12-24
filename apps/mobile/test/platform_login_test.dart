@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/platform_login.dart';
-import 'package:screenbridge_mobile/core/self_host.dart';
 import 'package:screenbridge_mobile/core/web_login_ua.dart';
 import 'package:screenbridge_mobile/core/regional_presets.dart';
 import 'package:screenbridge_mobile/core/web_share_resolver.dart';
@@ -65,20 +64,6 @@ void main() {
       expect(androidWebLoginUa, contains('Gecko/'));
       expect(androidWebLoginUa, isNot(contains('Chrome/')));
       expect(androidWebLoginUa.toLowerCase(), isNot(contains('wv)')));
-    });
-
-    test('取 Cookie 目标：X/Instagram 用 Firefox，国内保持移动 UA', () {
-      final byName = {for (final t in cookieLoginTargets) t.name: t};
-      expect(byName['X']?.userAgent, androidWebLoginUa);
-      expect(byName['Instagram']?.userAgent, androidWebLoginUa);
-      for (final name in ['抖音', 'Bilibili', '微博', '小红书']) {
-        expect(byName[name]?.userAgent, cookieLoginMobileUa, reason: name);
-      }
-      // 保留清单锁定：自有账号登录的取 Cookie 目标齐全，
-      // 不含 YouTube/Google（入口已撤除）。
-      expect(byName.keys,
-          containsAll(['抖音', 'Bilibili', '微博', '小红书', 'X', 'Instagram']));
-      expect(byName.keys.any((n) => n.contains('YouTube')), isFalse);
     });
   });
 

@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/hls_playlist.dart';
 import 'package:screenbridge_mobile/core/hls_recorder.dart';
 import 'package:screenbridge_mobile/core/playback_probe.dart';
-import 'package:screenbridge_mobile/core/stream_resolver.dart';
 import 'package:screenbridge_mobile/core/youtube_resolver.dart';
 
 void main() {
@@ -10,7 +9,7 @@ void main() {
     test('EXTVLCOPT user-agent/referrer', () {
       final r = parseM3uFull(
           '#EXTM3U\n#EXTINF:-1,Chan\n#EXTVLCOPT:http-user-agent=MyUA/1.0\n'
-          '#EXTVLCOPT:http-referrer=https://ref.example/\nhttp://cdn.example/live.m3u8\n',
+              '#EXTVLCOPT:http-referrer=https://ref.example/\nhttp://cdn.example/live.m3u8\n',
           'http://list.example/pl.m3u');
       expect(r.channels.single.headers['User-Agent'], 'MyUA/1.0');
       expect(r.channels.single.headers['Referer'], 'https://ref.example/');
@@ -18,7 +17,7 @@ void main() {
     test('EXTHTTP json + pipe headers', () {
       final r = parseM3uFull(
           '#EXTM3U\n#EXTINF:-1,A\n#EXTHTTP:{"User-Agent":"UA2"}\nhttp://c.example/a.m3u8\n'
-          '#EXTINF:-1,B\nhttp://c.example/b.m3u8|User-Agent=UA3&Referer=https://r.example/\n',
+              '#EXTINF:-1,B\nhttp://c.example/b.m3u8|User-Agent=UA3&Referer=https://r.example/\n',
           '');
       expect(r.channels[0].headers['User-Agent'], 'UA2');
       expect(r.channels[1].url, 'http://c.example/b.m3u8');
@@ -30,7 +29,7 @@ void main() {
   test('media playlist is single placeholder, not segment channels (#12)', () {
     final r = parseM3uFull(
         '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:100\n'
-        '#EXTINF:6,\nseg100.ts\n#EXTINF:6,\nseg101.ts\n',
+            '#EXTINF:6,\nseg100.ts\n#EXTINF:6,\nseg101.ts\n',
         'http://cdn.example/live.m3u8');
     expect(r.channels.length, 1);
     expect(r.channels.single.url, 'http://cdn.example/live.m3u8');
@@ -97,7 +96,9 @@ void main() {
           ProbeContentKind.flv);
       expect(
           classifyProbeContent(
-              statusCode: 200, contentType: 'video/mp4', head: '{"error":1}'.codeUnits),
+              statusCode: 200,
+              contentType: 'video/mp4',
+              head: '{"error":1}'.codeUnits),
           ProbeContentKind.htmlError);
     });
     test('mpv 403 not shadowed by avformat wrapper', () {
@@ -106,24 +107,6 @@ void main() {
               'HTTP error 403 Forbidden\navformat_open_input() failed'),
           MpvFailureKind.http403);
     });
-  });
-
-  test('parser error body detected', () {
-    expect(parserBodyIndicatesError('{"code":500,"message":"see https://x"}'),
-        isTrue);
-    expect(parserBodyIndicatesError('{"code":200,"data":{"url":"u"}}'),
-        isFalse);
-  });
-
-  test('social hints cover fb.com/gifshow/threads.com/iesdouyin', () {
-    for (final u in [
-      'https://fb.com/watch/1',
-      'https://www.gifshow.com/s/1',
-      'https://www.threads.com/@a/post/1',
-      'https://www.iesdouyin.com/share/video/1',
-    ]) {
-      expect(looksLikeSocialShare(u), isTrue, reason: u);
-    }
   });
 
   test('YouTube HLS does not mask muxed (H2)', () {
