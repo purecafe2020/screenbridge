@@ -202,12 +202,15 @@ class AppData {
   }
 
   /// 已撤除功能留下的孤儿配置文件（做减法清理）：只删这几个
-  /// 精确文件名，不碰用户数据（收藏/历史/授权/下载一律不动）。
+  /// 精确文件名，不碰用户数据（订阅/收藏/历史/授权/下载不动）。
   /// - .sb_parse_backend：自建解析网关地址（2026-12-25 撤除）
   /// - .sb_growth：设置页推广入口 Star 计数缓存（同批撤除）
+  /// - .sb_manual_proxy：旧手填代理地址（2026-12-25 撤除，
+  ///   网络只走系统/用户自身网络；旧文件含凭据，一并清掉）
   static const List<String> retiredStoreFiles = [
     '.sb_parse_backend',
     '.sb_growth',
+    '.sb_manual_proxy',
   ];
 
   /// 启动时清理孤儿配置（幂等、失败静默）：普通包与便携包

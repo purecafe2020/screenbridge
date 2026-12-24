@@ -7,7 +7,6 @@ import '../core/app_theme.dart';
 import '../core/background_audio.dart';
 import '../core/l10n.dart';
 import '../core/license.dart';
-import '../core/playback_probe.dart' show ManualProxy;
 import '../core/media_cache.dart';
 import '../core/channel_fav.dart';
 import '../core/play_history.dart';
@@ -311,92 +310,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// 手动代理：系统代理检测不到（浏览器单独代理等）时由
-  /// 用户明确填写，解析/播放/探针共用。凭据脱敏显示。
-  Future<void> _enterManualProxy() async {
-    final initial = ManualProxy.maskedDisplay;
-    final ctrl = TextEditingController(text: initial);
-    String? error;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(S.tr('手动代理')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: ctrl,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: S.tr('代理地址'),
-                  hintText: '127.0.0.1:7890',
-                  errorText: error,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                S.tr(
-                    '检测不到系统代理时填这里（如浏览器单独走代理）。格式 host:端口，可带账号密码 user:pass@host:端口；只支持 http/https 代理。设置后解析与播放都经此代理，国内与局域网仍直连；留空清除回自动检测。'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-          actions: [
-            if (ManualProxy.configured)
-              TextButton(
-                onPressed: () async {
-                  final nav = Navigator.of(ctx);
-                  await ManualProxy.clear();
-                  if (mounted) setState(() {});
-                  nav.pop();
-                  _snack(S.tr('手动代理已清除，回自动检测'));
-                },
-                child: Text(S.tr('清除')),
-              ),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx), child: Text(S.tr('取消'))),
-            FilledButton(
-              onPressed: () async {
-                final nav = Navigator.of(ctx);
-                final text = ctrl.text.trim();
-                // 脱敏显示未改动：保持已存凭据，不覆盖
-                if (ManualProxy.configured && text == initial) {
-                  nav.pop();
-                  return;
-                }
-                if (text.isEmpty) {
-                  await ManualProxy.clear();
-                  if (mounted) setState(() {});
-                  nav.pop();
-                  _snack(S.tr('手动代理已清除，回自动检测'));
-                  return;
-                }
-                final err = await ManualProxy.save(text);
-                if (err != null) {
-                  setDlg(() => error = S.tr('代理地址格式不对：{e}', {
-                        'e': switch (err) {
-                          'scheme' => S.tr('只支持 http/https 代理'),
-                          'port' => S.tr('必须带端口（1-65535）'),
-                          'host' => S.tr('主机名无效'),
-                          'path' => S.tr('不要带路径'),
-                          _ => S.tr('请按 host:端口 填写'),
-                        },
-                      }));
-                  return;
-                }
-                if (mounted) setState(() {});
-                nav.pop();
-                _snack(S.tr('手动代理已保存，解析与播放将经此代理'));
-              },
-              child: Text(S.tr('保存')),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   void _snack(String msg) {
     if (!mounted) return;
@@ -665,18 +578,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          // 手动代理：检测不到系统代理时的明确出口
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.vpn_lock_outlined),
-              title: Text(S.tr('手动代理')),
-              subtitle: Text(ManualProxy.configured
-                  ? S.tr('已设置：{u}（覆盖自动检测）', {'u': ManualProxy.maskedDisplay})
-                  : S.tr('未设置：自动检测系统代理')),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _enterManualProxy,
-            ),
-          ),
           const SizedBox(height: 16),
           // 更新包保存位置：显示当前目录，点开可改（Windows 任意文件夹；
           // Android 在两个真实路径之间选）、可打开/复制、可恢复默认
