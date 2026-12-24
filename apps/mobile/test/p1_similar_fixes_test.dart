@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:screenbridge_mobile/core/bilibili_resolver.dart';
 import 'package:screenbridge_mobile/core/hls_recorder.dart';
-import 'package:screenbridge_mobile/core/magnet_client.dart';
+import 'package:screenbridge_mobile/core/magnet_models.dart';
 import 'package:screenbridge_mobile/core/parse_diagnostics.dart';
 import 'package:screenbridge_mobile/core/playback_probe.dart';
 import 'package:screenbridge_mobile/core/range_proxy.dart';
@@ -21,7 +21,8 @@ void main() {
       expect(isTlsCertError('SSL handshake failed'), isFalse);
       expect(isTlsCertError('TLS handshake failed'), isFalse);
       expect(isTlsCertError('tls: failed to connect'), isFalse);
-      expect(isTlsCertError('HandshakeException: Connection terminated'), isFalse);
+      expect(
+          isTlsCertError('HandshakeException: Connection terminated'), isFalse);
       expect(classifyMpvFailure('SSL handshake failed'),
           isNot(MpvFailureKind.tlsCert));
     });
@@ -41,8 +42,8 @@ void main() {
       expect(rangeProxyDirective(''), 'DIRECT');
       expect(rangeProxyDirective('not a proxy'), 'DIRECT');
       expect(rangeProxyDirective('socks5://127.0.0.1:1080'), 'DIRECT');
-      expect(rangeProxyDirective('http://127.0.0.1:7890'),
-          'PROXY 127.0.0.1:7890');
+      expect(
+          rangeProxyDirective('http://127.0.0.1:7890'), 'PROXY 127.0.0.1:7890');
       expect(rangeProxyDirective('http://user:pass@proxy.example.com'),
           'PROXY proxy.example.com:80');
     });
@@ -51,14 +52,31 @@ void main() {
   group('A3 私网/本机 + NO_PROXY', () {
     test('CGNAT/ULA/链路本地/0.0.0.0/8/尾点/单标签', () {
       for (final h in [
-        '100.64.1.1', '100.127.255.255', 'fd00::1', 'fc12:3456::1',
-        'fe80::1', 'febf::1', '0.0.0.0', '0.1.2.3', 'nas.',
-        'router.home.arpa', 'box.internal', 'nas', 'localhost.',
-        '::ffff:192.168.1.1', '[fd00::1]',
+        '100.64.1.1',
+        '100.127.255.255',
+        'fd00::1',
+        'fc12:3456::1',
+        'fe80::1',
+        'febf::1',
+        '0.0.0.0',
+        '0.1.2.3',
+        'nas.',
+        'router.home.arpa',
+        'box.internal',
+        'nas',
+        'localhost.',
+        '::ffff:192.168.1.1',
+        '[fd00::1]',
       ]) {
         expect(isPrivateOrLocalHost(h), isTrue, reason: h);
       }
-      for (final h in ['100.63.1.1', '100.128.1.1', '8.8.8.8', 'example.com', '2001:db8::1']) {
+      for (final h in [
+        '100.63.1.1',
+        '100.128.1.1',
+        '8.8.8.8',
+        'example.com',
+        '2001:db8::1'
+      ]) {
         expect(isPrivateOrLocalHost(h), isFalse, reason: h);
       }
     });
@@ -95,9 +113,18 @@ void main() {
   group('A4 国内后缀 + .cn', () {
     test('新增后缀与 .cn TLD', () {
       for (final h in [
-        'v.pipix.com', 'www.yangshipin.cn', 'b23.tv', 'xhslink.com',
-        'v.qq.com', 'q.tencent.com', 'pan.baidu.com', 'www.alipan.com',
-        'drive.quark.cn', 'dl.xunlei.com', 'cdn.example.cn', 'example.cn.',
+        'v.pipix.com',
+        'www.yangshipin.cn',
+        'b23.tv',
+        'xhslink.com',
+        'v.qq.com',
+        'q.tencent.com',
+        'pan.baidu.com',
+        'www.alipan.com',
+        'drive.quark.cn',
+        'dl.xunlei.com',
+        'cdn.example.cn',
+        'example.cn.',
       ]) {
         expect(isDomesticCdnHost(h), isTrue, reason: h);
       }
@@ -110,8 +137,8 @@ void main() {
 
   group('A6 RTMP/magnet', () {
     test('HandshakeException 友好分类', () {
-      final msg = friendlyRtmpConnectError(
-          const HandshakeException('bad cert'), secure: true);
+      final msg = friendlyRtmpConnectError(const HandshakeException('bad cert'),
+          secure: true);
       expect(msg, contains('TLS'));
       expect(msg, isNot(contains('HandshakeException')));
     });
@@ -211,7 +238,9 @@ void main() {
       await cache.put(
           'https://example.com/watch?v=1',
           const CachedResolvedStream(
-            channels: [StreamChannel(name: 'a', url: 'https://cdn.example.com/a.mp4')],
+            channels: [
+              StreamChannel(name: 'a', url: 'https://cdn.example.com/a.mp4')
+            ],
             sourceUrl: 'https://example.com/watch?v=1',
             diagnostics: 'youtube clients: VISIONOS pair 720p',
           ));
@@ -233,13 +262,21 @@ void main() {
 
   group('C13 脱敏', () {
     test('Cookie 整行 / Bearer / 签名参数 / userinfo', () {
-      final out = redactSecrets(
-          'Cookie: a=1; b=2; session=SECRET\n'
+      final out = redactSecrets('Cookie: a=1; b=2; session=SECRET\n'
           'Authorization: Bearer TOKEN123\n'
           'url https://cdn.example.com/v?sig=SIG1&lsig=SIG2&pot=POT1&x=1\n'
           'https://user:pass@cdn.example.com/v?auth_key=AK&x-amz-signature=XS&key=K1&signature=S1');
       for (final secret in [
-        'SECRET', 'TOKEN123', 'SIG1', 'SIG2', 'POT1', 'pass@', 'AK', 'XS', 'K1', 'S1'
+        'SECRET',
+        'TOKEN123',
+        'SIG1',
+        'SIG2',
+        'POT1',
+        'pass@',
+        'AK',
+        'XS',
+        'K1',
+        'S1'
       ]) {
         expect(out, isNot(contains(secret)), reason: secret);
       }
@@ -250,7 +287,9 @@ void main() {
           redactUrlForDiagnostics(
               'https://cdn.example.com:8443/video/SECRETTOKEN/file.mp4?sig=x'),
           'https://cdn.example.com:8443/video/…');
-      expect(redactUrlForDiagnostics('https://rr1.googlevideo.com/videoplayback?sig=x'),
+      expect(
+          redactUrlForDiagnostics(
+              'https://rr1.googlevideo.com/videoplayback?sig=x'),
           'https://rr1.googlevideo.com/videoplayback');
     });
   });
@@ -262,7 +301,12 @@ void main() {
       expect(
           () => parseBiliView({
                 'code': '0',
-                'data': {'title': 1, 'pages': [{'cid': 'x'}]}
+                'data': {
+                  'title': 1,
+                  'pages': [
+                    {'cid': 'x'}
+                  ]
+                }
               }),
           throwsA(isA<StreamSourceException>()));
       expect(() => parseBiliPlayStream({'code': 0, 'data': []}),
@@ -277,13 +321,14 @@ void main() {
       expect(pasted.channels.single.name, 'CCTV1');
       final fetched = await const M3uStreamResolver().resolve(
         'https://example.com/list.txt',
-        client: MockClient((_) async => http.Response.bytes(utf8.encode(txt), 200)),
+        client:
+            MockClient((_) async => http.Response.bytes(utf8.encode(txt), 200)),
       );
       expect(fetched.channels.single.group, '央视');
     });
     test('splitPipeHeaders 畸形 % 不崩', () {
-      final (url, headers) =
-          splitPipeHeaders('https://cdn.example.com/a.m3u8|User-Agent=100%zz&Referer=https://x/');
+      final (url, headers) = splitPipeHeaders(
+          'https://cdn.example.com/a.m3u8|User-Agent=100%zz&Referer=https://x/');
       expect(url, 'https://cdn.example.com/a.m3u8');
       expect(headers['User-Agent'], '100%zz');
     });
@@ -301,7 +346,8 @@ void main() {
 
   group('D17 Bilibili 分集 + 封顶 GET', () {
     test('显式 p 超过 20 集', () {
-      final pages = List.generate(30, (i) => BiliPage(cid: i + 1, part: 'P${i + 1}'));
+      final pages =
+          List.generate(30, (i) => BiliPage(cid: i + 1, part: 'P${i + 1}'));
       expect(selectBiliPages(pages).length, 20);
       expect(selectBiliPages(pages, explicitPart: 25).single.cid, 25);
       expect(biliExplicitPart('https://www.bilibili.com/video/BV1?p=25'), 25);
@@ -309,7 +355,8 @@ void main() {
     test('collect 并发封顶且保序', () async {
       var inFlight = 0;
       var maxInFlight = 0;
-      final pages = List.generate(10, (i) => BiliPage(cid: i + 1, part: 'P${i + 1}'));
+      final pages =
+          List.generate(10, (i) => BiliPage(cid: i + 1, part: 'P${i + 1}'));
       final result = await collectBiliPartChannels(
         title: 'T',
         pages: pages,
@@ -319,8 +366,10 @@ void main() {
           maxInFlight = inFlight > maxInFlight ? inFlight : maxInFlight;
           await Future<void>.delayed(const Duration(milliseconds: 20));
           inFlight--;
-          return BiliPlayStream(
-              [BiliSegment(order: 1, url: 'https://cdn.example.com/${page.cid}.mp4')]);
+          return BiliPlayStream([
+            BiliSegment(
+                order: 1, url: 'https://cdn.example.com/${page.cid}.mp4')
+          ]);
         },
       );
       expect(maxInFlight, lessThanOrEqualTo(3));
@@ -357,17 +406,11 @@ void main() {
     });
   });
 
-  group('D18 RemoteParser 媒体形态', () {
+  group('D18 直链媒体形态', () {
     test('webm/mov/m4a 直链', () {
       expect(isDirectMediaUrl('https://cdn.example.com/a.webm?x=1'), isTrue);
       expect(isDirectMediaUrl('https://cdn.example.com/a.mov'), isTrue);
       expect(isDirectMediaUrl('https://cdn.example.com/a.m4a'), isTrue);
-    });
-    test('无扩展名媒体 URL 启发', () {
-      expect(looksLikeExtensionlessMediaUrl('https://cdn.example.com/video/abc123'), isTrue);
-      expect(looksLikeExtensionlessMediaUrl('https://cdn.example.com/play?id=1&sig=x'), isTrue);
-      expect(looksLikeExtensionlessMediaUrl('https://example.com/docs/guide.html'), isFalse);
-      expect(looksLikeExtensionlessMediaUrl('https://example.com/about'), isFalse);
     });
   });
 

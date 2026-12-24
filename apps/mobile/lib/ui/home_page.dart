@@ -8,7 +8,6 @@ import '../core/app_data.dart';
 import '../core/app_theme.dart';
 import '../core/disclaimer.dart';
 
-import '../core/parse_backend.dart';
 import '../core/play_history.dart';
 import '../core/stream_player.dart';
 import '../core/updater.dart';
@@ -18,7 +17,6 @@ import 'guide_page.dart';
 import 'loop_push_page.dart';
 import 'magnet_page.dart';
 import 'profile_page.dart';
-import 'self_host_guide.dart';
 import 'settings_page.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
@@ -40,17 +38,12 @@ class _HomePageState extends State<HomePage> {
   String? _status;
   Timer? _poll;
 
-  /// 自建解析后端探活结果：null=未配置或还没查完，true/false 如实显示。
-  bool? _backendOnline;
-  bool _checkingBackend = false;
-
   @override
   void initState() {
     super.initState();
     // 启动即加载上次设备并自动发现，省掉用户等待 30 秒手动扫描
     _loadLastDevice();
     _scan();
-    _checkBackend();
     Disclaimer.shouldShow().then((show) {
       if (show && mounted) Disclaimer.show(context, onAccepted: () {});
     });
@@ -317,33 +310,7 @@ class _HomePageState extends State<HomePage> {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => const SettingsPage(),
     ));
-    // 设置里可能改了解析服务地址，回来重新探活刷新状态
-    if (mounted) _checkBackend();
-  }
-
-  /// 自建解析后端探活（轻量 /health，3 秒超时）。未配置不查。
-  Future<void> _checkBackend() async {
-    if (!ParseBackend.configured) {
-      if (mounted) setState(() => _backendOnline = null);
-      return;
-    }
-    if (mounted) setState(() => _checkingBackend = true);
-    final ok = await ParseBackend.checkHealth();
-    if (!mounted) return;
-    setState(() {
-      _backendOnline = ok;
-      _checkingBackend = false;
-    });
-  }
-
-  /// 首页「自建配置」入口：未配置先看自建引导，已配置去设置改地址。
-  Future<void> _openSelfHost() async {
-    if (ParseBackend.configured) {
-      await _showSettings();
-    } else {
-      await showSelfHostGuide(context);
-      if (mounted) _checkBackend();
-    }
+    if (mounted) setState(() {});
   }
 
   /// 首页最近播放直达源流页并自动续播；回来刷新列表（可能已删除/更新断点）。
@@ -495,8 +462,6 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 16),
                 _buildTiles(),
                 if (PlayHistory.items.isNotEmpty) _recentRow(),
-                const SizedBox(height: 16),
-                _selfHostCard(),
                 const SizedBox(height: 8),
                 if (_lastDevice != null) _lastDeviceCard(),
                 if (_devices.isEmpty)
@@ -619,7 +584,8 @@ class _HomePageState extends State<HomePage> {
             ListTile(
               leading: const Icon(Icons.cast_connected),
               title: Text(S.tr('交付 OBS（推荐）')),
-              subtitle: Text(S.tr('选一个频道播放，点捕获条「OBS」→「交付 OBS」复制固定地址 {u}，OBS 媒体源填一次即可',
+              subtitle: Text(S.tr(
+                  '选一个频道播放，点捕获条「OBS」→「交付 OBS」复制固定地址 {u}，OBS 媒体源填一次即可',
                   {'u': ObsRelay.fixedObsUrl})),
               onTap: () async {
                 Navigator.pop(ctx);
@@ -743,83 +709,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 自建配置入口：显示解析后端配置与探活状态（不假装已连接）。
-  Widget _selfHostCard() {
-    final configured = ParseBackend.configured;
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final (dotColor, status) = !configured
-        ? (cs.onSurfaceVariant, S.tr('未配置，点此看自建引导'))
-        : _checkingBackend
-            ? (Colors.amber, S.tr('正在检查连接…'))
-            : _backendOnline == true
-                ? (Colors.green, S.tr('已连接 · {u}', {'u': ParseBackend.url}))
-                : _backendOnline == false
-                    ? (Colors.red, S.tr('连不上 · {u}', {'u': ParseBackend.url}))
-                    : (cs.onSurfaceVariant, ParseBackend.url);
-    return Material(
-      color: cs.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: _openSelfHost,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: cs.outlineVariant),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.dns_outlined, size: 20, color: cs.onSurface),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(S.tr('自建配置'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                            fontSize: 13, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                              color: dotColor, shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            status,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                fontSize: 11, color: cs.onSurfaceVariant),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (configured)
-                IconButton(
-                  tooltip: S.tr('重新检查'),
-                  icon: const Icon(Icons.refresh, size: 18),
-                  onPressed: _checkingBackend ? null : _checkBackend,
-                ),
-              Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// 最近播放横排（首页快捷）：点一下直达源流页续播，长按删除。
   Widget _recentRow() {
     return Padding(
@@ -830,11 +719,13 @@ class _HomePageState extends State<HomePage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
-              Expanded(child: Text(S.tr('最近播放'),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant))),
+              Expanded(
+                  child: Text(S.tr('最近播放'),
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant))),
               TextButton(
                 onPressed: () async {
                   await PlayHistory.clear();

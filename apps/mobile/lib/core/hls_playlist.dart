@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart' show StreamSourceException, resolveUrl;
 import 'l10n.dart';
-import 'parse_backend.dart'
+import 'parse_limits.dart'
     show ParseDeadline, readCappedBytes, kMaxPlaylistBytes;
 
 /// HLS 加密密钥（#EXT-X-KEY）。只支持 AES-128；其它 METHOD 如实报错。
@@ -329,7 +329,8 @@ MasterPlaylistInfo parseMasterPlaylist(String body, String baseUrl) {
       pendingVariant = null;
     }
   }
-  return MasterPlaylistInfo(variants: variants, audio: audio, subtitles: subtitles);
+  return MasterPlaylistInfo(
+      variants: variants, audio: audio, subtitles: subtitles);
 }
 
 /// 从 master playlist 选出的录制/转推源：最高码率视频变体 +
@@ -436,7 +437,9 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
   // 最高码率变体声明了独立音轨却拿不到声音播单、而低一档
   // 变体的音轨可用时，宁可降一档也要有声（无声高清不如
   // 有声次高清）；全都拿不到才如实标记 missing 交调用方。
-  if (best.audioGroup.isNotEmpty && usableAudio(best).isEmpty && !muxedAudio(best)) {
+  if (best.audioGroup.isNotEmpty &&
+      usableAudio(best).isEmpty &&
+      !muxedAudio(best)) {
     VariantInfo? withAudio;
     for (final v in pool) {
       if (usableAudio(v).isEmpty) continue;
@@ -468,9 +471,8 @@ HlsSourceSelection? selectHlsSource(String body, String baseUrl,
     audioUrl: audioUrl,
     alternateAudioUrl: alternateAudioUrl,
     audioGroup: best.audioGroup,
-    declaredAudioGroupMissing: best.audioGroup.isNotEmpty &&
-        audioUrl.isEmpty &&
-        !muxedAudio(best),
+    declaredAudioGroupMissing:
+        best.audioGroup.isNotEmpty && audioUrl.isEmpty && !muxedAudio(best),
     width: best.width,
     height: best.height,
     bandwidth: best.bandwidth,
@@ -506,8 +508,7 @@ bool isHlsPlaylistUrl(String url) {
       host.endsWith('.manifest.googlevideo.com')) {
     return true;
   }
-  return path.contains('/api/manifest/hls') ||
-      path.contains('/manifest/hls');
+  return path.contains('/api/manifest/hls') || path.contains('/manifest/hls');
 }
 
 /// 独立音轨探测的结局分类：探测失败与「确认音画合一」必须
@@ -567,9 +568,8 @@ class SeparateAudioProbeResult {
         SeparateAudioProbeStage.httpError => S.tr(
             '声音轨探测失败：抓取播放清单被拒绝（HTTP {c}），无法确认声音形态',
             {'c': '${httpStatus ?? '-'}'}),
-        SeparateAudioProbeStage.networkError => S.tr(
-            '声音轨探测失败：连不上播放清单（{e}），无法确认声音形态',
-            {'e': detail}),
+        SeparateAudioProbeStage.networkError =>
+          S.tr('声音轨探测失败：连不上播放清单（{e}），无法确认声音形态', {'e': detail}),
         SeparateAudioProbeStage.invalidPlaylist =>
           S.tr('声音轨探测失败：播放清单内容无法识别，无法确认声音形态'),
       };
@@ -604,15 +604,16 @@ Future<SeparateAudioProbeResult> probeSeparateAudioSelection(
         httpStatus: res.statusCode,
       );
     }
-    final bytes = await readCappedBytes(res.stream,
-        maxBytes: maxBytes, deadline: budget);
+    final bytes =
+        await readCappedBytes(res.stream, maxBytes: maxBytes, deadline: budget);
     final body = decodePlaylistBytes(bytes,
         charset: _charsetOf(res.headers['content-type']));
     if (!body.contains('#EXTM3U')) {
       return const SeparateAudioProbeResult(
           stage: SeparateAudioProbeStage.invalidPlaylist);
     }
-    final selection = selectHlsSource(body, res.request?.url.toString() ?? playlistUrl);
+    final selection =
+        selectHlsSource(body, res.request?.url.toString() ?? playlistUrl);
     if (selection == null) {
       // 媒体播单（无变体）：分段本身音画合一或源本无声。
       return const SeparateAudioProbeResult(
@@ -880,7 +881,6 @@ const String _gbkTable =
     '麫麬麭麮麯麰麱麲麳麵麶麷麹麺麼麿黀黁黂黃黅黆黇黈黊黋黌黐黒黓黕黖黗黙黚點黡黣黤黦黨黫黬黭黮黰黱黲黳黴黵黶黷黸黺黽黿鼀鼁鼂鼃鼄鼅鼆鼇鼈鼉鼊鼌鼏鼑鼒鼔鼕鼖鼘鼚鼛鼜鼝鼞鼟鼡鼣鼤鼥鼦鼧鼨鼩鼪鼫鼭鼮鼰鼱����������������������������������������������������������������������������������������������'
     '鼲鼳鼴鼵鼶鼸鼺鼼鼿齀齁齂齃齅齆齇齈齉齊齋齌齍齎齏齒齓齔齕齖齗齘齙齚齛齜齝齞齟齠齡齢齣齤齥齦齧齨齩齪齫齬齭齮齯齰齱齲齳齴齵齶齷齸齹齺齻齼齽齾龁龂龍龎龏龐龑龒龓龔龕龖龗龘龜龝龞龡龢龣龤龥郎凉秊裏隣����������������������������������������������������������������������������������������������'
     '兀嗀﨎﨏﨑﨓﨔礼﨟蘒﨡﨣﨤﨧﨨﨩������������������������������������������������������������������������������������������������������������������������������������������������������������������������������';
-
 
 /// 点播清单中播放位置 [offsetSec] 对应的起始分段序号
 /// （纯函数）：按 EXTINF 时长累计，取覆盖该位置的分段；

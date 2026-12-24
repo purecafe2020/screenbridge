@@ -9,12 +9,10 @@ import 'core/app_theme.dart';
 import 'core/background_audio.dart';
 import 'core/channel_fav.dart';
 import 'core/desktop_bridge.dart';
-import 'core/growth.dart';
 import 'core/l10n.dart';
 import 'core/license.dart';
 import 'core/live_push.dart';
 import 'core/media_cache.dart';
-import 'core/parse_backend.dart';
 import 'core/playback_probe.dart';
 import 'core/play_history.dart';
 import 'core/profile.dart';
@@ -63,11 +61,10 @@ Future<void> main(List<String> args) async {
   await Watermark.load(); // 加载水印偏好（仅注册版生效）
   await SaveLocation.load(); // 加载保存位置偏好
   await installEgressProxyOverride(); // 解析出口与 mpv 同源（系统代理）
-  await ParseBackend.load(); // 加载解析服务后端（可选，未配置=仅引导）
+  await AppData.cleanupRetiredStores(); // 清理已撤除功能的孤儿配置（网关地址/推广计数）
   await UrlHistory.load(); // 加载源流地址历史
   await ShareGallery.load(); // 加载作品墙索引 + 分享后本地处理设置
   await ChannelFav.load(); // 加载频道收藏
-  await Growth.load(); // 加载推广入口封存状态（Star 历史最高值）
   await DownloadGuard.load(); // 加载整文件下载的首次合规确认状态
   await RelayConsent.load(); // 加载转推的首次合规确认状态
   await DownloadQuota.load(); // 加载整文件下载的每日量计数
@@ -78,7 +75,6 @@ Future<void> main(List<String> args) async {
   await PlayHistory.load(); // 加载断点续播/最近播放
   await MediaCache.load(); // 加载离线缓存文件夹与索引
   await initBackgroundAudio(); // 熄屏/后台播放媒体会话（仅 Android）
-  unawaited(Growth.refresh()); // 后台刷新 Star 数，失败静默
 
   runApp(const ScreenBridgeApp());
 }

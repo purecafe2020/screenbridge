@@ -85,7 +85,7 @@ const liveRoomGuideEntries = <LiveRoomGuideEntry>[
       '打开主播频道页，复制浏览器地址栏的 twitch.tv/频道名',
       '手机 App 里点频道页「分享」→「复制链接」也可以',
     ],
-    note: 'Twitch 直播页不向访客暴露播放地址，App 内多半解不出；配置自建解析服务后可自动转交处理。',
+    note: 'Twitch 直播页不向访客暴露播放地址，App 内多半解不出；可在官方页确认能播后复制直链粘贴。',
   ),
   LiveRoomGuideEntry(
     id: 'tiktok',

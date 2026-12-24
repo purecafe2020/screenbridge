@@ -1,46 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:screenbridge_mobile/core/parse_diagnostics.dart';
-import 'package:screenbridge_mobile/core/self_host.dart';
 import 'package:screenbridge_mobile/core/youtube_resolver.dart';
 
 void main() {
-  group('配对载荷解析', () {
-    test('URI 形态', () {
-      final p = PairingPayload.parse(
-          'screenbridge://pair?url=http%3A%2F%2F192.168.0.1%3A8090&token=abc');
-      expect(p!.gatewayUrl, 'http://192.168.0.1:8090');
-      expect(p.token, 'abc');
-    });
-    test('JSON 形态 + 无协议补 http', () {
-      final p = PairingPayload.parse('{"url":"192.168.0.1:8090","token":"t"}');
-      expect(p!.gatewayUrl, 'http://192.168.0.1:8090');
-    });
-    test('缺 token 拒绝', () {
-      expect(PairingPayload.parse('screenbridge://pair?url=x'), isNull);
-      expect(PairingPayload.parse('hello'), isNull);
-    });
-  });
-
-  group('Cookie Netscape 导出', () {
-    test('转换与计数，碎片丢弃', () {
-      final n = cookiesToNetscape('a=1; b=2; junk; =x; c=', '.douyin.com',
-          now: DateTime(2026, 12, 15));
-      expect(countNetscapeCookies(n), 2);
-      expect(n, contains('.douyin.com\tTRUE\t/\tFALSE\t'));
-      expect(n, contains('\ta\t1'));
-    });
-    test('无同意拒绝上传', () async {
-      expect(
-        () => SelfHostClient().uploadCookies(
-            gatewayUrl: 'http://127.0.0.1:9',
-            uploadToken: 't',
-            netscape: '.x\tTRUE\t/\tFALSE\t1\ta\tb',
-            consent: false),
-        throwsStateError,
-      );
-    });
-  });
-
   group('诊断脱敏', () {
     test('地址去查询串', () {
       expect(
@@ -65,11 +27,17 @@ void main() {
   group('双轨流式候选', () {
     test('720 配对 viable，360 配对不首选', () {
       const hd = YoutubeStream(
-          title: 'x', url: 'https://e/v', audioUrl: 'https://e/a',
-          qualityLabel: '720p', height: 720);
+          title: 'x',
+          url: 'https://e/v',
+          audioUrl: 'https://e/a',
+          qualityLabel: '720p',
+          height: 720);
       const sd = YoutubeStream(
-          title: 'x', url: 'https://e/v', audioUrl: 'https://e/a',
-          qualityLabel: '360p', height: 360);
+          title: 'x',
+          url: 'https://e/v',
+          audioUrl: 'https://e/a',
+          qualityLabel: '360p',
+          height: 360);
       expect(dualTrackViable(hd), isTrue);
       expect(dualTrackViable(sd), isFalse);
     });

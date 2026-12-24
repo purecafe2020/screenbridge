@@ -53,7 +53,7 @@ accounts are built in. Source-visible, dual-track licensed — **not open source
   邮箱/手机号/ID 账号；页面里的 Google 登录在 App 内会被 Google
   拦截，不要用）；登录态只留本机 WebView 会话，不读取、不导出 Cookie。
   YouTube 不提供 App 内登录（Google 拦截 WebView 登录），游客解析，
-  被机器人检查拦下时换网络出口/稍后重试或用自建解析服务
+  被机器人检查拦下时换网络出口/稍后重试
 - 需地区网络/账号的内容如实标注；**不提供地区、付费墙或 DRM 绕过**，
   未实测的平台不冒充可用
 
@@ -68,8 +68,8 @@ accounts are built in. Source-visible, dual-track licensed — **not open source
 
 - 磁力任务中心（注册版创建）：内置引擎零配置，贴自己的磁力链接
   边下边播；不提供搜索/索引/内置来源
-- 自建解析服务（可选）：自己的服务器、自己的账号，Cookie 只留在
-  自己的服务器；不配置也能用，游客解析优先
+- 全部解析在 App 内完成，点开就能用：不用自建服务器、不用填
+  服务地址/令牌/API Key，链接不发往任何解析服务
 - Windows 便携模式：exe 同目录放 `portable.txt`，数据进 `portable-data/`
 
 ## 不能做

@@ -22,13 +22,13 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * 可见的官方登录页（地区平台 / 腾讯元宝 / 取 Cookie 共用；
+ * 可见的官方登录页（地区平台 / 腾讯元宝共用；
  * YouTube/Google 登录入口已撤除，Google 拦截 WebView）。
  *
  * 用户在这里用自己的账号登录官方页面；登录态只留在
  * WebView 默认 Cookie 会话里（与隐藏解析桥共用同一会话），
- * App 不读取、不导出 Cookie（取 Cookie 流程经用户显式
- * 同意后例外，见 EXTRA_EXPORT_COOKIES）。点「登录完成」
+ * App 不读取、不导出 Cookie（取 Cookie 上传网关已撤除）。
+ * 点「登录完成」
  * 先弱校验确认再关闭回传；按返回键先走 WebView 历史，
  * 无历史才视为取消。
  *
@@ -118,15 +118,6 @@ class WebLoginActivity : Activity() {
         // 确保登录 Cookie 落盘，隐藏解析桥随后能带上同一会话。
         CookieManager.getInstance().flush()
         val data = Intent()
-        // 自建零门槛：仅当调用方显式要求导出（用户已在
-        // App 内同意把 Cookie 发往自己的网关）才回传
-        // 该站点 Cookie；默认不读取、不导出。
-        if (intent.getBooleanExtra(EXTRA_EXPORT_COOKIES, false)) {
-            val url = intent.getStringExtra(EXTRA_URL) ?: ""
-            val cookie = CookieManager.getInstance()
-                .getCookie(url) ?: ""
-            data.putExtra(EXTRA_COOKIE_HEADER, cookie)
-        }
         setResult(RESULT_OK, data)
         finish()
     }
@@ -145,7 +136,7 @@ class WebLoginActivity : Activity() {
             // 否则弹窗被丢弃、第三方登录点了一点反应没有。
             settings.setSupportMultipleWindows(true)
             // 桌面 UA 的登录页按桌面版式缩放适配手机屏；
-            // 移动 UA（国内取 Cookie）保持移动版式不动。
+            // 移动 UA 保持移动版式不动。
             val ua = loginUserAgent
             if (!ua.isNullOrEmpty() && !ua.contains("Mobile")) {
                 settings.useWideViewPort = true
@@ -307,7 +298,5 @@ class WebLoginActivity : Activity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_UA = "userAgent"
-        const val EXTRA_EXPORT_COOKIES = "exportCookies"
-        const val EXTRA_COOKIE_HEADER = "cookieHeader"
     }
 }

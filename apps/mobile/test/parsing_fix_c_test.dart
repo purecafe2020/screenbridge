@@ -8,7 +8,7 @@ import 'package:http/testing.dart';
 import 'package:screenbridge_mobile/core/hls_playlist.dart';
 import 'package:screenbridge_mobile/core/hls_recorder.dart'
     show StreamSourceException;
-import 'package:screenbridge_mobile/core/parse_backend.dart';
+import 'package:screenbridge_mobile/core/parse_limits.dart';
 import 'package:screenbridge_mobile/core/stream_resolver.dart';
 
 List<int> hex(String s) => [
@@ -61,10 +61,10 @@ void main() {
         ...hex('bafec4cfcec0cad3'), // 湖南卫视
         ...utf8.encode('\nhttp://example.com/hunan.m3u8\n'),
       ];
-      final client = MockClient((req) async =>
-          http.Response.bytes(body, 200, headers: {
-            'content-type': 'application/x-mpegurl', // 无 charset
-          }));
+      final client =
+          MockClient((req) async => http.Response.bytes(body, 200, headers: {
+                'content-type': 'application/x-mpegurl', // 无 charset
+              }));
       final r = await const M3uStreamResolver()
           .resolve('http://example.com/list.m3u', client: client);
       expect(r.channels.map((c) => c.name), ['央视一套', '湖南卫视']);
@@ -94,8 +94,8 @@ void main() {
         throwsA(isA<TimeoutException>()),
       );
       final dead = ParseDeadline(Duration.zero);
-      await expectLater(dead.run(Future.value(1)),
-          throwsA(isA<TimeoutException>()));
+      await expectLater(
+          dead.run(Future.value(1)), throwsA(isA<TimeoutException>()));
     });
   });
 
@@ -131,8 +131,8 @@ void main() {
     });
 
     test('M3U 播单超限如实报错，不拿截断列表冒充', () async {
-      final client = MockClient((req) async => http.Response.bytes(
-          List.filled(5000, 0x61), 200));
+      final client = MockClient(
+          (req) async => http.Response.bytes(List.filled(5000, 0x61), 200));
       await expectLater(
         const M3uStreamResolver().resolve('http://example.com/big.m3u',
             client: client, maxBytes: 1000),
@@ -154,65 +154,12 @@ void main() {
     });
 
     test('独立音轨探测超限报探测失败而非音画合一', () async {
-      final client = MockClient((req) async => http.Response.bytes(
-          utf8.encode('#EXTM3U\n${'x' * 5000}'), 200));
+      final client = MockClient((req) async =>
+          http.Response.bytes(utf8.encode('#EXTM3U\n${'x' * 5000}'), 200));
       final r = await probeSeparateAudioSelection('https://e/master.m3u8',
           client: client, maxBytes: 1000);
       expect(r.stage, SeparateAudioProbeStage.networkError);
       expect(r.probeFailed, isTrue);
-    });
-  });
-
-  group('缺陷6 解析服务串行跳共享总时限', () {
-    setUp(() async => ParseBackend.save('http://127.0.0.1:9'));
-    tearDown(() async => ParseBackend.save(''));
-
-    test('重定向每跳延迟叠加不超过总时限', () async {
-      var hops = 0;
-      final client = MockClient((req) async {
-        hops++;
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-        return http.Response('', 302, headers: {'location': '/next$hops'});
-      });
-      final sw = Stopwatch()..start();
-      await expectLater(
-        const RemoteParserResolver().resolve(
-          'https://www.douyin.com/video/1',
-          client: client,
-          deadline: ParseDeadline(const Duration(milliseconds: 150)),
-        ),
-        throwsA(isA<StreamSourceException>()),
-      );
-      // 旧实现每跳 25s、四跳可达 100s；总限 150ms 应在 ~150ms 放弃
-      expect(sw.elapsedMilliseconds, lessThan(400));
-      expect(hops, lessThan(4));
-    });
-
-    test('解析服务响应体超限如实报错', () async {
-      final client = MockClient((req) async =>
-          http.Response('{"url":"http://e/a.m3u8","pad":"${'x' * 5000}"}', 200));
-      await expectLater(
-        const RemoteParserResolver().resolve('https://www.douyin.com/video/1',
-            client: client, maxBytes: 1000),
-        throwsA(isA<StreamSourceException>()),
-      );
-    });
-
-    test('正常 JSON 响应不受影响', () async {
-      final client = MockClient((req) async =>
-          http.Response('{"code":200,"data":{"url":"http://e/a.m3u8"}}', 200));
-      final r = await const RemoteParserResolver()
-          .resolve('https://www.douyin.com/video/1', client: client);
-      expect(r.channels.single.url, 'http://e/a.m3u8');
-    });
-
-    test('总时限已耗尽时回退链不再打后端', () async {
-      const primary = StreamSourceException('primary failed');
-      await expectLater(
-        resolveViaBackendOrThrow('https://www.douyin.com/video/1', primary,
-            deadline: ParseDeadline(Duration.zero)),
-        throwsA(same(primary)),
-      );
     });
   });
 }

@@ -4,7 +4,6 @@ import 'package:http/http.dart' as http;
 
 import 'hls_recorder.dart';
 import 'l10n.dart';
-import 'parse_backend.dart';
 import 'playback_probe.dart';
 import 'stream_resolver.dart';
 
@@ -23,9 +22,8 @@ import 'stream_resolver.dart';
 /// 嵌入式 WebView 判定为「此浏览器或应用可能不安全」拒绝
 /// 登录，Firefox UA 实测（2026-12-24）同样被拦，入口与
 /// 借登录态重试已撤除（有用的留、没用的删），不引入
-/// Cookie 导入。游客全部失败时，若用户配置了自己的解析
-/// 服务，自动转交解析服务（yt-dlp 在用户自己的服务器上
-/// 处理），再失败才如实报错并给出换出口/稍后重试的出路。
+/// Cookie 导入。游客全部失败时如实报错并给出换出口/
+/// 稍后重试的出路，不转交任何解析服务。
 ///
 /// 合规底线（与 docs/parsing-compliance.md 对应，代码层面强制）：
 /// - 只解析用户主动粘贴的单条视频链接，不批量抓取、不爬频道/搜索；
@@ -37,7 +35,7 @@ import 'stream_resolver.dart';
 ///   直播的 hlsManifestUrl；各客户端都只有分离音视频流时，取
 ///   adaptiveFormats 里带直接 url 的画面流+声音流做真合流播放
 ///   （播放器外挂音轨同播）；带 signatureCipher 的格式不解密、
-///   不取，连合流配对都凑不齐时才转交用户自己的解析服务；
+///   不取，连合流配对都凑不齐时如实报错；
 /// - 解析全程在本机直连 YouTube 公开接口，不经任何第三方服务器。
 class YoutubeResolver implements StreamResolver {
   const YoutubeResolver();
@@ -61,14 +59,13 @@ class YoutubeResolver implements StreamResolver {
 
   /// 限高重解析（播放看门狗回退用）：高清合流一直缓冲不出画时，
   /// 以更低清晰度上限重新取流（优先合成流/HLS 以外的低码率
-  /// 配对）。不转交解析服务——那是看门狗的下一级回退。
+  /// 配对）。
   Future<ResolvedStream> resolveCapped(String url, int maxHeight) =>
-      _resolve(url, maxHeight: maxHeight, backendFallback: false);
+      _resolve(url, maxHeight: maxHeight);
 
   /// 换客户端重解析（声音备选链用）：跳过已失败的客户端，
   /// 按既有顺序用其余客户端重新取流，拿到与新客户端 UA
-  /// 绑定的地址。不转交解析服务——那是备选链的下一级，
-  /// 由播放层决定。
+  /// 绑定的地址。
   ///
   /// 上一轮收集时跨客户端备选已连同各自的请求头缓存在本机
   /// 内存（见 YoutubeAlternateCache）：命中就直接用那条备选
@@ -86,14 +83,11 @@ class YoutubeResolver implements StreamResolver {
         );
       }
     }
-    return _resolve(url,
-        backendFallback: false, excludeClients: {excludeClientName});
+    return _resolve(url, excludeClients: {excludeClientName});
   }
 
   Future<ResolvedStream> _resolve(String url,
-      {int? maxHeight,
-      bool backendFallback = true,
-      Set<String> excludeClients = const {}}) async {
+      {int? maxHeight, Set<String> excludeClients = const {}}) async {
     var id = extractYoutubeVideoId(url);
     final api = _YoutubeApi();
     // 解析前刷新出口检测（TTL 内秒回）：用户刚开代理不必重启
@@ -104,7 +98,7 @@ class YoutubeResolver implements StreamResolver {
       // 预告（upcoming），拿预告 ID 刷全部客户端只会得到
       // 「live event will begin」逐客户端失败（2026-12-22
       // 东培实测）；未直播就如实提示并给直播列表入口，
-      // 不刷客户端、不转交解析服务。
+      // 不刷客户端。
       final check = await fetchYoutubeChannelLiveCheck(url);
       // 只有明确预告才拦（主视频 isUpcoming 且未在播）：
       // 取不到 ID/标记缺失不等于未直播——24h 新闻频道直播页
@@ -161,8 +155,8 @@ class YoutubeResolver implements StreamResolver {
       try {
         json = await api.player(id, client, timeout: perClient);
       } on StreamSourceException catch (e) {
-        clientFailures.add(
-            (client: client.clientName, message: e.message, kind: null));
+        clientFailures
+            .add((client: client.clientName, message: e.message, kind: null));
         clientNotes.add('${client.clientName}: error ${e.message}');
         continue;
       } catch (e) {
@@ -229,8 +223,7 @@ class YoutubeResolver implements StreamResolver {
         clientNotes.add('not-live, stop');
         break;
       }
-      clientNotes
-          .add('${client.clientName}: ${outcome.failureMessage}');
+      clientNotes.add('${client.clientName}: ${outcome.failureMessage}');
       // 机器人检查熔断：同一出口连续 3 家被 bot-check，
       // 再试其余客户端只是同 IP 连发 player 请求，
       // 只会加重标记。停收集，如实报错。
@@ -272,7 +265,7 @@ class YoutubeResolver implements StreamResolver {
             'elapsed=${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
     }
-    // 未直播不是解析失败：不转交解析服务，直接如实提示。
+    // 未直播不是解析失败：直接如实提示。
     final notLive = clientFailures
         .where((f) => f.kind == YoutubeFailureKind.notLive)
         .firstOrNull;
@@ -281,18 +274,15 @@ class YoutubeResolver implements StreamResolver {
           ? youtubeNotLiveMessage(url)
           : notLive.message);
     }
-    // App 内全部客户端都拿不到：转交用户自己的解析服务再试，
-    // 没有配置或同样失败才如实报错。限高重解析不走这一级，
-    // 由播放看门狗决定何时转交解析服务。报错带逐客户端
+    // App 内全部客户端都拿不到：如实报错。报错带逐客户端
     // 诊断（哪个客户端、什么原因），不只报最后一个。
     final botChecked =
         clientFailures.any((f) => f.kind == YoutubeFailureKind.botCheck);
-    final failure = StreamSourceException(
-        '${formatYoutubeClientFailures(clientFailures)}'
-        '（proxy=${describeEgressFor('https://www.youtube.com/')}）'
-        '${botChecked && !ParseBackend.configured ? S.tr('出路：换一个网络/代理出口或稍后重试；或在设置里配置你自己的解析服务并在服务侧登录你自己的 YouTube 账号（Cookie 只留在你的服务器），之后这类链接会自动转交处理。') : ''}');
-    if (!backendFallback) throw failure;
-    return resolveViaBackendOrThrow(url, failure);
+    final failure =
+        StreamSourceException('${formatYoutubeClientFailures(clientFailures)}'
+            '（proxy=${describeEgressFor('https://www.youtube.com/')}）'
+            '${botChecked ? S.tr('出路：换一个网络/代理出口或稍后重试。') : ''}');
+    throw failure;
   }
 }
 
@@ -497,9 +487,8 @@ YoutubeChannelLiveCheck parseYoutubeChannelLiveCheck(String html) {
   }
   // 无 canonical（24h 新闻频道常态）：第一个带标记的 ID
   // 只是候选之首，可能是推荐位串扰，调用方必须校验归属。
-  final main = occurrences
-      .where((o) => o.liveNow != null || o.upcoming)
-      .firstOrNull;
+  final main =
+      occurrences.where((o) => o.liveNow != null || o.upcoming).firstOrNull;
   if (main != null) {
     return YoutubeChannelLiveCheck(
       videoId: main.id,
@@ -546,8 +535,7 @@ Future<YoutubeChannelLiveCheck?> fetchYoutubeChannelLiveCheck(
 
 /// 未直播提示（纯函数）：给频道直播列表与最近视频入口，
 /// 用户可点开挑回放/等开播，不把预告当解析失败。
-String youtubeNotLiveMessage(String channelLiveUrl,
-    {String? upcomingTitle}) {
+String youtubeNotLiveMessage(String channelLiveUrl, {String? upcomingTitle}) {
   final base = channelLiveUrl.trim().replaceFirst(RegExp(r'/live/?$'), '');
   final head = (upcomingTitle != null && upcomingTitle.isNotEmpty)
       ? S.tr('这个频道当前未直播（下一场预告：{t}）。', {'t': upcomingTitle})
@@ -598,8 +586,9 @@ YoutubeLiveCandidateVerdict youtubeLiveCandidateVerdict(
     return YoutubeLiveCandidateVerdict.ownNotLive;
   }
   if (status != 'OK') return YoutubeLiveCandidateVerdict.inconclusive;
-  final renderer = (ps?['liveStreamability'] as Map<String, dynamic>?)?[
-      'liveStreamabilityRenderer'] as Map<String, dynamic>?;
+  final renderer = (ps?['liveStreamability']
+          as Map<String, dynamic>?)?['liveStreamabilityRenderer']
+      as Map<String, dynamic>?;
   if (renderer != null && !renderer.containsKey('offlineSlate')) {
     return YoutubeLiveCandidateVerdict.live;
   }
@@ -613,9 +602,8 @@ YoutubeLiveCandidateVerdict youtubeLiveCandidateVerdict(
 ({String? channelId, String? redirectUrl}) parseYoutubeResolveUrlResponse(
     Map<String, dynamic> json) {
   final endpoint = json['endpoint'] as Map<String, dynamic>?;
-  final browseId =
-      (endpoint?['browseEndpoint'] as Map<String, dynamic>?)?['browseId']
-          as String?;
+  final browseId = (endpoint?['browseEndpoint']
+      as Map<String, dynamic>?)?['browseId'] as String?;
   if (browseId != null && browseId.startsWith('UC')) {
     return (channelId: browseId, redirectUrl: null);
   }
@@ -1136,8 +1124,8 @@ String formatYoutubeClientFailures(
 
 enum YoutubeFailureKind {
   /// 出口被机器人检查（Sign in to confirm you're not a bot）：
-  /// 与真需登录区分——换出口/刷新游客身份/自建带自己
-  /// Cookie 的解析服务可能恢复，真权限问题不会。
+  /// 与真需登录区分——换出口/刷新游客身份可能恢复，
+  /// 真权限问题不会。
   botCheck,
 
   /// 需要登录/会员/年龄验证。
@@ -1147,7 +1135,7 @@ enum YoutubeFailureKind {
   unavailable,
 
   /// 直播未开始（预告/upcoming）或已结束：换客户端、
-  /// 转交解析服务都不会变，立即停并如实提示未直播。
+  /// 换客户端也不会变，立即停并如实提示未直播。
   notLive,
 
   /// 可播但只有分离音视频流，没有合成流。
@@ -1195,7 +1183,8 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       if (isYoutubeBotCheck(ps?['reason'] as String?)) {
         return YoutubeParseOutcome.fail(
           YoutubeFailureKind.botCheck,
-          S.tr('YouTube 对当前网络出口做了机器人检查（Sign in to confirm），游客解析被拦；换网络/代理出口或稍后重试可能恢复。'),
+          S.tr(
+              'YouTube 对当前网络出口做了机器人检查（Sign in to confirm），游客解析被拦；换网络/代理出口或稍后重试可能恢复。'),
         );
       }
       return YoutubeParseOutcome.fail(
@@ -1204,8 +1193,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
       );
     }
     final reason = (ps?['reason'] as String?)?.trim();
-    if (status == 'LIVE_STREAM_OFFLINE' ||
-        isYoutubeLiveNotStarted(reason)) {
+    if (status == 'LIVE_STREAM_OFFLINE' || isYoutubeLiveNotStarted(reason)) {
       return YoutubeParseOutcome.fail(
         YoutubeFailureKind.notLive,
         S.tr('这个频道当前未直播（直播还没开始或已结束）。开播后再解析，或贴频道最近视频链接。'),
@@ -1224,8 +1212,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   }
   final vd = json['videoDetails'] as Map<String, dynamic>?;
   final title = (vd?['title'] as String? ?? '').trim();
-  final durationSec =
-      int.tryParse('${vd?['lengthSeconds'] ?? ''}') ?? 0;
+  final durationSec = int.tryParse('${vd?['lengthSeconds'] ?? ''}') ?? 0;
   final sd = json['streamingData'] as Map<String, dynamic>?;
   final isLive = vd?['isLiveContent'] == true;
   final hls = sd?['hlsManifestUrl'] as String?;
@@ -1239,9 +1226,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     final pair = isLive
         ? null
         : selectAdaptivePair(sd ?? const {}, title,
-            userAgent: userAgent,
-            clientName: clientName,
-            maxHeight: maxHeight);
+            userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
     // 点播且有合流配对：配对作首选（下载合并声音必然在），
     // HLS 清单降为备选——清单在 mpv 里 avformat_open 失败
     // 是 2026-12-14 真机实测，旧顺序用户先看到黑屏失败、
@@ -1298,7 +1283,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
   if (best == null) {
     // 没有合成流：试真合流配对（adaptiveFormats 里带直接 url 的
     // 画面流 + 声音流）。配对成功照样能播；凑不齐（格式全带
-    // signatureCipher 等）才如实失败，转交解析服务。
+    // signatureCipher 等）才如实失败。
     final pair = selectAdaptivePair(sd, title,
         userAgent: userAgent, clientName: clientName, maxHeight: maxHeight);
     if (pair != null) {
@@ -1321,7 +1306,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
     return YoutubeParseOutcome.fail(
       YoutubeFailureKind.noMuxed,
       S.tr(
-          'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。配置自建解析服务后可自动转交处理。'),
+          'YouTube 没有给出可直接播放的流：合成流和可配对的分离音视频流都没有（带签名加密的格式本工具不解密）。请稍后重试或换网络出口。'),
     );
   }
   final url = best['url'] as String;
@@ -1398,7 +1383,7 @@ YoutubeParseOutcome tryParseYoutubePlayerResponse(Map<String, dynamic> json,
 /// 声音流：只取带直接 url 的纯音频格式，优先原声轨
 /// （无 audioTrack 或 isDefault，避开 AI 配音轨），
 /// 同档优先 mp4a/aac，其次 opus，码率取高。
-/// 任一侧凑不齐返回 null，调用方如实失败/转交解析服务。
+/// 任一侧凑不齐返回 null，调用方如实失败。
 YoutubeStream? selectAdaptivePair(Map<String, dynamic> sd, String title,
     {String userAgent = '', String clientName = '', int? maxHeight}) {
   final adaptive = (sd['adaptiveFormats'] as List?) ?? const [];
@@ -1549,7 +1534,7 @@ String youtubeAudioFormatLabel(Map<String, dynamic> format) {
 /// 清单）→ WEB_EMBEDDED_PLAYER（仅可嵌入视频）→ ANDROID_VR
 /// 垫底（地址拒绝 open-ended 请求、只认有界 Range，播放器
 /// 拉流易一直缓冲，仅作最后手段）。任一客户端的格式集都
-/// 可能只有分离流，所以逐个试；全部失败再转交解析服务。
+/// 可能只有分离流，所以逐个试；全部失败如实报错。
 class YoutubeClientProfile {
   const YoutubeClientProfile({
     required this.clientName,
@@ -1612,7 +1597,11 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     clientVersion: '7.20250219.14.00',
     userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 '
         '(KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36',
-    clientFields: {'deviceMake': 'Samsung', 'osName': 'Tizen', 'osVersion': '6.5'},
+    clientFields: {
+      'deviceMake': 'Samsung',
+      'osName': 'Tizen',
+      'osVersion': '6.5'
+    },
   ),
   YoutubeClientProfile(
     clientName: 'MWEB',
@@ -1621,7 +1610,11 @@ const youtubeClientProfiles = <YoutubeClientProfile>[
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) '
         'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 '
         'Mobile/15E148 Safari/604.1',
-    clientFields: {'deviceMake': 'Apple', 'osName': 'iPhone', 'osVersion': '18.2'},
+    clientFields: {
+      'deviceMake': 'Apple',
+      'osName': 'iPhone',
+      'osVersion': '18.2'
+    },
   ),
   YoutubeClientProfile(
     clientName: 'WEB_EMBEDDED_PLAYER',
@@ -1688,8 +1681,6 @@ bool isYoutubeLiveNotStarted(String? reason) {
       r.contains('this live stream recording is not available');
 }
 
-
-
 /// Innertube player 请求构造（纯函数，可单测）。
 /// 形状对齐 yt-dlp/NewPipe 已知正常形态：context.client
 /// 带 hl/gl/visitorData，playbackContext 带
@@ -1714,8 +1705,7 @@ bool isYoutubeLiveNotStarted(String? reason) {
         if (visitorData != null) 'visitorData': visitorData,
         ...client.clientFields,
       },
-      if (client.embedUrl != null)
-        'thirdParty': {'embedUrl': client.embedUrl},
+      if (client.embedUrl != null) 'thirdParty': {'embedUrl': client.embedUrl},
     },
     'videoId': videoId,
     'playbackContext': {
@@ -1752,15 +1742,15 @@ class _YoutubeApi {
 
   Future<String?> _fetchVisitorData(String userAgent) async {
     final cachedAt = _visitorCachedAt;
-    if (cachedAt != null &&
-        DateTime.now().difference(cachedAt) < _visitorTtl) {
+    if (cachedAt != null && DateTime.now().difference(cachedAt) < _visitorTtl) {
       _visitorData = _cachedVisitorData;
       return _visitorData;
     }
     try {
       final res = await http.get(Uri.parse('https://www.youtube.com/'),
-          headers: {'User-Agent': userAgent}).timeout(
-          const Duration(seconds: 6));
+          headers: {
+            'User-Agent': userAgent
+          }).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
         _visitorData = extractVisitorData(res.body);
       }
@@ -1771,6 +1761,7 @@ class _YoutubeApi {
     _visitorCachedAt = DateTime.now();
     return _visitorData;
   }
+
   /// 清掉缓存的 visitorData 并重新拉一份（机器人检查时
   /// 调用一次）：旧 visitorData 可能已被标记，换新游客
   /// 身份同客户端重试；仍失败由调用方熔断/转交。
@@ -1905,9 +1896,8 @@ class _YoutubeApi {
     try {
       decoded = jsonDecode(res.body);
     } catch (_) {
-      throw StreamSourceException(
-          S.tr('YouTube 接口返回了无法识别的数据（{client}），解析停止。',
-              {'client': client.clientName}));
+      throw StreamSourceException(S.tr('YouTube 接口返回了无法识别的数据（{client}），解析停止。',
+          {'client': client.clientName}));
     }
     if (decoded is! Map<String, dynamic>) {
       throw StreamSourceException(S.tr('YouTube 接口没有返回播放信息，解析停止。'));

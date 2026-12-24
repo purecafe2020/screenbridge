@@ -17,7 +17,19 @@ import 'hls_playlist.dart' show HlsSourceSelection, selectHlsSource;
 /// 修复阶梯：播放失败时分类 mpv 错误，自动换修正选项重试，
 /// 最多 3 次，每次状态栏如实说明在试什么。
 
-enum ProbeContentKind { hlsPlaylist, mp4, ts, flv, htmlError, forbidden, notFound, rateLimited, serverError, unknown, unreachable }
+enum ProbeContentKind {
+  hlsPlaylist,
+  mp4,
+  ts,
+  flv,
+  htmlError,
+  forbidden,
+  notFound,
+  rateLimited,
+  serverError,
+  unknown,
+  unreachable
+}
 
 class PlaybackProbeResult {
   const PlaybackProbeResult({
@@ -46,7 +58,8 @@ class PlaybackProbeResult {
   /// 无 .m3u8 扩展名时 ffmpeg 会误探）。
   bool get forceHlsDemuxer => kind == ProbeContentKind.hlsPlaylist;
 
-  String get summary => switch (kind) {
+  String get summary =>
+      switch (kind) {
         ProbeContentKind.hlsPlaylist => 'HLS清单 HTTP $statusCode',
         ProbeContentKind.mp4 => 'MP4 HTTP $statusCode',
         ProbeContentKind.ts => 'TS HTTP $statusCode',
@@ -84,11 +97,16 @@ ProbeContentKind classifyProbeContent({
       .trimLeft()
       .toLowerCase();
   if (text.startsWith('#extm3u')) return ProbeContentKind.hlsPlaylist;
-  if (text.startsWith('<!doctype html') || text.startsWith('<html') ||
-      text.startsWith('{') || text.startsWith('<?xml')) {
+  if (text.startsWith('<!doctype html') ||
+      text.startsWith('<html') ||
+      text.startsWith('{') ||
+      text.startsWith('<?xml')) {
     return ProbeContentKind.htmlError;
   }
-  if (head.length >= 3 && head[0] == 0x46 && head[1] == 0x4C && head[2] == 0x56) {
+  if (head.length >= 3 &&
+      head[0] == 0x46 &&
+      head[1] == 0x4C &&
+      head[2] == 0x56) {
     return ProbeContentKind.flv;
   }
   // MP4 ftyp box 在偏移 4
@@ -662,8 +680,7 @@ String dartProxyDirective(String? proxyUrl) {
 /// 本地代理工具的实际监听形态一致）；代理凭据经
 /// addProxyCredentials 传递，不进 URL 拼接。
 http.Client probeHttpClient(String? proxyUrl) {
-  final inner = HttpClient()
-    ..findProxy = (_) => dartProxyDirective(proxyUrl);
+  final inner = HttpClient()..findProxy = (_) => dartProxyDirective(proxyUrl);
   final uri = proxyUrl == null ? null : Uri.tryParse(proxyUrl);
   if (uri != null && uri.userInfo.isNotEmpty) {
     final parts = uri.userInfo.split(':');
@@ -737,7 +754,7 @@ String? parseWindowsProxyServer(String raw) {
   return fallback;
 }
 
-/// 私网/本机主机（纯函数）：自建网关、软路由等 LAN 地址
+/// 私网/本机主机（纯函数）：软路由等 LAN 地址
 /// 永远直连，系统代理只会把局域网请求送出门。
 bool isPrivateOrLocalHost(String host) {
   var h = host.toLowerCase().trim();
@@ -756,7 +773,15 @@ bool isPrivateOrLocalHost(String host) {
     if (head >= 0xfc00 && head <= 0xfdff) return true; // fc00::/7 ULA
     return false;
   }
-  const localSuffixes = ['.local', '.lan', '.home.arpa', '.internal', '.home', '.intranet', '.corp'];
+  const localSuffixes = [
+    '.local',
+    '.lan',
+    '.home.arpa',
+    '.internal',
+    '.home',
+    '.intranet',
+    '.corp'
+  ];
   if (localSuffixes.any(h.endsWith)) return true;
   final parts = h.split('.');
   if (parts.length == 1) return true; // 单标签主机名（nas/router）
@@ -1028,13 +1053,12 @@ Future<ProxyInfo?> detectSystemProxy() async {
       final over =
           await Process.run('reg', ['query', key, '/v', 'ProxyOverride']);
       for (final line in '${over.stdout}'.split('\n')) {
-        final m =
-            RegExp(r'ProxyOverride\s+REG_SZ\s+(.+)$').firstMatch(line);
+        final m = RegExp(r'ProxyOverride\s+REG_SZ\s+(.+)$').firstMatch(line);
         if (m != null) {
           bypass = [
             ...bypass,
-            ...parseNoProxyPatterns(m.group(1)!).where(
-                (p) => !bypass.contains(p)),
+            ...parseNoProxyPatterns(m.group(1)!)
+                .where((p) => !bypass.contains(p)),
           ];
         }
       }
@@ -1163,7 +1187,6 @@ Future<int> cappedRangeGetStatus(
     if (own) c.close();
   }
 }
-
 
 /// HLS 变体（master 清单一行 EXT-X-STREAM-INF + 下一行地址）。
 class HlsVariantInfo {

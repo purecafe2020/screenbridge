@@ -100,11 +100,9 @@ class StreamChannel {
         if (audioUrl.isNotEmpty) 'audioUrl': audioUrl,
         if (audioHeaders.isNotEmpty) 'audioHeaders': audioHeaders,
         if (fallbackUrl.isNotEmpty) 'fallbackUrl': fallbackUrl,
-        if (fallbackAudioUrl.isNotEmpty)
-          'fallbackAudioUrl': fallbackAudioUrl,
+        if (fallbackAudioUrl.isNotEmpty) 'fallbackAudioUrl': fallbackAudioUrl,
         if (durationSec > 0) 'durationSec': durationSec,
-        if (pendingSourceUrl.isNotEmpty)
-          'pendingSourceUrl': pendingSourceUrl,
+        if (pendingSourceUrl.isNotEmpty) 'pendingSourceUrl': pendingSourceUrl,
         if (qualityLabel.isNotEmpty) 'qualityLabel': qualityLabel,
         if (isLive) 'isLive': true,
       };
@@ -272,8 +270,7 @@ M3uParseResult parseM3uFull(String body, String baseUrl) {
   // （2026-12-14 审计 #12）。
   if (body.contains('#EXT-X-TARGETDURATION') ||
       body.contains('#EXT-X-MEDIA-SEQUENCE')) {
-    return M3uParseResult(
-        [StreamChannel(name: S.tr('主视频'), url: baseUrl)]);
+    return M3uParseResult([StreamChannel(name: S.tr('主视频'), url: baseUrl)]);
   }
   final lines = body
       .split(RegExp(r'\r?\n'))
@@ -489,9 +486,11 @@ Future<int?> _probeOne(http.Client client, String url, Duration timeout,
   try {
     final head = await client.head(uri, headers: headers).timeout(timeout);
     if (head.statusCode < 400) return sw.elapsedMilliseconds;
-    if (head.statusCode == 405 || head.statusCode == 501 || head.statusCode == 403) {
-      final get = await client
-          .get(uri, headers: {...headers, 'Range': 'bytes=0-0'}).timeout(timeout);
+    if (head.statusCode == 405 ||
+        head.statusCode == 501 ||
+        head.statusCode == 403) {
+      final get = await client.get(uri,
+          headers: {...headers, 'Range': 'bytes=0-0'}).timeout(timeout);
       return get.statusCode < 400 ? sw.elapsedMilliseconds : null;
     }
     return null;
@@ -623,25 +622,21 @@ SequencePlan planNextSequence({
         discontinuity: false);
   }
   if (nextSeq < 0) {
-    return SequencePlan(
-        cursor: playlist.mediaSequence, discontinuity: false);
+    return SequencePlan(cursor: playlist.mediaSequence, discontinuity: false);
   }
   final lastSeq = playlist.segments.last.sequence;
   if (lastSeq < nextSeq - 1) {
-    return SequencePlan(
-        cursor: playlist.mediaSequence, discontinuity: true);
+    return SequencePlan(cursor: playlist.mediaSequence, discontinuity: true);
   }
   for (final seg in playlist.segments) {
     if (seg.sequence >= nextSeq) break;
     final known = knownSegmentUrls[seg.sequence];
     if (known != null && known != seg.url) {
-      return SequencePlan(
-          cursor: playlist.mediaSequence, discontinuity: true);
+      return SequencePlan(cursor: playlist.mediaSequence, discontinuity: true);
     }
   }
   return SequencePlan(cursor: nextSeq, discontinuity: false);
 }
-
 
 /// HLS 源流录制器（v3）。
 ///
@@ -798,7 +793,7 @@ class HlsRecorder {
           if (_audioUrl.isNotEmpty &&
               (video.isFmp4 || (audio?.isFmp4 ?? false))) {
             throw StreamSourceException(S.tr(
-                '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件，或配置自建解析服务后重新解析。'));
+                '这个源的声音是独立轨道且为 fMP4 格式，录像暂无法无损合并音画，已拦下避免存出无声文件。可用「下载」保存完整文件。'));
           }
           await _openOutput(video.isFmp4);
           await _consume(video, audio);
@@ -937,9 +932,7 @@ class HlsRecorder {
   /// 跳过该段（计数 + 诊断，stats.partial），其余分段
   /// 照常交付；游标越过失败段，避免每轮重复撞同一段。
   Future<({List<int> bytes, int count, int nextSeq})> _downloadNew(
-      MediaPlaylist playlist,
-      int nextSeq,
-      Map<int, String> knownUrls) async {
+      MediaPlaylist playlist, int nextSeq, Map<int, String> knownUrls) async {
     final plan = planNextSequence(
         nextSeq: nextSeq, playlist: playlist, knownSegmentUrls: knownUrls);
     if (plan.discontinuity) {
@@ -949,11 +942,9 @@ class HlsRecorder {
     // knownUrls 只保留本轮清单，供下一轮重叠比对。
     knownUrls
       ..clear()
-      ..addEntries(
-          playlist.segments.map((s) => MapEntry(s.sequence, s.url)));
+      ..addEntries(playlist.segments.map((s) => MapEntry(s.sequence, s.url)));
     var next = plan.cursor;
-    final fresh =
-        playlist.segments.where((s) => s.sequence >= next).toList();
+    final fresh = playlist.segments.where((s) => s.sequence >= next).toList();
     if (fresh.isEmpty) return (bytes: <int>[], count: 0, nextSeq: next);
 
     final builder = BytesBuilder();
@@ -1002,8 +993,8 @@ class HlsRecorder {
         }
       }
     }
-    _recordFailure(
-        S.tr('分段 {seq} 获取失败已跳过：{e}', {'seq': '${seg.sequence}', 'e': '$lastError'}));
+    _recordFailure(S.tr(
+        '分段 {seq} 获取失败已跳过：{e}', {'seq': '${seg.sequence}', 'e': '$lastError'}));
     return null;
   }
 
@@ -1101,7 +1092,8 @@ class HlsRecorder {
         .get(Uri.parse(url), headers: _headers)
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
-      throw StreamSourceException(S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
+      throw StreamSourceException(
+          S.tr('获取播放列表失败：HTTP {c}', {'c': '${res.statusCode}'}));
     }
     return (res.body, res.request?.url.toString() ?? url);
   }
