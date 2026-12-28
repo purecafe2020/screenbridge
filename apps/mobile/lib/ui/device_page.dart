@@ -10,6 +10,7 @@ import '../core/capture_health.dart';
 import '../core/disclaimer.dart';
 import '../core/license.dart';
 import '../core/media_save.dart';
+import '../core/pairing_precheck.dart';
 import '../core/save_location.dart';
 import '../core/video_trim.dart';
 import 'fullscreen_viewer.dart';
@@ -532,8 +533,18 @@ class _DevicePageState extends State<DevicePage> {
             _chip(S.tr('型号'), _info?.model ?? ''),
             _chip(S.tr('安卓'), _info?.androidVersion ?? ''),
             _chip(S.tr('分辨率'), _info?.resolution ?? ''),
+            _chip(S.tr('架构'), _info?.abi ?? ''),
           ],
         ),
+        if (_info != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text(
+              archPrecheck(abi: _info!.abi, sdk: _info!.sdk).notes.join('；'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         SafeArea(
           top: false,
           child: Padding(

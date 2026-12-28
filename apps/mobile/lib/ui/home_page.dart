@@ -21,6 +21,7 @@ import 'settings_page.dart';
 import 'stream_page.dart';
 import '../core/l10n.dart';
 import '../core/obs_relay.dart';
+import '../core/pairing_precheck.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -208,7 +209,7 @@ class _HomePageState extends State<HomePage> {
     } on AdbException catch (e) {
       _toast(e.message);
     } catch (e) {
-      _toast(S.tr('配对失败：{e}', {'e': '$e'}));
+      _toast('${S.tr('配对失败：{e}', {'e': '$e'})}\n${pairingFailureHint('$e')}');
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -322,7 +323,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _manualConnect() async {
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: _lastDevice?.endpoint ?? '');
     final raw = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -699,6 +700,15 @@ class _HomePageState extends State<HomePage> {
                 fontSize: 12, color: cs.onSurfaceVariant, height: 1.5),
           ),
           const SizedBox(height: 16),
+          ...pairingSteps.asMap().entries.map((e) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  CircleAvatar(radius: 10, child: Text('${e.key + 1}', style: const TextStyle(fontSize: 11))),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(S.tr(e.value), style: theme.textTheme.bodySmall)),
+                ]),
+              )),
+          const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _scanning ? null : _scan,
             icon: const Icon(Icons.wifi_find, size: 18),
