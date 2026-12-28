@@ -96,6 +96,14 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
+      # 审计门禁：analyze+全量测试不过不打包（此前 CI 只跑 audit，
+      # 一例失败测试长期不可见，2026-12-28 审计发现）。
+      - name: Analyze and test
+        working-directory: apps/mobile
+        run: |
+          flutter analyze
+          flutter test
+
       # 内置磁力引擎：精简预编译 libtorrent（缓存命中则秒过）。
       # SB_LIBTORRENT_PREFIX 让 windows/CMakeLists 构建 sb_torrent.dll。
       - name: Cache libtorrent (Windows)

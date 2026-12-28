@@ -2,7 +2,7 @@
 
 > 大屏零安装抓取 + 源流解析播放，一条线走完：**抓屏 → 解析 → 截图/录屏 → 下载/分享 → OBS/RTMP 推流**。
 
-**当前版本：v0.32.2**（2026-12-22）。Android + Windows，中文/英文界面。
+**当前版本：v0.32.4**（2026-12-25）。Android + Windows，中文/英文界面。
 
 English summary: ScreenBridge captures an Android TV / projector screen with
 **nothing installed on the TV** (ADB wireless debugging), parses source-stream
@@ -14,10 +14,10 @@ accounts are built in. Source-visible, dual-track licensed — **not open source
 
 ---
 
-## 下载（v0.32.2）
+## 下载（v0.32.4）
 
 - Android APK / Windows zip / Windows 便携包：
-  https://github.com/purecafe2020/screenbridge/releases/tag/v0.32.2
+  https://github.com/purecafe2020/screenbridge/releases/tag/v0.32.4
 - 官网：https://lnjianlong.com
 
 ## 它能做什么

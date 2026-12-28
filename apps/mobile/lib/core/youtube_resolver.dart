@@ -445,9 +445,21 @@ YoutubeChannelLiveCheck parseYoutubeChannelLiveCheck(String html) {
 
   // 页内全部 videoId 出现位置与其邻近窗口的直播标记。
   final occurrences = <({String id, bool? liveNow, bool upcoming})>[];
-  for (final m in RegExp(r'"videoId":"([A-Za-z0-9_-]{11})"').allMatches(html)) {
-    final from = m.start - 300 < 0 ? 0 : m.start - 300;
-    final to = m.end + 1200 > html.length ? html.length : m.end + 1200;
+  final idMatches =
+      RegExp(r'"videoId":"([A-Za-z0-9_-]{11})"').allMatches(html).toList();
+  for (var i = 0; i < idMatches.length; i++) {
+    final m = idMatches[i];
+    // 标记归属以相邻 videoId 为界：窗口不越过上一个/下一个
+    // videoId，避免推荐位的直播标记串扰到无标记 ID（候选误收）。
+    final prevEnd = i > 0 ? idMatches[i - 1].end : -1000000;
+    final nextStart =
+        i + 1 < idMatches.length ? idMatches[i + 1].start : html.length;
+    // 前置窗口只在 300 字内无其它 videoId 时才看：相邻 ID 之间
+    // 的标记归前一个 ID（标记惯例跟在 videoId 后），不串给后一个。
+    var from = m.start - prevEnd <= 300 ? m.start : m.start - 300;
+    if (from < 0) from = 0;
+    var to = m.end + 1200 > nextStart ? nextStart : m.end + 1200;
+    if (to > html.length) to = html.length;
     final window = html.substring(from, to);
     bool? liveNow;
     final ln = RegExp(r'"isLiveNow":(true|false)').firstMatch(window);
