@@ -944,13 +944,20 @@ def audit_slim():
           all(s not in settings for s in
               ["解析服务（可选）", "配对自建网关", "登录取 Cookie",
                "给项目点个 Star", "推荐给朋友"])
-          and "开通解析会员（Pro）" in settings)
+          and "全部功能已免费开放" in settings)
     home = read(lib / "ui/home_page.dart")
     check("slim: home has no self-host card",
           "_selfHostCard" not in home and "自建配置" not in home)
     pubspec = read(PUBSPEC)
     check("slim: share_plus dependency removed",
           "share_plus" not in pubspec)
+    # 完全免费化一致性（2026-12-29）：门控恒真 + README 无现行价格
+    lic = read(lib / "core/license.dart")
+    readme = read(ROOT / "README.md")
+    check("free: allFree gate on, README has no current price",
+          "static const bool allFree = true" in lic
+          and "19.99" not in readme and "99.99" not in readme
+          and "完全免费" in readme)
 
 
 def main():

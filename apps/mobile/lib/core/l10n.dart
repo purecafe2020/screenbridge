@@ -505,6 +505,14 @@ class S {
         'Only take files you may save; share pages must first be converted to a direct link.',
     // —— 授权 / 商用边界 ——
     '商用许可已激活': 'Commercial license active',
+    '当前完全免费，无需授权': 'Completely free now — no license needed',
+    '全部功能免费开放，无需购买或输入授权码':
+        'All features are free — no purchase or license key needed',
+    '全部功能已免费开放': 'All features are now free',
+    '平台/网盘解析、整文件下载、转推、磁力等原注册版功能全部解锁，当前完全免费，无需授权':
+        'Former Pro features (platform/cloud parsing, full-file download, relay, magnet) are all unlocked — completely free, no license needed',
+    '使用遇到问题？': 'Having trouble?',
+    '免费': 'Free',
     '个人免费版': 'Free personal edition',
     '个人学习研究免费使用；商用需授权':
         'Free for personal study and research; commercial use requires a license',

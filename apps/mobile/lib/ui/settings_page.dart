@@ -492,7 +492,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       children: [
                         Text(License.statusText(),
                             style: Theme.of(context).textTheme.titleSmall),
-                        Text(S.tr('个人学习研究免费使用；商用需授权'),
+                        Text(S.tr('全部功能免费开放，无需购买或输入授权码'),
                             style: Theme.of(context).textTheme.bodySmall),
                         if (License.current == License.pro)
                           Padding(
@@ -516,22 +516,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          // Pro 入口只对未开通者显示（解析是核心卖点，给它一个直达入口）
-          if (!License.isPro) ...[
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.workspace_premium_outlined),
-                title: Text(S.tr('开通解析会员（Pro）')),
-                subtitle: Text(
-                    '${S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')} · ${S.tr('一次性买断 {p}', {
+          // 原 Pro 入口保留：完全免费期间文案改免费说明，点按仍进
+          // 授权码输入（代码保留，恢复收费时文案自动切回买断价）。
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.workspace_premium_outlined),
+              title: Text(License.allFree
+                  ? S.tr('全部功能已免费开放')
+                  : S.tr('开通解析会员（Pro）')),
+              subtitle: Text(License.allFree
+                  ? S.tr('平台/网盘解析、整文件下载、转推、磁力等原注册版功能全部解锁，当前完全免费，无需授权')
+                  : '${S.tr('解锁平台/网盘解析、整文件下载与全部注册版功能')} · ${S.tr('一次性买断 {p}', {
                       'p': Pricing.buyoutShort
                     })}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _enterLicense,
-              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _enterLicense,
             ),
-            const SizedBox(height: 16),
-          ],
+          ),
+          const SizedBox(height: 16),
           // 保存位置
           Card(
             child: ListTile(
@@ -683,7 +685,7 @@ class _SettingsPageState extends State<SettingsPage> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.support_agent_outlined),
-              title: Text(S.tr('付款或激活遇到问题？')),
+              title: Text(S.tr('使用遇到问题？')),
               subtitle: const Text(Support.email),
               trailing: const Icon(Icons.copy_outlined, size: 18),
               onTap: () async {

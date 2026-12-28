@@ -17,7 +17,7 @@ String? channelFeatureBlockReason(StreamChannel c, ChannelFeature f) {
   switch (f) {
     case ChannelFeature.record:
       return S.tr(
-          '这是合流播放源（画面与声音是两条流），录像只能录到无声画面，已拦下避免存出坏文件。截图可用；需要完整文件时点「下载」，合流下载会把画面与声音合并保存为带声音的文件（注册版）。');
+          '这是合流播放源（画面与声音是两条流），录像只能录到无声画面，已拦下避免存出坏文件。截图可用；需要完整文件时点「下载」，合流下载会把画面与声音合并保存为带声音的文件。');
     case ChannelFeature.clip:
       return S.tr('合流播放源（画面与声音分离）不支持切片；截图可用。');
     case ChannelFeature.download:

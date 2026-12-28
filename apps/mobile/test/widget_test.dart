@@ -199,23 +199,25 @@ low.m3u8
       expect(await License.verify(''), isFalse);
     });
 
-    test('功能闸门：免费版锁高级来源，M3U 免费', () {
-      License.current = License.free;
+    test('功能闸门：完全免费化后全部解锁（无需授权）', () {
+      License.current = License.free; // 无授权码
+      expect(License.allFree, isTrue);
+      expect(License.isPro, isTrue);
+      expect(License.canAdvancedSource, isTrue);
+      expect(License.canRemoveWatermark, isTrue);
+      expect(License.canScheduleRecord, isTrue);
+      expect(License.canBackgroundPlay, isTrue);
+      expect(License.canRelayStream, isTrue);
+      expect(License.canMagnet, isTrue);
+      expect(License.canMergedDownload, isTrue);
+      // 来源分类保留（恢复收费时仍按此分层）
       expect(License.sourceNeedsPro(0), isFalse); // M3U
       expect(License.sourceNeedsPro(1), isTrue);  // 平台
       expect(License.sourceNeedsPro(2), isTrue);  // 网盘
-      expect(License.canRemoveWatermark, isFalse);
-      License.current = License.pro;
-      expect(License.canRemoveWatermark, isTrue);
-      License.current = License.free; // 复位，不影响其他测试
     });
 
-    test('水印闸门：免费版拒绝保存偏好，注册版允许', () async {
-      License.current = License.free;
-      final denied = await Watermark.save(text: 'X', enabled: false);
-      expect(denied, isFalse); // 免费版写不进去
-      expect(canEditWatermark, isFalse);
-      License.current = License.pro;
+    test('水印闸门：完全免费化后无授权也可保存偏好', () async {
+      License.current = License.free; // 无授权码，allFree 解锁
       expect(canEditWatermark, isTrue);
       final ok = await Watermark.save(text: '  TestMark  ', enabled: true);
       expect(ok, isTrue);

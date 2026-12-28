@@ -44,9 +44,10 @@ void main() {
     expect(File('${sysDocs.path}/.sb_license').existsSync(), isTrue);
   });
 
-  test('无授权文件保持免费版', () async {
+  test('无授权文件：current 保持 free，但完全免费化门控恒真', () async {
     reset();
     await License.load();
-    expect(License.isPro, isFalse);
+    expect(License.current, License.free);
+    expect(License.isPro, isTrue); // allFree：无需授权全部解锁
   });
 }

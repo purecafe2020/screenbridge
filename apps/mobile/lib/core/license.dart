@@ -14,7 +14,9 @@ import 'l10n.dart';
 /// 激活结果：区分"码无效""网络不通""设备数已满"，避免断网或超限时误判。
 enum LicenseResult { ok, invalid, offline, limit, offlineActivated }
 
-/// 授权码：个人免费 + 注册版（国内码 + Gumroad 码并存）。
+/// 授权码：2026-12-29 起完全免费化——全部功能解锁、无需授权码
+/// （allFree 恒真门控）；授权/激活代码完整保留，改回收费只需把
+/// allFree 置 false（原模式：个人免费 + 注册版，国内码 + Gumroad 码并存）。
 ///
 /// - `SBPRO2-...`：现行国内码（tools/gen_license.py 生成，Ed25519 签名）。
 ///   私钥只存在于发卡机本地，App 与服务端只内嵌公钥验签，无法伪造。
@@ -33,7 +35,12 @@ class License {
   static const String pro = 'pro';
 
   static String current = free;
-  static bool get isPro => current == pro;
+
+  /// 完全免费开关（2026-12-29 决策）：true 时全部 Pro 门控恒真，
+  /// 无需购买/授权；授权代码保留不删，恢复收费改回 false 即可。
+  static const bool allFree = true;
+
+  static bool get isPro => allFree || current == pro;
 
   static bool get canAdvancedSource => isPro; // 平台/网盘解析
   static bool get canRemoveWatermark => isPro; // 去水印 / 自定义水印
@@ -331,6 +338,7 @@ class License {
     } catch (_) {}
   }
 
-  static String statusText() =>
-      current == pro ? S.tr('商用许可已激活') : S.tr('个人免费版');
+  static String statusText() => allFree
+      ? S.tr('当前完全免费，无需授权')
+      : (current == pro ? S.tr('商用许可已激活') : S.tr('个人免费版'));
 }
