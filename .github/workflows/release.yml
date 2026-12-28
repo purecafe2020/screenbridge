@@ -100,9 +100,20 @@ jobs:
       # 一例失败测试长期不可见，2026-12-28 审计发现）。
       - name: Analyze and test
         working-directory: apps/mobile
+        shell: pwsh
         run: |
           flutter analyze
-          flutter test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test --reporter expanded 2>&1 | Tee-Object flutter-test.log
+          if ($LASTEXITCODE -ne 0) {
+            # 失败测试名打成 annotation：公开接口可读，
+            # 不用管理员日志权限也能定位是哪几条挂。
+            Select-String -Path flutter-test.log -Pattern '\[E\]' |
+              Select-Object -First 20 | ForEach-Object {
+                Write-Host "::error::$($_.Line.Trim())"
+              }
+            exit $LASTEXITCODE
+          }
 
       # 内置磁力引擎：精简预编译 libtorrent（缓存命中则秒过）。
       # SB_LIBTORRENT_PREFIX 让 windows/CMakeLists 构建 sb_torrent.dll。

@@ -23,7 +23,7 @@ void main() {
         loadAsset: (_) async => [1, 2, 3],
         supportDir: () async => tmp,
       );
-      expect(path, '${tmp.path}/$caBundleFileName');
+      expect(path, '${tmp.path}${Platform.pathSeparator}$caBundleFileName');
       expect(await File(path!).readAsBytes(), [1, 2, 3]);
 
       // 同长度资产：文件内容不被覆盖

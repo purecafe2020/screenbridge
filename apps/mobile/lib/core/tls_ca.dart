@@ -35,7 +35,7 @@ Future<String?> ensureCaBundlePath({
             .then((d) => d.buffer.asUint8List()));
     if (bytes.isEmpty) return null;
     final dir = await (supportDir?.call() ?? AppData.support());
-    final file = File('${dir.path}/$caBundleFileName');
+    final file = File('${dir.path}${Platform.pathSeparator}$caBundleFileName');
     int? existing;
     if (await file.exists()) existing = await file.length();
     if (needsCaBundleWrite(existing, bytes.length)) {

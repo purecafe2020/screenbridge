@@ -89,6 +89,24 @@ class ObsRelay {
   }) async {
     HttpServer server;
     var ownRelay = false;
+    // Windows 的 SO_REUSEADDR 允许第二个监听者绑上已被占用的
+    // 端口（与 POSIX 不同），光靠 bind 抛错判断占用在 Windows
+    // 上会失效：两个中继同端口、OBS 随机命中一个。故固定端口
+    // 先探活，探到占用直接走回退，不尝试硬绑。
+    if (port != 0 && await _portOccupied(port)) {
+      ownRelay = await _probeOwnRelay(port);
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final relay = ObsRelay._(
+        server,
+        sourceUrl: sourceUrl,
+        headers: headers,
+        sourceName: sourceName,
+        requestedPort: port,
+        occupiedByOwnRelay: ownRelay,
+      );
+      server.listen(relay._handle);
+      return relay;
+    }
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     } on SocketException {
@@ -108,6 +126,22 @@ class ObsRelay {
     );
     server.listen(relay._handle);
     return relay;
+  }
+
+  /// 固定端口是否已被监听：能连上即占用（不发 HTTP，
+  /// 占用者是不是自家由 [_probeOwnRelay] 再判）。
+  static Future<bool> _portOccupied(int port) async {
+    try {
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 探固定端口上是不是自家旧中继（GET /ping 看标记）。

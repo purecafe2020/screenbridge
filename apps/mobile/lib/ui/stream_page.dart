@@ -3579,7 +3579,7 @@ class _StreamPageState extends State<StreamPage> with WidgetsBindingObserver {
     } catch (_) {
       final dir = await AppData.documents();
       final copy = await file.copy(
-          '${dir.path}/stream_${DateTime.now().millisecondsSinceEpoch}.ts');
+          '${dir.path}${Platform.pathSeparator}stream_${DateTime.now().millisecondsSinceEpoch}.ts');
       if (mounted) {
         setState(() => _resultPath = copy.path);
         _toast(S.tr('相册不支持 .ts，已保存到应用目录'));

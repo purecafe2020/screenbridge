@@ -309,7 +309,14 @@ class MergedPlayback {
       );
       final tmp = File('${target.path}.part');
       await tmp.writeAsBytes(flv, flush: true);
-      await tmp.rename(target.path);
+      try {
+        await tmp.rename(target.path);
+      } on FileSystemException {
+        // Windows rename 不覆盖已存在文件（如零长残留目标）：
+        // 删旧再改名，与 resolved_stream_cache 同款兜底。
+        if (await target.exists()) await target.delete();
+        await tmp.rename(target.path);
+      }
       // 缓存只留最近 4 个合并文件，避免占满存储。
       final files = dir
           .listSync()
