@@ -884,6 +884,16 @@ class BoundedRangeProxy {
         (chunk) {
           if (state.clientGone) return;
           final socket = state.socket!;
+          // 诊断计数在字节进套接字前同步更新：声明
+          // Content-Length 时客户端收到末字节即视为完成，
+          // 若 cursor/lastError 等 bodyDone/flush 的 await
+          // 之后才更新，snapshot 会读到上一块的 cursor
+          // （Windows CI 实测 4 条精确 snapshot 断言因此
+          // 挂，chunked 靠终止块同步收尾不受影响）。整块
+          // 发满即视为已从上游错误恢复，清 lastError。
+          stats.sentBytes += chunk.length;
+          stats.cursor = cursor + sent;
+          if (sent >= want) stats.lastError = 'none';
           try {
             if (state.chunked) {
               socket.add('${chunk.length.toRadixString(16)}\r\n'.codeUnits);
@@ -894,7 +904,6 @@ class BoundedRangeProxy {
             state.onClientGone();
             return;
           }
-          stats.sentBytes += chunk.length;
           if (sent >= want) {
             unawaited(sub.cancel());
             finishBody();

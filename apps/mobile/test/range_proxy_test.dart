@@ -196,6 +196,26 @@ void main() {
       }
     }
 
+    // 精确 snapshot 断言须等代理收尾：声明 Content-Length
+    // 时客户端收到末字节即返回，代理的 cursor/lastError
+    // 等计数可能还在 await 后更新（Windows 调度下竞态，
+    // CI #53/#55 四条精确断言挂）。轮询至期望值或超时，
+    // 超时后仍以精确相等断言，失败信息不打折。
+    Future<void> expectSnapshot(
+        BoundedRangeProxy proxy, List<String> expected) async {
+      var actual = proxy.diagnosticsSnapshot();
+      for (var i = 0; i < 100; i++) {
+        if (actual.length == expected.length &&
+            List.generate(actual.length, (j) => actual[j] == expected[j])
+                .every((e) => e)) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        actual = proxy.diagnosticsSnapshot();
+      }
+      expect(actual, expected);
+    }
+
     test('snapshot 计数正确：状态码分布/空块/错位/重试', () async {
       fail403Once = true;
       misalignOnceAt = 1000;
@@ -204,7 +224,7 @@ void main() {
       expect(bytes, data);
       // 403 重试参数形态 + 错位丢弃重拉 + 空块重拉，
       // 其余 7 块直达：req=13，206 共 12 次
-      expect(proxy.diagnosticsSnapshot(), [
+      await expectSnapshot(proxy, [
         'range-proxy#1 role=video host=127.0.0.1 req=13 status={206:12,403:1} '
             'retry=1 cont=0 empty=1 misalign=1 cursor=10000 '
             'sent=10000 paced=0 pacedMs=0 lastErr=none'
@@ -222,7 +242,7 @@ void main() {
       truncateOnceAt = 1000;
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
       expect(bytes, data);
-      expect(proxy.diagnosticsSnapshot(), [
+      await expectSnapshot(proxy, [
         'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=1 empty=0 misalign=0 cursor=10000 '
             'sent=10000 paced=0 pacedMs=0 lastErr=none'
@@ -233,7 +253,7 @@ void main() {
       status416Once = true;
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=5500-');
       expect(bytes, data.sublist(5500));
-      expect(proxy.diagnosticsSnapshot(), [
+      await expectSnapshot(proxy, [
         'range-proxy#1 role=video host=127.0.0.1 req=6 status={206:5,416:1} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
             'sent=4500 paced=0 pacedMs=0 lastErr=none'
@@ -244,7 +264,7 @@ void main() {
       overlongOnceAt = 1000;
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
       expect(bytes, data);
-      expect(proxy.diagnosticsSnapshot(), [
+      await expectSnapshot(proxy, [
         'range-proxy#1 role=video host=127.0.0.1 req=11 status={206:11} '
             'retry=0 cont=0 empty=0 misalign=1 cursor=10000 '
             'sent=10000 paced=0 pacedMs=0 lastErr=none'
@@ -256,7 +276,7 @@ void main() {
       final (proxy, bytes) = await fetchViaProxy(range: 'bytes=0-');
       expect(bytes, data);
       // 10 块数据 + EOF 处头形态/参数形态各一次 416
-      expect(proxy.diagnosticsSnapshot(), [
+      await expectSnapshot(proxy, [
         'range-proxy#1 role=video host=127.0.0.1 req=12 status={206:10,416:2} '
             'retry=1 cont=0 empty=0 misalign=0 cursor=10000 '
             'sent=10000 paced=0 pacedMs=0 lastErr=none'

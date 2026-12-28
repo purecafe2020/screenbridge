@@ -106,10 +106,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --reporter expanded 2>&1 | Tee-Object flutter-test.log
           if ($LASTEXITCODE -ne 0) {
-            # 失败测试名打成 annotation：公开接口可读，
-            # 不用管理员日志权限也能定位是哪几条挂。
-            Select-String -Path flutter-test.log -Pattern '\[E\]' |
-              Select-Object -First 20 | ForEach-Object {
+            # 失败测试名+断言差异打成 annotation：公开接口
+            # 可读，不用管理员日志权限也能定位是哪几条挂、
+            # 期望与实际差在哪（#55 只打测试名，差异靠推断）。
+            Select-String -Path flutter-test.log -Pattern '\[E\]|Expected:|Actual:|Which:' |
+              Select-Object -First 40 | ForEach-Object {
                 Write-Host "::error::$($_.Line.Trim())"
               }
             exit $LASTEXITCODE
